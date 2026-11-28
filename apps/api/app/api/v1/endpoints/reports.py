@@ -530,6 +530,14 @@ def get_homes_overview(
 
     beds = grouped(sa.select(Room.property_id, sa.func.count(Bed.id)).join(Room, Bed.room_id == Room.id).where(*LIVE_BED, Room.property_id.in_(pids)).group_by(Room.property_id))
     rooms = grouped(sa.select(Room.property_id, sa.func.count(Room.id)).where(Room.is_active.is_(True), Room.property_id.in_(pids)).group_by(Room.property_id))
+    occupied_rooms = grouped(
+        sa.select(Room.property_id, sa.func.count(sa.distinct(Room.id)))
+        .select_from(Bed)
+        .join(Room, Bed.room_id == Room.id)
+        .join(Resident, Resident.bed_id == Bed.id)
+        .where(*LIVE_BED, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")), Room.property_id.in_(pids))
+        .group_by(Room.property_id)
+    )
     occupied = grouped(
         sa.select(Room.property_id, sa.func.count(sa.distinct(Bed.id))).select_from(Bed).join(Room, Bed.room_id == Room.id)
         .join(Resident, Resident.bed_id == Bed.id).where(*LIVE_BED, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")), Room.property_id.in_(pids))
@@ -565,9 +573,12 @@ def get_homes_overview(
     homes = []
     for p in props:
         b, o = int(beds.get(p.id, 0)), int(occupied.get(p.id, 0))
+        total_r = int(rooms.get(p.id, 0))
+        occ_r = int(occupied_rooms.get(p.id, 0))
+        empty_r = max(0, total_r - occ_r)
         homes.append({
             "id": str(p.id), "name": p.name, "code": p.code, "city": p.city, "property_type": p.property_type,
-            "rooms": int(rooms.get(p.id, 0)), "beds": b, "occupied_beds": o, "free_beds": max(0, b - o),
+            "rooms": total_r, "empty_rooms": empty_r, "beds": b, "occupied_beds": o, "free_beds": max(0, b - o),
             "occupancy_percent": round(o / b * 100, 1) if b else None,
             "residents": int(residents.get(p.id, 0)), "on_notice": int(on_notice.get(p.id, 0)),
             "collected_this_month": float(collected.get(p.id, 0) or 0), "rent_due": float(due.get(p.id, 0) or 0),
@@ -582,7 +593,7 @@ def get_homes_overview(
     return APIResponse(success=True, message=f"{len(homes)} homes.", data={
         "homes": homes,
         "totals": {
-            "homes": len(homes), "rooms": total("rooms"), "beds": t_beds, "occupied_beds": t_occ, "free_beds": max(0, t_beds - t_occ),
+            "homes": len(homes), "rooms": total("rooms"), "empty_rooms": total("empty_rooms"), "beds": t_beds, "occupied_beds": t_occ, "free_beds": max(0, t_beds - t_occ),
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
             "on_notice": total("on_notice"), "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
             "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"),

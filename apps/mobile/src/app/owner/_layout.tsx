@@ -77,7 +77,7 @@ export default function OwnerTabs() {
       <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House) }} />
       <Tabs.Screen name="residents" options={{ title: "Residents", tabBarIcon: icon(Users), tabBarBadge: counts.signups || undefined }} />
       <Tabs.Screen name="rooms" options={{ title: "Rooms", tabBarIcon: icon(Bed) }} />
-      <Tabs.Screen name="money" options={{ title: "Money", tabBarIcon: icon(Wallet) }} />
+      <Tabs.Screen name="money" options={{ title: "Payments", tabBarIcon: icon(Wallet) }} />
       <Tabs.Screen name="more" options={{ title: "More", tabBarIcon: icon(DotsThreeOutline) }} />
     </Tabs>
   );

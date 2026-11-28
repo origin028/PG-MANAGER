@@ -16,7 +16,8 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/manage/notifications", label: "Alerts", icon: Bell },
     { href: "/owner/residents", label: "Residents", icon: Users, match: ["/manage/resident", "/manage/add-resident", "/manage/approvals", "/approve"] },
     { href: "/owner/rooms", label: "Rooms & beds", icon: Bed, match: ["/manage/room"] },
-    { href: "/owner/money", label: "Money", icon: Wallet, match: ["/manage/confirm-payments"] },
+    { href: "/owner/money", label: "Payments", icon: Wallet, match: ["/manage/confirm-payments"] },
+    { href: "/manage/finance", label: "Finance", icon: ChartBar },
   ] },
   { group: "Your PGs", items: [
     { href: "/manage/properties", label: "Properties", icon: Buildings },
@@ -30,8 +31,7 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
     { href: "/manage/attendance", label: "Attendance", icon: Fingerprint },
   ] },
-  { group: "Business", items: [
-    { href: "/manage/finance", label: "Finance", icon: ChartBar },
+  { group: "Analytics & Settings", items: [
     { href: "/manage/reports", label: "Reports", icon: ChartLineUp },
     { href: "/manage/kitchen", label: "Kitchen & meal passes", icon: CookingPot },
     { href: "/manage/settings", label: "Settings", icon: Gear },

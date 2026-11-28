@@ -1,13 +1,42 @@
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { CookingPot, Plus } from "phosphor-react-native";
+import { CookingPot, Plus, Scan } from "phosphor-react-native";
 import { Header, ListRow, SmallButton, confirmAction, digits } from "@/components/kit";
-import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Screen } from "@/components/ui";
+import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Staff = { id: string; name: string; username: string; phone: string; is_active: boolean };
+type Scanned = { name: string; room?: string; meal: string; served_at: string };
+const nice = (m?: string | null) => (m ? m.charAt(0) + m.slice(1).toLowerCase() : "");
+
+/** Live "who has scanned" feed for the owner: the same data the kitchen app's own screen shows. */
+function RecentlyScanned() {
+  const { props, current, setCurrent } = useProperties();
+  const today = useData<{ recent: Scanned[] }>(current ? `/kitchen/today?property_id=${current}` : null);
+  return (
+    <>
+      <H2>Recently scanned</H2>
+      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      {today.loading ? <LoadingCards n={1} /> : today.data?.recent.length ? (
+        <Card style={{ paddingVertical: space(1) }}>
+          {today.data.recent.map((r, i) => (
+            <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3) }}>
+              <Scan size={18} color={color.ok} weight="bold" />
+              <View style={{ flex: 1 }}>
+                <Text style={[type.label, { color: color.ink }]}>{r.name} has scanned</Text>
+                <Body muted>{nice(r.meal)}{r.room ? ` · Room ${r.room}` : ""}</Body>
+              </View>
+              <Body muted>{new Date(r.served_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</Body>
+            </View>
+          ))}
+        </Card>
+      ) : <Body muted>No one has scanned today yet.</Body>}
+    </>
+  );
+}
 type Settings = { enabled: boolean; staff: Staff[] };
 
 /** Owner switch for the optional kitchen module, plus kitchen app logins. */
@@ -84,6 +113,8 @@ export default function KitchenSettings() {
                   ))}
                 </Card>
               ) : <Body muted>No kitchen logins yet.</Body>}
+
+              <View style={{ marginTop: space(6) }}><RecentlyScanned /></View>
             </>
           ) : null}
         </>

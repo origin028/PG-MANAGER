@@ -12,7 +12,7 @@ import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type L = { id: string; name: string; phone: string; status: string; source?: string; requirement?: string; created_at: string; property_id: string };
-const STAGES = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "BOOKED", "LOST"];
+const STAGES = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "BOOKED", "CONVERTED", "LOST"];
 
 export default function Leads() {
   const { current } = useProperties();
@@ -35,7 +35,13 @@ export default function Leads() {
   });
   const create = () => add && current && run(async () => { await api("/leads", { method: "POST", json: { property_id: current, name: add.name.trim(), phone: digits(add.phone).slice(-10), requirement: add.requirement.trim() || null, source: "WALK_IN" } }); setAdd(null); });
 
-  const items = (list.data ?? []).filter((l) => stage === "OPEN" ? !["BOOKED", "LOST"].includes(l.status) : l.status === stage);
+  const items = (list.data ?? []).filter((l) =>
+    stage === "OPEN"
+      ? !["BOOKED", "CONVERTED", "LOST"].includes(l.status)
+      : stage === "BOOKED"
+      ? ["BOOKED", "CONVERTED"].includes(l.status)
+      : l.status === stage,
+  );
 
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>

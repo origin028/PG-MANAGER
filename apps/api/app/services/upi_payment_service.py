@@ -297,6 +297,43 @@ class UpiPaymentService:
                         is_merchant_configured=is_merchant,
                         merchant_code=merchant_code,
                     )
+                else:
+                    # Retry flow for previous failed/cancelled attempt with same idempotency key
+                    transaction_ref = f"TXN{uuid.uuid4().hex[:12].upper()}"
+                    initial_sig = None
+                    if package_name or app_name:
+                        sig_obj = {k: v for k, v in {"app": (package_name or app_name or "")[:80], "st": "INITIATED"}.items() if v}
+                        initial_sig = json.dumps(sig_obj)[:255]
+                    existing.gateway_order_id = transaction_ref
+                    existing.gateway_signature = initial_sig
+                    existing.status = "PENDING"
+                    existing.amount = outstanding
+                    existing.reservation_expires_at = now + timedelta(minutes=30)
+                    self.db.commit()
+                    self.db.refresh(existing)
+
+                    prop = self.db.get(Property, invoice.property_id)
+                    prop_name = prop.name if prop else payee_name
+                    desc = sanitize_upi_note(f"Rent payment {invoice.billing_month} - {prop_name}")
+                    upi_uri = build_upi_uri(
+                        payee_vpa=payee_vpa,
+                        payee_name=payee_name,
+                        amount=outstanding,
+                        transaction_ref=transaction_ref,
+                        description=desc,
+                        merchant_code=merchant_code,
+                    )
+                    return existing, self._build_intent_payload(
+                        payment=existing,
+                        invoice=invoice,
+                        transaction_ref=transaction_ref,
+                        payee_vpa=payee_vpa,
+                        payee_name=payee_name,
+                        description=desc,
+                        upi_uri=upi_uri,
+                        is_merchant_configured=is_merchant,
+                        merchant_code=merchant_code,
+                    )
 
         # 5. Generate unique transaction reference & payment number
         transaction_ref = f"TXN{uuid.uuid4().hex[:12].upper()}"

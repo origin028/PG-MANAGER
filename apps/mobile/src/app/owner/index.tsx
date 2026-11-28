@@ -2,7 +2,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
-  Bed, Bell, Buildings, ChatCircleDots, CurrencyInr, DoorOpen, HourglassMedium, IdentificationCard, LockKey, Megaphone,
+  Bed, Bell, Buildings, ChatCircleDots, CurrencyInr, DoorOpen, IdentificationCard, LockKey, Megaphone,
   ArrowRight, QrCode, Receipt, TrendUp, UserCheck, UserPlus, Users, Wallet, WarningCircle,
 } from "phosphor-react-native";
 import { Chip } from "@/components/charts";
@@ -17,7 +17,7 @@ import { color, radius, rupees, shadow, space, tint, type, type Tint } from "@/l
 import { useData } from "@/lib/use-data";
 
 type Stats = {
-  rooms: number; beds: number; occupied_beds: number; free_beds: number; occupancy_percent: number | null; residents: number; on_notice: number;
+  rooms: number; empty_rooms?: number; beds: number; occupied_beds: number; free_beds: number; occupancy_percent: number | null; residents: number; on_notice: number;
   collected_this_month: number; rent_due: number; open_complaints: number; signups_waiting: number; kyc_to_verify: number; access_paused: number; upi_to_confirm: number;
 };
 type HomeRow = Stats & { id: string; name: string; city?: string; property_type?: string };
@@ -107,7 +107,7 @@ export default function Home() {
   const onboard = () => go("/manage/add-resident", one?.id);
   const quick = [
     { icon: Receipt, label: "Record payment", tone: "green" as Tint, onPress: () => go("/owner/money?tab=dues", one?.id) },
-    { icon: UserCheck, label: "Approvals", tone: "violet" as Tint, onPress: () => go("/manage/approvals", one?.id), badge: s?.signups_waiting },
+    { icon: UserPlus, label: "Onboard", tone: "violet" as Tint, onPress: onboard },
     { icon: QrCode, label: "Join QR", tone: "blue" as Tint, onPress: () => go("/manage/join-qr", one?.id) },
     { icon: Megaphone, label: "Notice", tone: "amber" as Tint, onPress: () => go("/manage/announcements", one?.id) },
   ];
@@ -169,9 +169,9 @@ export default function Home() {
               </View>
               <ProgressBar pct={s.occupancy_percent} dark />
               <View style={{ flexDirection: "row", marginTop: space(1) }}>
-                <MiniStat icon={DoorOpen} value={s.free_beds} label="Beds free" />
+                <MiniStat icon={Bed} value={s.free_beds} label="Beds free" />
                 <MiniStat icon={Users} value={s.residents} label="Residents" />
-                <MiniStat icon={HourglassMedium} value={s.on_notice} label="On notice" />
+                <MiniStat icon={DoorOpen} value={s.empty_rooms ?? 0} label="Rooms empty" />
               </View>
             </Card>
           </Reveal>
@@ -195,13 +195,16 @@ export default function Home() {
           </Reveal>
 
           <Reveal index={2} style={{ marginTop: space(6) }}>
-            <Card onPress={onboard} style={{ flexDirection: "row", alignItems: "center", gap: space(4), backgroundColor: tint.violet[0], borderColor: tint.violet[0] }}>
+            <Card onPress={() => go("/manage/approvals", one?.id)} style={{ flexDirection: "row", alignItems: "center", gap: space(4), backgroundColor: tint.violet[0], borderColor: tint.violet[0] }}>
               <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: tint.violet[1], alignItems: "center", justifyContent: "center" }}>
-                <UserPlus size={26} color="#fff" weight="bold" />
+                <UserCheck size={26} color="#fff" weight="bold" />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[type.label, { color: color.ink, fontSize: 17 }]}>Onboard a new resident</Text>
-                <Body muted style={{ fontSize: 13 }}>Name, mobile and email. They finish KYC themselves.</Body>
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+                  <Text style={[type.label, { color: color.ink, fontSize: 17 }]}>Resident Approvals</Text>
+                  {s.signups_waiting ? <Badge label={`${s.signups_waiting} pending`} tone="warn" /> : null}
+                </View>
+                <Body muted style={{ fontSize: 13 }}>Review new residents who signed up via link or QR code.</Body>
               </View>
               <ArrowRight size={22} color={tint.violet[1]} weight="bold" />
             </Card>

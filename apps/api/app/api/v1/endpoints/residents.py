@@ -379,10 +379,10 @@ def list_residents(
         query = query.where(Resident.kyc_status == kyc_status.upper())
     if search:
         s_clean = f"%{search.strip()}%"
-        query = query.where(
+        query = query.join(User, Resident.user_id == User.id).where(
             sa.or_(
-                Resident.full_name.ilike(s_clean),
-                Resident.phone.ilike(s_clean),
+                User.full_name.ilike(s_clean),
+                User.phone.ilike(s_clean),
             )
         )
 

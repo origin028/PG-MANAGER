@@ -1,10 +1,10 @@
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { Linking, Platform, Pressable, Text, View } from "react-native";
-import { ChartLineUp, FilePdf, Phone, Plus, Trash, Wallet, WhatsappLogo } from "phosphor-react-native";
-import { Header, ListRow, SmallButton, confirmAction, digits, nice } from "@/components/kit";
-import { CountUp, IconTile, ProgressBar, Reveal, toast } from "@/components/motion";
-import { Badge, Body, Button, Card, Empty, ErrorBox, Field, H2, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
+import { CheckCircle, FilePdf, Phone, Plus, Wallet, WhatsappLogo } from "phosphor-react-native";
+import { Header, ListRow, SmallButton, digits, nice } from "@/components/kit";
+import { CountUp, ProgressBar, Reveal, toast } from "@/components/motion";
+import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, monthName } from "@/lib/dates";
@@ -12,12 +12,17 @@ import { listOf, useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
-type Report = { gross_collections: number; total_expenses: number; net_operating_profit: number; pending_rent: number; expenses_by_category: Record<string, number> };
-type Expense = { id: string; title: string; category: string; amount: number; date: string };
+type OverviewData = {
+  homes: { id: string; name: string; collected_this_month: number; rent_due: number }[];
+  totals: { collected_this_month: number; rent_due: number };
+};
 type Invoice = { id: string; invoice_number: string; billing_month: string; invoice_type: string; amount: number; paid_amount: number; due_date: string; status: string; resident_id: string; resident_name?: string; room_number?: string };
 type Res = { id: string; full_name: string; room_number?: string; phone?: string };
-const CATS = ["GROCERIES", "SALARIES", "UTILITIES", "MAINTENANCE", "SUPPLIES", "OTHER"];
+type Hist = { id: string; resident_name?: string; invoice_number?: string; billing_month?: string; amount: number; payment_mode: string; status: string; paid_at?: string; created_at: string; receipt_id?: string | null; receipt_number?: string | null };
+type PendingPayment = { id: string; payment_number?: string; amount: number; status: string; payment_mode?: string; resident_name?: string; invoice_number?: string; transaction_ref?: string; created_at?: string; is_settled?: boolean };
+
 const OPEN = ["PENDING", "PARTIALLY_PAID", "OVERDUE"];
+const DONE_STATUSES = ["SUCCESS", "SETTLED", "PAID", "COMPLETED", "FAILED", "CANCELLED", "REFUNDED"];
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Opens WhatsApp with a polite, pre-filled rent reminder to the resident. */
@@ -30,51 +35,9 @@ function remind(phone: string, name: string, amount: number, due: string, month:
 }
 const call = (phone: string) => Linking.openURL(`tel:${phone.replace(/\D/g, "").slice(-10)}`).catch(() => {});
 
-function Overview() {
-  const rep = useData<Report>("/reports/financial");
-  const r = rep.data;
-  const cats = Object.entries(r?.expenses_by_category ?? {}).sort((a, b) => b[1] - a[1]);
-  const max = Math.max(1, ...cats.map(([, v]) => v));
-  if (rep.loading) return <LoadingCards />;
-  if (rep.error || !r) return <ErrorBox message={rep.error ?? "No data"} onRetry={rep.reload} />;
-  return (
-    <>
-      <Card tone="black" style={{ gap: space(1) }}>
-        <Text style={[type.small, { color: "#ffffffaa" }]}>{r.net_operating_profit < 0 ? "Loss" : "Profit"}</Text>
-        <CountUp value={r.net_operating_profit} format={rupees} style={{ fontSize: 44, fontWeight: "700", letterSpacing: -1.5, color: r.net_operating_profit < 0 ? "#ff8a80" : color.bg }} />
-        <Text style={[type.small, { color: "#ffffffaa" }]}>{rupees(r.gross_collections)} collected · {rupees(r.total_expenses)} spent</Text>
-      </Card>
-      <View style={{ flexDirection: "row", gap: space(3), marginTop: space(3) }}>
-        {([["Collected", r.gross_collections, "green", Wallet], ["Spent", r.total_expenses, "rose", Trash], ["Pending", r.pending_rent, "amber", ChartLineUp]] as const).map(([label, v, tone, I], i) => (
-          <Reveal key={label} index={i + 1} style={{ flex: 1 }}>
-            <Card style={{ padding: space(3.5), gap: space(2) }}>
-              <IconTile icon={I} tone={tone} size={34} />
-              <CountUp value={v} format={rupees} style={[type.label, { color: color.ink, fontSize: 16 }]} />
-              <Body muted style={{ fontSize: 12 }}>{label}</Body>
-            </Card>
-          </Reveal>
-        ))}
-      </View>
-      {cats.length ? (
-        <>
-          <H2>Where money went</H2>
-          <Card style={{ gap: space(4) }}>
-            {cats.map(([k, v]) => (
-              <View key={k} style={{ gap: space(1.5) }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}><Text style={[type.label, { color: color.ink }]}>{nice(k)}</Text><Body>{rupees(v)}</Body></View>
-                <ProgressBar pct={(v / max) * 100} />
-              </View>
-            ))}
-          </Card>
-        </>
-      ) : null}
-    </>
-  );
-}
-
 function Dues({ propertyId }: { propertyId: string }) {
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
-  const res = useData<{ items: Res[] }>("/residents?status=ACTIVE&page_size=100");
+  const res = useData<{ items: Res[] }>(`/residents?status=ACTIVE&property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
   const [pay, setPay] = useState({ amount: "", mode: "CASH", ref: "" });
   const [bill, setBill] = useState<null | { resident: string; type: string; amount: string; due: string; notes: string }>(null);
@@ -106,20 +69,20 @@ function Dues({ propertyId }: { propertyId: string }) {
   return (
     <>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: space(3) }}>
-        <Body>{dues.length} unpaid · {rupees(total)}</Body>
-        <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => setBill({ resident: "", type: "MAINTENANCE", amount: "", due: today(), notes: "" })} />
+        <Body style={{ fontWeight: "600" }}>{dues.length} pending · {rupees(total)}</Body>
+        <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" })} />
       </View>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
       {bill ? (
         <Card style={{ marginBottom: space(3) }}>
-          <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Who</Text>
+          <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Resident</Text>
           <Segmented value={bill.resident} onChange={(v) => setBill({ ...bill, resident: v })} options={listOf<Res>(res.data as never).map((r) => ({ value: r.id, label: r.full_name.split(" ")[0] + (r.room_number ? ` · ${r.room_number}` : "") }))} />
           <View style={{ height: space(3) }} />
           <Segmented value={bill.type} onChange={(v) => setBill({ ...bill, type: v })} options={["RENT", "MAINTENANCE", "ELECTRICITY", "PENALTY"].map((t) => ({ value: t, label: nice(t) }))} />
           <View style={{ height: space(3) }} />
           <Field label="Amount (₹)" value={bill.amount} onChangeText={(t) => setBill({ ...bill, amount: digits(t) })} keyboardType="number-pad" />
           <Field label="Due date" value={bill.due} onChangeText={(t) => setBill({ ...bill, due: t })} placeholder="YYYY-MM-DD" />
-          <Field label="Note (optional)" value={bill.notes} onChangeText={(t) => setBill({ ...bill, notes: t })} placeholder="Broken chair replaced" />
+          <Field label="Note (optional)" value={bill.notes} onChangeText={(t) => setBill({ ...bill, notes: t })} placeholder="Rent for current month" />
           <Button title="Create bill" onPress={createBill} loading={busy} disabled={!bill.resident || Number(bill.amount) <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(bill.due)} />
           <Button title="Cancel" variant="ghost" onPress={() => setBill(null)} />
         </Card>
@@ -135,7 +98,7 @@ function Dues({ propertyId }: { propertyId: string }) {
               <Card style={{ gap: space(2) }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space(3) }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{i.resident_name ?? "Resident"}{i.room_number ? ` · ${i.room_number}` : ""}</Text>
+                    <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{i.resident_name ?? "Resident"}{i.room_number ? ` · Room ${i.room_number}` : ""}</Text>
                     <Body muted>{nice(i.invoice_type)} · {monthName(i.billing_month)} · due {fmtDate(i.due_date)}</Body>
                   </View>
                   <Badge label={nice(i.status)} tone={statusTone(i.status)} />
@@ -151,6 +114,7 @@ function Dues({ propertyId }: { propertyId: string }) {
                     <View style={{ height: space(3) }} />
                     {pay.mode !== "CASH" ? <Field label="Reference / UTR" value={pay.ref} onChangeText={(t) => setPay({ ...pay, ref: t })} autoCapitalize="characters" /> : null}
                     <Button title="Save payment" onPress={() => collect(i)} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} />
+                    <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
                   </>
                 ) : (
                   <View style={{ flexDirection: "row", gap: space(2) }}>
@@ -174,15 +138,13 @@ function Dues({ propertyId }: { propertyId: string }) {
             );
           })}
         </View>
-      ) : <Empty icon={<Wallet size={44} color={color.ok} weight="light" />} title="No dues" body="Everyone is paid up." />}
+      ) : <Empty icon={<Wallet size={44} color={color.ok} weight="light" />} title="No pending dues" body="Everyone is paid up." />}
     </>
   );
 }
 
-type Hist = { id: string; resident_name?: string; invoice_number?: string; billing_month?: string; amount: number; payment_mode: string; status: string; paid_at?: string; created_at: string; receipt_id?: string | null; receipt_number?: string | null };
-
-function History() {
-  const h = useData<Hist[]>("/payments/history");
+function History({ propertyId }: { propertyId?: string | null }) {
+  const h = useData<Hist[]>(`/payments/history${propertyId ? `?property_id=${propertyId}` : ""}`);
   const [q, setQ] = useState("ALL");
   const [error, setError] = useState<string | null>(null);
   const rows = (h.data ?? []).filter((p) => q === "ALL" || p.payment_mode === q);
@@ -204,75 +166,101 @@ function History() {
                 </View>} />
           ))}
         </Card>
-      ) : <Body muted>No payments yet.</Body>}
+      ) : <Body muted>No payments recorded yet.</Body>}
     </>
   );
 }
 
-function Expenses({ propertyId }: { propertyId: string }) {
-  const exp = useData<{ expenses: Expense[] }>("/expenses");
-  const [f, setF] = useState<null | { title: string; amount: string; category: string; method: string }>(null);
+function ConfirmUpi({ propertyId }: { propertyId: string }) {
+  const { data, error, loading, reload } = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
+  const [open, setOpen] = useState<string | null>(null);
+  const [utr, setUtr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function add() {
-    if (!f) return;
-    setBusy(true); setError(null);
-    try { await api("/expenses", { method: "POST", json: { property_id: propertyId, title: f.title.trim(), amount: Number(f.amount).toFixed(2), category: f.category, method: f.method, date: today() } }); setF(null); toast("Expense saved"); exp.reload(); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  const [err, setErr] = useState<string | null>(null);
+
+  const all = listOf<PendingPayment>(data as never);
+  const toConfirm = all.filter((p) => !p.is_settled && !DONE_STATUSES.includes((p.status ?? "").toUpperCase()));
+
+  async function confirm(p: PendingPayment) {
+    setBusy(true); setErr(null);
+    try {
+      await api(`/payments/upi/${p.id}/admin-settle`, { method: "POST", json: { bank_reference: utr.trim(), notes: "Confirmed in owner app" } });
+      setOpen(null); setUtr(""); toast("UPI payment confirmed"); reload();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
-  const remove = (e: Expense) => confirmAction("Delete expense?", `${e.title} · ${rupees(e.amount)}`, "Delete", async () => { try { await api(`/expenses/${e.id}`, { method: "DELETE" }); toast("Expense deleted"); exp.reload(); } catch (x) { setError((x as Error).message); } });
+
+  if (loading) return <LoadingCards n={2} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
+  if (!toConfirm.length) return <Empty icon={<CheckCircle size={44} color={color.ok} weight="light" />} title="All UPI confirmed" body="No pending UPI payments waiting for your verification." />;
+
   return (
-    <>
-      {f ? (
-        <Card style={{ marginBottom: space(3) }}>
-          <Field label="What for" value={f.title} onChangeText={(t) => setF({ ...f, title: t })} placeholder="Vegetables for the week" />
-          <Field label="Amount (₹)" value={f.amount} onChangeText={(t) => setF({ ...f, amount: digits(t) })} keyboardType="number-pad" />
-          <Segmented value={f.category} onChange={(v) => setF({ ...f, category: v })} options={CATS.map((c) => ({ value: c, label: nice(c) }))} />
-          <View style={{ height: space(3) }} />
-          <Segmented value={f.method} onChange={(v) => setF({ ...f, method: v })} options={[{ value: "UPI", label: "UPI" }, { value: "CASH", label: "Cash" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
-          <View style={{ height: space(4) }} />
-          {error ? <ErrorBox message={error} /> : null}
-          <Button title="Save expense" onPress={add} loading={busy} disabled={f.title.trim().length < 2 || Number(f.amount) <= 0} />
-          <Button title="Cancel" variant="ghost" onPress={() => setF(null)} />
+    <View style={{ gap: space(3) }}>
+      {toConfirm.map((p) => (
+        <Card key={p.id} style={{ gap: space(3) }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
+            <Badge label={pretty(p.status)} tone="warn" />
+          </View>
+          <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? ` · ${p.invoice_number}` : ""}</Body>
+          <Body muted>{fmtDate(p.created_at)}{p.transaction_ref ? ` · Ref ${p.transaction_ref}` : ""}</Body>
+          {open === p.id ? (
+            <>
+              <Field label="UTR / bank reference" value={utr} onChangeText={setUtr} autoCapitalize="characters" placeholder="From your bank app" />
+              {err ? <ErrorBox message={err} /> : null}
+              <Button title="Confirm received" onPress={() => confirm(p)} loading={busy} disabled={utr.trim().length < 4} />
+              <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
+            </>
+          ) : <Button title="Confirm payment" variant="secondary" onPress={() => { setOpen(p.id); setUtr(""); setErr(null); }} />}
         </Card>
-      ) : <Button title="Add expense" variant="secondary" icon={<Plus size={18} color={color.ink} />} onPress={() => setF({ title: "", amount: "", category: "GROCERIES", method: "UPI" })} style={{ marginBottom: space(3) }} />}
-      {exp.loading ? <LoadingCards n={2} /> : exp.data?.expenses?.length ? (
-        <Card style={{ paddingVertical: space(1) }}>
-          {exp.data.expenses.map((e) => (
-            <ListRow key={e.id} title={e.title} sub={`${nice(e.category)} · ${fmtDate(e.date)}`} right={
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
-                <Text style={[type.label, { color: color.ink }]}>{rupees(e.amount)}</Text>
-                <Pressable onPress={() => remove(e)} hitSlop={10} accessibilityLabel="Delete expense"><Trash size={18} color={color.ink3} /></Pressable>
-              </View>} />
-          ))}
-        </Card>
-      ) : <Body muted>No expenses recorded yet.</Body>}
-    </>
+      ))}
+    </View>
   );
 }
 
-export default function MoneyTab() {
-  const { props, current, setCurrent } = useProperties();
-  type Tab = "overview" | "dues" | "history" | "expenses";
+export default function PaymentsTab() {
+  const { props, current } = useProperties();
+  const currentProp = props.find((p) => p.id === current);
+  type Tab = "dues" | "history" | "confirm";
   const params = useLocalSearchParams<{ tab?: Tab }>();
-  const valid = (t?: string): t is Tab => !!t && ["overview", "dues", "history", "expenses"].includes(t);
-  const [tab, setTab] = useState<Tab>(valid(params.tab) ? params.tab : "overview");
-  // Deep links like /owner/money?tab=dues (from the home screen) open the right section.
+  const valid = (t?: string): t is Tab => !!t && ["dues", "history", "confirm"].includes(t);
+  const [tab, setTab] = useState<Tab>(valid(params.tab) ? params.tab : "dues");
   const [seenParam, setSeenParam] = useState(params.tab);
   if (params.tab !== seenParam) { setSeenParam(params.tab); if (valid(params.tab)) setTab(params.tab); }
   const [key, setKey] = useState(0);
-  useFocusEffect(useCallback(() => { setKey((k) => k + 1); }, []));
+  const ov = useData<OverviewData>("/reports/homes");
+
+  const reloadOv = ov.reload;
+  useFocusEffect(useCallback(() => { setKey((k) => k + 1); reloadOv(); }, [reloadOv]));
+
+  const activeHome = current ? ov.data?.homes?.find((h) => h.id === current) : null;
+  const collected = activeHome ? activeHome.collected_this_month : ov.data?.totals?.collected_this_month ?? 0;
+  const pending = activeHome ? activeHome.rent_due : ov.data?.totals?.rent_due ?? 0;
+  const billed = collected + pending;
+  const pct = billed > 0 ? Math.round((collected / billed) * 100) : 0;
+
   return (
-    <Screen onRefresh={() => setKey((k) => k + 1)}>
-      <Header back={false} title="Money" />
-      <View style={{ flexDirection: "row", gap: space(3), marginBottom: space(4) }}>
-        <Card onPress={() => router.push("/manage/confirm-payments")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space(3), padding: space(4) }}><IconTile icon={Wallet} tone="green" size={38} /><Text style={[type.label, { color: color.ink }]}>Confirm UPI</Text></Card>
-        <Card onPress={() => router.push("/manage/finance")} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space(3), padding: space(4) }}><IconTile icon={ChartLineUp} tone="blue" size={38} /><Text style={[type.label, { color: color.ink }]}>Finance</Text></Card>
-      </View>
-      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
-      <Segmented value={tab} onChange={setTab} options={[{ value: "overview", label: "Overview" }, { value: "dues", label: "Dues" }, { value: "history", label: "History" }, { value: "expenses", label: "Expenses" }]} />
+    <Screen onRefresh={() => { setKey((k) => k + 1); ov.reload(); }} refreshing={ov.refreshing}>
+      <Header back={false} title="Payments" sub={currentProp?.name} />
+
+      {/* Top Rent Collections card */}
+      <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
+          <View>
+            <Text style={[type.small, { color: "#ffffffaa" }]}>Collected this month</Text>
+            <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: color.bg }} />
+          </View>
+          <View style={{ alignItems: "flex-end" }}>
+            <Text style={[type.small, { color: "#ffffffaa" }]}>Pending / Still due</Text>
+            <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : color.bg }} />
+          </View>
+        </View>
+        <ProgressBar pct={pct} dark />
+        <Text style={[type.small, { color: "#ffffff88" }]}>{pct}% of this month&apos;s rent collected</Text>
+      </Card>
+
+      <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Dues (Who owes)" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
       <View style={{ height: space(4) }} key={`spacer-${key}`} />
-      {tab === "overview" ? <Overview key={key} /> : tab === "history" ? <History key={key} /> : !current ? <LoadingCards /> : tab === "dues" ? <Dues key={key} propertyId={current} /> : <Expenses key={key} propertyId={current} />}
+      {!current ? <LoadingCards /> : tab === "dues" ? <Dues key={key} propertyId={current} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} />}
     </Screen>
   );
 }

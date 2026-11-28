@@ -5,16 +5,18 @@ import { MagnifyingGlass, Phone, Plus, UserCheck, Users, X } from "phosphor-reac
 import { Reveal } from "@/components/motion";
 import { Header, Initials, ListRow, SmallButton, nice } from "@/components/kit";
 import { Badge, Body, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
-import { listOf } from "@/lib/owner";
+import { listOf, useProperties } from "@/lib/owner";
 import { color, radius, space } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type R = { id: string; full_name: string; phone: string; room_number?: string; bed_number?: string; status: string; kyc_status?: string; portal_enabled?: boolean; kyc_days_left?: number | null };
 
 export default function ResidentsTab() {
+  const { props, current } = useProperties();
+  const currentProp = props.find((p) => p.id === current);
   const [status, setStatus] = useState("ACTIVE");
   const [q, setQ] = useState("");
-  const list = useData<{ items: R[] }>(`/residents?status=${status}&page_size=100`);
+  const list = useData<{ items: R[] }>(`/residents?status=${status}&page_size=100${current ? `&property_id=${current}` : ""}`);
   const pending = useData<{ items: unknown[] }>("/residents/pending-approvals");
   const reloadList = list.reload;
   const reloadPending = pending.reload;
@@ -29,7 +31,7 @@ export default function ResidentsTab() {
 
   return (
     <Screen onRefresh={() => { list.reload(); pending.reload(); }} refreshing={list.refreshing}>
-      <Header back={false} title="Residents" sub={items.length && !list.loading ? `${items.length} ${items.length === 1 ? "person" : "people"}${q ? " found" : ""}` : undefined} action={<SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => router.push("/manage/add-resident")} />} />
+      <Header back={false} title="Residents" sub={currentProp ? `${currentProp.name} · ${items.length} ${items.length === 1 ? "person" : "people"}` : (items.length && !list.loading ? `${items.length} ${items.length === 1 ? "person" : "people"}${q ? " found" : ""}` : undefined)} action={<SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => router.push(current ? { pathname: "/manage/add-resident", params: { property: current } } : "/manage/add-resident")} />} />
       {waiting ? (
         <Card tone="black" onPress={() => router.push("/manage/approvals")} style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginBottom: space(4) }}>
           <UserCheck size={26} color={color.bg} />

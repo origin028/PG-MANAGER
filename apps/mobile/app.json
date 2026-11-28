@@ -12,7 +12,15 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Take photos of your ID documents for KYC and of issues for complaints.",
         "NSPhotoLibraryUsageDescription": "Choose ID documents and complaint photos.",
-        "NSFaceIDUsageDescription": "Unlock the owner dashboard with Face ID."
+        "NSFaceIDUsageDescription": "Unlock the owner dashboard with Face ID.",
+        "LSApplicationQueriesSchemes": [
+          "upi",
+          "phonepe",
+          "gpay",
+          "paytm",
+          "bhim",
+          "whatsapp"
+        ]
       }
     },
     "android": {

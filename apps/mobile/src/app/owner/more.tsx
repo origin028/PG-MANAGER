@@ -7,6 +7,10 @@ import { color } from "@/lib/theme";
 
 const ICON = { size: 24, color: color.ink, weight: "light" as const };
 const groups: { title: string; items: { icon: React.ReactNode; title: string; sub: string; href: string }[] }[] = [
+  { title: "Finance & Reports", items: [
+    { icon: <ChartBar {...ICON} />, title: "Finance", sub: "P&L, expense breakdown, monthly trends", href: "/manage/finance" },
+    { icon: <ChartLineUp {...ICON} />, title: "Reports", sub: "Occupancy, collections, exports", href: "/manage/reports" },
+  ] },
   { title: "Your PGs", items: [
     { icon: <Buildings {...ICON} />, title: "Your PGs", sub: "All PGs, addresses, contacts", href: "/manage/properties" },
     { icon: <QrCode {...ICON} />, title: "Join QR code", sub: "Poster for new residents to sign up", href: "/manage/join-qr" },
@@ -20,9 +24,7 @@ const groups: { title: string; items: { icon: React.ReactNode; title: string; su
     { icon: <UserPlus {...ICON} />, title: "Leads", sub: "Website enquiries and visits", href: "/manage/leads" },
     { icon: <Fingerprint {...ICON} />, title: "Attendance", sub: "Who is in and out today", href: "/manage/attendance" },
   ] },
-  { title: "Business", items: [
-    { icon: <ChartBar {...ICON} />, title: "Finance", sub: "This month vs last month, 6-month trend", href: "/manage/finance" },
-    { icon: <ChartLineUp {...ICON} />, title: "Reports", sub: "Occupancy, collections, exports", href: "/manage/reports" },
+  { title: "System", items: [
     { icon: <CookingPot {...ICON} />, title: "Kitchen & meal passes", sub: "Turn on, kitchen logins", href: "/manage/kitchen" },
     { icon: <Gear {...ICON} />, title: "Settings", sub: "Company details, password, sign out", href: "/manage/settings" },
   ] },

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { ArrowRight, CaretLeft, CaretRight } from "phosphor-react-native";
 import { AreaChart, Chip, Donut, FlowBars, Ring, compact, useTween, type Unit } from "@/components/charts";
-import { Header } from "@/components/kit";
+import { Header, nice } from "@/components/kit";
+import { ProgressBar } from "@/components/motion";
 import { Body, Card, ErrorBox, H2, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
@@ -164,6 +165,26 @@ export default function Finance() {
               <Donut parts={c.spent_by_category} prev={data.previous.spent_by_category} progress={ringsIn} vs={vs} empty="No expenses this month yet." />
             </Card>
           </View>
+
+          {/* Where money went - Category breakdown (Image 8) */}
+          {c.spent_by_category && Object.keys(c.spent_by_category).length ? (
+            <Card style={{ marginTop: space(3), gap: space(4) }}>
+              <Text style={[type.h2, { color: color.ink, fontSize: 18 }]}>Expense categories</Text>
+              {(() => {
+                const cats = Object.entries(c.spent_by_category).sort((a, b) => b[1] - a[1]);
+                const max = Math.max(1, ...cats.map(([, v]) => v));
+                return cats.map(([k, v]) => (
+                  <View key={k} style={{ gap: space(1.5) }}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                      <Text style={[type.label, { color: color.ink }]}>{nice(k)}</Text>
+                      <Body>{rupees(v)}</Body>
+                    </View>
+                    <ProgressBar pct={(v / max) * 100} />
+                  </View>
+                ));
+              })()}
+            </Card>
+          ) : null}
 
           {/* 4. Residents joining and leaving */}
           <Card style={{ marginTop: space(3), gap: space(3) }}>
