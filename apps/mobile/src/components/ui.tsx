@@ -53,7 +53,7 @@ export function Screen({
       : { paddingHorizontal: space(5), paddingBottom: space(10) }
     : undefined;
   return (
-    <SafeAreaView style={s.safe} edges={["top"]}>
+    <SafeAreaView style={[{ flex: 1, backgroundColor: color.bg }]} edges={["top"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         {scroll ? (
           <ScrollView
@@ -147,7 +147,7 @@ export function Field({ label, error, hint, ...p }: TextInputProps & { label: st
       <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>{label}</Text>
       <TextInput
         placeholderTextColor={color.ink3}
-        style={[s.input, error ? { borderColor: color.bad } : null, p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null]}
+        style={[s.input, { borderColor: color.line, backgroundColor: color.card, color: color.ink }, error ? { borderColor: color.bad } : null, p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null]}
         {...p}
       />
       {error ? <Text style={[type.small, { color: color.bad, marginTop: space(1.5) }]}>{error}</Text> : hint ? <Text style={[type.small, { color: color.ink3, marginTop: space(1.5) }]}>{hint}</Text> : null}
@@ -236,7 +236,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} style={[s.chip, on && { backgroundColor: color.ink, borderColor: color.ink }]}>
+          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} style={[s.chip, { borderColor: color.line, backgroundColor: color.card }, on && { backgroundColor: color.ink, borderColor: color.ink }]}>
             <Text style={[type.label, { color: on ? color.bg : color.ink }]}>{o.label}</Text>
           </Pressable>
         );
@@ -245,11 +245,13 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
   );
 }
 
+/* Colors are read live (not baked into this module-scope stylesheet) so the light/dark toggle
+ * in lib/theme-context.tsx — which mutates `color`'s keys and force-remounts the tree — actually
+ * reaches these. See `safe`/`input`/`chip` call sites below, which merge the live color in. */
 const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: color.bg },
   card: { borderRadius: radius.lg, padding: space(5) },
   btn: { height: 54, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: space(6), borderWidth: 1 },
-  input: { height: 54, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4), fontSize: 16, color: color.ink },
+  input: { height: 54, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space(4), fontSize: 16 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: space(3), gap: space(4) },
-  chip: { paddingHorizontal: space(4), height: 40, borderRadius: radius.pill, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, justifyContent: "center" },
+  chip: { paddingHorizontal: space(4), height: 40, borderRadius: radius.pill, borderWidth: 1, justifyContent: "center" },
 });

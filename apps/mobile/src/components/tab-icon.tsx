@@ -23,4 +23,6 @@ export function tabIcon(I: IconC) {
   return TabIcon;
 }
 
-export const tabBarBase = { backgroundColor: color.card, borderTopColor: color.line, height: 84, paddingTop: 8 } as const;
+/** A function (not a static object) so it reads the live `color` at render time — needed for
+ * the light/dark toggle in lib/theme-context.tsx to actually reach the tab bar. */
+export const tabBarBase = () => ({ backgroundColor: color.card, borderTopColor: color.line, height: 84, paddingTop: 8 });

@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
-import { View } from "react-native";
-import { SignOut } from "phosphor-react-native";
+import { Text, View } from "react-native";
+import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
 import { Header, confirmAction, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import { color, space } from "@/lib/theme";
+import { useTheme } from "@/lib/theme-context";
+import { color, radius, space, type } from "@/lib/theme";
 
 type Company = { name: string; email?: string; phone?: string; address?: string; tax_id?: string; kyc_deadline_days?: number };
 
 export default function Settings() {
   const { me, signOut } = useSession();
+  const { mode, toggle } = useTheme();
   const [c, setC] = useState<Company | null>(null);
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [busy, setBusy] = useState(false);
@@ -34,16 +36,36 @@ export default function Settings() {
       <H2 style={{ marginTop: 0 }}>Company</H2>
       {c ? (
         <Card>
-          <Field label="Business name" value={c.name} onChangeText={(t) => setC({ ...c, name: t })} />
+          {/* Business name and address now live per-property under Properties. */}
           <Field label="Email" value={c.email ?? ""} onChangeText={(t) => setC({ ...c, email: t })} autoCapitalize="none" keyboardType="email-address" />
           <Field label="Phone" value={c.phone ?? ""} onChangeText={(t) => setC({ ...c, phone: t })} keyboardType="phone-pad" />
-          <Field label="Address" value={c.address ?? ""} onChangeText={(t) => setC({ ...c, address: t })} multiline />
           <Field label="GSTIN (optional)" value={c.tax_id ?? ""} onChangeText={(t) => setC({ ...c, tax_id: t.toUpperCase() })} autoCapitalize="characters" />
           <Field label="Days a new resident gets to finish KYC" value={String(c.kyc_deadline_days ?? "")} onChangeText={(t) => setC({ ...c, kyc_deadline_days: Number(digits(t).slice(0, 2)) || undefined })} keyboardType="number-pad"
             hint="If their KYC isn't verified by then, their app access pauses automatically. 1 to 60 days." />
           <Button title="Save company details" onPress={saveCompany} loading={busy} disabled={!c.name?.trim() || !c.kyc_deadline_days || c.kyc_deadline_days > 60} />
         </Card>
       ) : null}
+
+      <H2>Subscription plan</H2>
+      <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+        <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+          <Crown size={22} color={color.ink} weight="fill" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>Standard plan</Text>
+          <Body muted style={{ fontSize: 13 }}>Contact us to change your plan.</Body>
+        </View>
+      </Card>
+
+      <H2>Appearance</H2>
+      <Card onPress={toggle} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+        {mode === "dark" ? <Moon size={20} color={color.ink} /> : <Sun size={20} color={color.ink} />}
+        <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? "Dark" : "Light"}</Text>
+        <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 4 }}>
+          <Text style={[type.small, { color: color.ink, fontWeight: "700" }]}>Tap to switch</Text>
+        </View>
+      </Card>
+
       <H2>Change password</H2>
       <Card>
         <Field label="Current password" value={pw.current_password} onChangeText={(t) => setPw({ ...pw, current_password: t })} secureTextEntry />

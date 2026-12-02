@@ -215,6 +215,7 @@ class ResidentProfileFullRead(BaseModel):
     phone: str
     email: Optional[str] = None
     avatar_url: Optional[str] = None
+    status: str
     date_of_birth: Optional[date] = None
     gender: Optional[str] = None
     occupation: Optional[str] = None
@@ -379,3 +380,11 @@ class ResidentSettingsUpdate(BaseModel):
                 )
             return lower
         return v
+
+
+# ---------------------------------------------------------------------------
+# 9. Resident-Initiated Exit
+# ---------------------------------------------------------------------------
+
+class ResidentExitRequestResponse(BaseModel):
+    status: str

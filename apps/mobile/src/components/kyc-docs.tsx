@@ -1,10 +1,11 @@
 /** ID photo picker shared by "Join a home" and "Finish your KYC". */
 import { Image } from "expo-image";
-import { Alert, Platform, Pressable, Text, View } from "react-native";
-import { Camera, CheckCircle } from "phosphor-react-native";
+import { useState } from "react";
+import { Modal, Platform, Pressable, Text, View } from "react-native";
+import { Camera, CheckCircle, Images, X } from "phosphor-react-native";
 import { Segmented, tap } from "@/components/ui";
 import { appendFile, pickImage, type Picked } from "@/lib/upload";
-import { color, radius, space, type } from "@/lib/theme";
+import { color, radius, shadow, space, type } from "@/lib/theme";
 
 export type DocKey = "aadhaar_front_file" | "aadhaar_back_file" | "pan_card_file" | "passport_file" | "resident_selfie_file";
 export type Docs = Partial<Record<DocKey, Picked>>;
@@ -25,23 +26,48 @@ export async function appendDocs(form: FormData, method: Method, docs: Docs) {
   for (const k of neededDocs(method)) await appendFile(form, k, docs[k]!);
 }
 
+/** Our own bottom-sheet source picker, replacing the plain native action sheet. */
+function SourceSheet({ title, onPick, onClose }: { title: string; onPick: (src: "camera" | "library") => void; onClose: () => void }) {
+  const option = (icon: typeof Camera, label: string, src: "camera" | "library") => (
+    <Pressable onPress={() => { tap(); onPick(src); }} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(4) }}>
+      <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+        {icon === Camera ? <Camera size={22} color={color.ink} weight="light" /> : <Images size={22} color={color.ink} weight="light" />}
+      </View>
+      <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: "#00000055", justifyContent: "flex-end" }}>
+        <Pressable onPress={(e) => e.stopPropagation()} style={[{ backgroundColor: color.bg, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: space(5), paddingBottom: space(8) }, shadow]}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(2) }}>
+            <Text style={[type.h2, { color: color.ink }]}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close"><X size={22} color={color.ink3} /></Pressable>
+          </View>
+          <View style={{ borderTopWidth: 1, borderColor: color.line }}>
+            {option(Camera, "Take photo", "camera")}
+            <View style={{ height: 1, backgroundColor: color.line }} />
+            {option(Images, "Choose from photos", "library")}
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 export function KycDocPicker({ method, onMethod, docs, onDocs, onError }: {
   method: Method; onMethod: (m: Method) => void; docs: Docs; onDocs: (d: Docs) => void; onError: (msg: string) => void;
 }) {
-  async function choose(key: DocKey) {
-    const go = async (src: "camera" | "library") => {
-      try {
-        const p = await pickImage(src, key === "resident_selfie_file");
-        if (p) onDocs({ ...docs, [key]: p });
-      } catch (e) { onError((e as Error).message); }
-    };
-    if (Platform.OS === "web") return go("library");
-    Alert.alert(DOC_LABEL[key], undefined, [
-      { text: "Take photo", onPress: () => go("camera") },
-      { text: "Choose from photos", onPress: () => go("library") },
-      { text: "Cancel", style: "cancel" },
-    ]);
+  const [sheetFor, setSheetFor] = useState<DocKey | null>(null);
+
+  async function pick(key: DocKey, src: "camera" | "library") {
+    setSheetFor(null);
+    try {
+      const p = await pickImage(src, key === "resident_selfie_file");
+      if (p) onDocs({ ...docs, [key]: p });
+    } catch (e) { onError((e as Error).message); }
   }
+  const choose = (key: DocKey) => (Platform.OS === "web" ? pick(key, "library") : setSheetFor(key));
 
   return (
     <>
@@ -64,6 +90,7 @@ export function KycDocPicker({ method, onMethod, docs, onDocs, onError }: {
           </Pressable>
         ))}
       </View>
+      {sheetFor ? <SourceSheet title={DOC_LABEL[sheetFor]} onPick={(src) => pick(sheetFor, src)} onClose={() => setSheetFor(null)} /> : null}
     </>
   );
 }

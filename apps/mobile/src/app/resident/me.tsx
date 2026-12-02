@@ -1,13 +1,18 @@
+import { useState } from "react";
 import { Alert, Platform, Text, View } from "react-native";
-import { HandCoins } from "phosphor-react-native";
-import { Body, Button, Card, H2, LoadingCards, Row, Screen, Title } from "@/components/ui";
+import { router } from "expo-router";
+import { CaretRight, DoorOpen, HandCoins, Moon, Phone, Sun } from "phosphor-react-native";
+import { Avatar, confirmAction } from "@/components/kit";
+import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
+import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import { color, rupees, space, type } from "@/lib/theme";
+import { useTheme } from "@/lib/theme-context";
+import { color, radius, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Profile = {
-  full_name: string; phone: string; email: string; occupation?: string;
+  full_name: string; phone: string; email: string; avatar_url?: string | null; status: string; occupation?: string;
   emergency_contact_name?: string; emergency_contact_phone?: string;
   stay_details: { property_name: string; property_address?: string; room_number?: string; bed_number?: string; check_in_date?: string; monthly_rent: number };
 };
@@ -15,19 +20,36 @@ type Deposit = { deposit_held: number; refund_percent: number; refund_on_exit: n
 
 export default function Me() {
   const { signOut } = useSession();
+  const { mode, toggle } = useTheme();
   const p = useData<Profile>("/resident/profile");
   const dep = useData<Deposit>("/resident/deposit");
+  const [exitBusy, setExitBusy] = useState(false);
+  const [exitError, setExitError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
 
   const confirmOut = () => {
     if (Platform.OS === "web") return signOut();
     Alert.alert("Sign out?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Sign out", style: "destructive", onPress: signOut }]);
   };
 
+  async function initiateExit() {
+    setExitBusy(true); setExitError(null);
+    try {
+      const r = await api<{ status: string }>("/resident/exit-request", { method: "POST" });
+      setStatus(r.status);
+    } catch (e) { setExitError((e as Error).message); } finally { setExitBusy(false); }
+  }
+  const residentStatus = status ?? p.data?.status;
+
   return (
     <Screen onRefresh={() => { p.reload(); dep.reload(); }} refreshing={p.refreshing}>
-      <Title>{p.data?.full_name ?? "Me"}</Title>
       {p.loading ? <LoadingCards n={2} /> : p.data && (
         <>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginTop: space(3), marginBottom: space(5) }}>
+            <Avatar name={p.data.full_name} photoUrl={p.data.avatar_url} size={56} />
+            <Text style={[type.h1, { color: color.ink, flex: 1 }]} numberOfLines={1}>{p.data.full_name}</Text>
+          </View>
+
           <Card style={{ paddingVertical: space(2) }}>
             <Row label="Home" value={p.data.stay_details.property_name} />
             <Row label="Room / bed" value={`${p.data.stay_details.room_number ?? "-"} / ${p.data.stay_details.bed_number ?? "-"}`} />
@@ -52,9 +74,41 @@ export default function Me() {
             <Row label="Email" value={p.data.email} />
             {p.data.emergency_contact_name ? <Row label="Emergency" value={`${p.data.emergency_contact_name} ${p.data.emergency_contact_phone ?? ""}`} /> : null}
           </Card>
+
+          <Card onPress={() => router.push("/call-management")} style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(3) }}>
+            <Phone size={20} color={color.ink} />
+            <Text style={[type.label, { color: color.ink, flex: 1 }]}>Call management</Text>
+            <CaretRight size={18} color={color.ink3} />
+          </Card>
+
+          <H2>Appearance</H2>
+          <Card onPress={toggle} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+            {mode === "dark" ? <Moon size={20} color={color.ink} /> : <Sun size={20} color={color.ink} />}
+            <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? "Dark" : "Light"}</Text>
+            <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 4 }}>
+              <Text style={[type.small, { color: color.ink, fontWeight: "700" }]}>Tap to switch</Text>
+            </View>
+          </Card>
+
+          {residentStatus === "ACTIVE" ? (
+            <Card style={{ marginTop: space(8), gap: space(2) }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+                <DoorOpen size={20} color={color.ink} />
+                <Text style={[type.label, { color: color.ink }]}>Moving out?</Text>
+              </View>
+              <Body muted>Let your PG know you're planning to move out.</Body>
+              {exitError ? <ErrorBox message={exitError} /> : null}
+              <Button title="Initiate exit" variant="secondary" loading={exitBusy}
+                onPress={() => confirmAction("Initiate exit?", "Your PG will be notified and will follow up about your move-out date and deposit.", "Initiate exit", initiateExit, false)} />
+            </Card>
+          ) : residentStatus === "NOTICE_PERIOD" ? (
+            <Card tone="cream" style={{ marginTop: space(8) }}>
+              <Body>Exit requested — your PG will reach out about your move-out.</Body>
+            </Card>
+          ) : null}
         </>
       )}
-      <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(8) }} />
+      <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
       <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Origin Living</Body>
     </Screen>
   );

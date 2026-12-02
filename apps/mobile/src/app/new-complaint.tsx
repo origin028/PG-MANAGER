@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Camera, X } from "phosphor-react-native";
-import { Button, ErrorBox, Field, Screen, Segmented, tap } from "@/components/ui";
+import { Button, ErrorBox, Field, Screen, tap } from "@/components/ui";
 import { api } from "@/lib/api";
 import { appendFile, pickImage, type Picked } from "@/lib/upload";
 import { color, radius, space, type } from "@/lib/theme";
@@ -39,7 +39,18 @@ export default function NewComplaint() {
         <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
       </View>
       <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>What kind of issue?</Text>
-      <Segmented value={category} onChange={setCategory} options={CATS.map((c) => ({ value: c, label: c === "WIFI" ? "Wi-Fi" : c.charAt(0) + c.slice(1).toLowerCase() }))} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+        {CATS.map((c) => {
+          const on = c === category;
+          const label = c === "WIFI" ? "Wi-Fi" : c.charAt(0) + c.slice(1).toLowerCase();
+          return (
+            <Pressable key={c} onPress={() => { tap(); setCategory(c); }}
+              style={{ paddingHorizontal: space(4), height: 40, borderRadius: radius.pill, borderWidth: 1, justifyContent: "center", borderColor: on ? color.ink : color.line, backgroundColor: on ? color.ink : color.card }}>
+              <Text style={[type.label, { color: on ? color.bg : color.ink }]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
       <View style={{ height: space(4) }} />
       <Field label="Short title" value={title} onChangeText={setTitle} placeholder="Bathroom tap leaking" maxLength={120} />
       <Field label="Details (optional)" value={description} onChangeText={setDescription} multiline placeholder="Where is it and since when?" />

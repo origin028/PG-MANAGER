@@ -1,18 +1,18 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback } from "react";
-import { Text, View } from "react-native";
-import { Bed, BowlFood, ChatCircleDots, ClockCountdown, Coffee, CookingPot, ForkKnife, IdentificationCard, Megaphone, Moon, QrCode, Sun, Wallet } from "phosphor-react-native";
-import { Initials } from "@/components/kit";
-import { ActionGrid, CountUp, IconTile, Reveal, Springy } from "@/components/motion";
-import { Body, Button, Card, ErrorBox, H2, LoadingCards, Screen, tap } from "@/components/ui";
+import { Pressable, Text, View } from "react-native";
+import { Bed, Bell, BowlFood, ClockCountdown, Coffee, CookingPot, IdentificationCard, Megaphone, Moon, Sun } from "phosphor-react-native";
+import { Avatar } from "@/components/kit";
+import { CountUp, IconTile, Reveal, Springy } from "@/components/motion";
+import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen, tap } from "@/components/ui";
 import { fmtDate, greeting, todayKey } from "@/lib/dates";
 import { mealName, mealNow } from "@/lib/meals";
 import { color, radius, rupees, space, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Dashboard = {
-  resident_info: { full_name: string };
-  stay_details: { property_name: string; room_number?: string; bed_number?: string; monthly_rent: number };
+  resident_info: { full_name: string; avatar_url?: string | null };
+  stay_details: { property_name: string; room_number?: string; bed_number?: string; floor_number?: number | null; living_since?: string | null; monthly_rent: number };
   rent_summary: { outstanding_dues: number; rent_due_date?: string; current_rent_amount: number };
 };
 type Meal = { meal_type: string; dishes: string[]; start_time?: string; end_time?: string };
@@ -35,7 +35,6 @@ export default function Home() {
   const dash = useData<Dashboard>("/resident/dashboard");
   const menu = useData<Menu>("/resident/food-menu");
   const news = useData<Announcement[]>("/announcements/resident");
-  const pass = useData<{ enabled?: boolean }>("/resident/meal-pass");
   const portal = useData<{ kyc_status: string; kyc_submitted: boolean; days_left: number | null; kyc_notes?: string | null }>("/resident/portal");
   const reload = () => { dash.reload(); menu.reload(); news.reload(); portal.reload(); };
   const rd = dash.reload, rp = portal.reload;
@@ -52,22 +51,21 @@ export default function Home() {
   const spot = now ?? next;
   const name = d?.resident_info.full_name ?? "";
 
-  const actions = [
-    { icon: Wallet, label: "Pay rent", tone: "green" as Tint, onPress: () => router.push("/resident/pay"), badge: due > 0 ? 1 : undefined },
-    ...(pass.data?.enabled ? [{ icon: QrCode, label: "Meal pass", tone: "blue" as Tint, onPress: () => router.push("/meal-pass") }] : []),
-    { icon: ChatCircleDots, label: "Report issue", tone: "rose" as Tint, onPress: () => router.push("/new-complaint") },
-    { icon: ForkKnife, label: "Food menu", tone: "amber" as Tint, onPress: () => router.push("/resident/food") },
-  ];
-
   return (
     <Screen onRefresh={reload} refreshing={dash.refreshing}>
       <Reveal>
-        <View style={{ marginTop: space(4), marginBottom: space(5), flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <View style={{ marginTop: space(4), marginBottom: space(5), flexDirection: "row", alignItems: "center", gap: space(3) }}>
+          <Springy onPress={() => { tap(); router.push("/resident/me"); }} accessibilityLabel="My profile" scaleTo={0.9}>
+            <Avatar name={name || "?"} photoUrl={d?.resident_info.avatar_url} size={48} />
+          </Springy>
           <View style={{ flex: 1 }}>
             <Body muted>{greeting()}</Body>
             <Text style={[type.h1, { color: color.ink }]}>{name ? name.split(" ")[0] : " "}</Text>
           </View>
-          {name ? <Springy onPress={() => { tap(); router.push("/resident/me"); }} accessibilityLabel="My profile" scaleTo={0.9}><Initials name={name} size={48} /></Springy> : null}
+          <Pressable onPress={() => { tap(); router.push("/notifications"); }} hitSlop={10} accessibilityLabel="Notifications"
+            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+            <Bell size={20} color={color.ink} weight="regular" />
+          </Pressable>
         </View>
       </Reveal>
 
@@ -99,46 +97,51 @@ export default function Home() {
                 <Text style={{ fontSize: 30, fontWeight: "700", letterSpacing: -1, color: color.bg }}>Your bed is being arranged</Text>
                 <Text style={[type.body, { color: "#ffffffaa" }]}>Your PG will assign your room and rent. You'll see it here.</Text>
               </Card>
+            ) : d.stay_details.room_number && due <= 0 ? (
+              <Card style={{ gap: space(2) }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginBottom: space(1) }}>
+                  <IconTile icon={Bed} tone="teal" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{d.stay_details.property_name}</Text>
+                    <View style={{ alignSelf: "flex-start", backgroundColor: "#e3f4ea", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3, marginTop: 2 }}>
+                      <Text style={[type.small, { color: "#1f7a4d", fontWeight: "700" }]}>Rent paid</Text>
+                    </View>
+                  </View>
+                </View>
+                <Row label="Room no" value={d.stay_details.room_number} />
+                <Row label="Floor" value={d.stay_details.floor_number != null ? String(d.stay_details.floor_number) : "-"} />
+                <Row label="Living since" value={fmtDate(d.stay_details.living_since)} />
+              </Card>
             ) : (
               <Card tone="black" style={{ gap: space(3) }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                  <Text style={[type.small, { color: "#ffffffaa" }]}>{due > 0 ? "Rent due" : "Rent"}</Text>
-                  {due > 0 && days !== null ? (
+                  <Text style={[type.small, { color: "#ffffffaa" }]}>Rent due</Text>
+                  {days !== null ? (
                     <View style={{ backgroundColor: days < 0 ? "#ff5a4f33" : "#ffffff1a", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
                       <Text style={[type.small, { color: days < 0 ? "#ff9b93" : color.bg, fontWeight: "700" }]}>{dueText(days)}</Text>
                     </View>
-                  ) : due <= 0 ? (
-                    <View style={{ backgroundColor: "#7be0a833", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text style={[type.small, { color: "#7be0a8", fontWeight: "700" }]}>Paid up</Text>
-                    </View>
                   ) : null}
                 </View>
-                {due > 0
-                  ? <CountUp value={due} format={rupees} style={{ fontSize: 46, fontWeight: "700", letterSpacing: -1.6, color: color.bg }} />
-                  : <Text style={{ fontSize: 40, fontWeight: "700", letterSpacing: -1.4, color: color.bg }}>All paid ✓</Text>}
-                <Text style={[type.body, { color: "#ffffffaa" }]}>
-                  {due > 0 ? `Due ${fmtDate(d.rent_summary.rent_due_date)}` : `Next rent ${rupees(d.rent_summary.current_rent_amount)}`}
-                </Text>
-                {due > 0 ? <Button title="Pay now with UPI" variant="secondary" onPress={() => router.push("/resident/pay")} /> : null}
+                <CountUp value={due} format={rupees} style={{ fontSize: 46, fontWeight: "700", letterSpacing: -1.6, color: color.bg }} />
+                <Text style={[type.body, { color: "#ffffffaa" }]}>Due {fmtDate(d.rent_summary.rent_due_date)}</Text>
+                <Button title="Pay now with UPI" variant="secondary" onPress={() => router.push("/resident/pay")} />
               </Card>
             )}
           </Reveal>
 
-          <Reveal index={2}>
-            <Card style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(4) }}>
-              <IconTile icon={Bed} tone="teal" />
-              <View style={{ flex: 1 }}>
-                <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{d.stay_details.property_name}</Text>
-                <Body muted>{d.stay_details.room_number ? `Room ${d.stay_details.room_number} · Bed ${d.stay_details.bed_number}` : "Room not assigned yet"}</Body>
-              </View>
-            </Card>
-          </Reveal>
+          {!d.stay_details.room_number || due > 0 ? (
+            <Reveal index={2}>
+              <Card style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(4) }}>
+                <IconTile icon={Bed} tone="teal" />
+                <View style={{ flex: 1 }}>
+                  <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{d.stay_details.property_name}</Text>
+                  <Body muted>{d.stay_details.room_number ? `Room ${d.stay_details.room_number} · Bed ${d.stay_details.bed_number}` : "Room not assigned yet"}</Body>
+                </View>
+              </Card>
+            </Reveal>
+          ) : null}
         </>
       )}
-
-      <Reveal index={3} style={{ marginTop: space(5) }}>
-        <ActionGrid items={actions} columns={actions.length} />
-      </Reveal>
 
       <H2>Food today</H2>
       {spot ? (

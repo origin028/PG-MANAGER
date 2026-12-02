@@ -63,9 +63,8 @@ export default function RoomDetail() {
               <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Sharing</Text>
               <Segmented value={f.room_type} onChange={(v) => setF({ ...f, room_type: v })} options={ROOM_TYPES.map((t) => ({ value: t.value, label: t.label }))} />
               <View style={{ height: space(4) }} />
-              <Field label="Rent per bed (₹)" value={f.rent} onChangeText={(t) => setF({ ...f, rent: digits(t) })} keyboardType="number-pad" hint="New residents get this rent. Current residents keep theirs (change it on their page)." />
-              <Field label="Deposit per bed (₹)" value={f.deposit} onChangeText={(t) => setF({ ...f, deposit: digits(t) })} keyboardType="number-pad" />
-              <Button title="Save room" onPress={saveRoom} loading={busy} disabled={!f.room_number.trim() || Number(f.rent) <= 0} />
+              {/* Rent/deposit per bed are no longer edited here; set per-resident instead. */}
+              <Button title="Save room" onPress={saveRoom} loading={busy} disabled={!f.room_number.trim()} />
             </Card>
           ) : null}
           {panel === "add" ? (

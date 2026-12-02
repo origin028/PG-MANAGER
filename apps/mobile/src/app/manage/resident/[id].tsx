@@ -75,7 +75,7 @@ export default function ResidentDetail() {
     invite === "sent"
       ? "Resident added. We emailed them a code to set their password; they'll fill in their details and KYC themselves."
       : invite === "failed"
-      ? "Resident added, but the login email could not be sent. Use \"Send login invite\" below."
+      ? "Resident added, but the login email could not be sent. Add their email in Edit so they can set a password and sign in."
       : invite === "none"
       ? "Resident added. Add their email (Edit) and send a login invite so they can sign in."
       : null,
@@ -86,13 +86,6 @@ export default function ResidentDetail() {
     email: "",
     monthly_rent: "",
     security_deposit: "",
-    occupation: "",
-    gender: "",
-    date_of_birth: "",
-    permanent_address: "",
-    pincode: "",
-    emergency_contact_name: "",
-    emergency_contact_phone: "",
   });
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [amount, setAmount] = useState("");
@@ -116,13 +109,6 @@ export default function ResidentDetail() {
         email: d.email ?? "",
         monthly_rent: String(d.monthly_rent ?? ""),
         security_deposit: String(d.security_deposit ?? ""),
-        occupation: d.occupation ?? "",
-        gender: d.gender ?? "",
-        date_of_birth: d.date_of_birth ?? "",
-        permanent_address: d.permanent_address ?? d.address ?? "",
-        pincode: d.pincode ?? "",
-        emergency_contact_name: d.emergency_contact_name ?? "",
-        emergency_contact_phone: d.emergency_contact_phone ?? "",
       });
     }
     setPanel(panel === p ? null : p);
@@ -153,7 +139,6 @@ export default function ResidentDetail() {
             phone: digits(form.phone).slice(-10),
             monthly_rent: Number(form.monthly_rent),
             security_deposit: form.security_deposit ? Number(form.security_deposit) : undefined,
-            address: form.permanent_address,
           },
         }),
       "Details saved.",
@@ -191,12 +176,6 @@ export default function ResidentDetail() {
     run(
       () => api(`/residents/${id}/kyc/reject`, { method: "POST", json: { notes: reason.trim() } }),
       "KYC rejected.",
-    );
-
-  const invite_ = () =>
-    run(
-      () => api(`/residents/${id}/send-invite`, { method: "POST" }),
-      `Login invite sent to ${r.data?.email}. The code works for 48 hours.`,
     );
 
   const setAccess = (on: boolean) =>
@@ -306,13 +285,7 @@ export default function ResidentDetail() {
                 <Field label="Email" value={form.email} onChangeText={(t) => setForm({ ...form, email: t })} autoCapitalize="none" keyboardType="email-address" />
                 <Field label="Monthly rent (₹)" value={form.monthly_rent} onChangeText={(t) => setForm({ ...form, monthly_rent: digits(t) })} keyboardType="number-pad" hint="Applies from the next rent bill." />
                 <Field label="Security deposit (₹)" value={form.security_deposit} onChangeText={(t) => setForm({ ...form, security_deposit: digits(t) })} keyboardType="number-pad" />
-                <Field label="Occupation" value={form.occupation} onChangeText={(t) => setForm({ ...form, occupation: t })} />
-                <Field label="Gender" value={form.gender} onChangeText={(t) => setForm({ ...form, gender: t })} placeholder="e.g. Male, Female" />
-                <Field label="Date of birth" value={form.date_of_birth} onChangeText={(t) => setForm({ ...form, date_of_birth: t })} placeholder="YYYY-MM-DD" />
-                <Field label="Permanent address" value={form.permanent_address} onChangeText={(t) => setForm({ ...form, permanent_address: t })} placeholder="House/Flat, Street, Area, City" />
-                <Field label="Pincode" value={form.pincode} onChangeText={(t) => setForm({ ...form, pincode: digits(t).slice(0, 6) })} keyboardType="number-pad" />
-                <Field label="Emergency contact name" value={form.emergency_contact_name} onChangeText={(t) => setForm({ ...form, emergency_contact_name: t })} />
-                <Field label="Emergency contact mobile" value={form.emergency_contact_phone} onChangeText={(t) => setForm({ ...form, emergency_contact_phone: t })} keyboardType="phone-pad" />
+                <Body muted style={{ fontSize: 13, marginBottom: space(3) }}>Occupation, gender, date of birth, address and emergency contact come from the resident's own KYC and can't be edited here.</Body>
                 <Button title="Save details" onPress={save} loading={busy} disabled={form.full_name.trim().length < 2 || digits(form.phone).length < 10} />
               </Card>
             ) : null}
@@ -410,7 +383,6 @@ export default function ResidentDetail() {
                 <Body muted style={{ fontSize: 14 }}>
                   {d.email ? `Sign-in: ${d.email} or ${d.phone}. Send a code if they haven't set a password or forgot it.` : "Add their email (Edit) so they can set a password and sign in."}
                 </Body>
-                {d.email ? <Button title="Send login invite" variant="secondary" onPress={invite_} loading={busy} /> : null}
               </Card>
             ) : null}
 

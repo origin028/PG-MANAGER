@@ -2,7 +2,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
-  Bed, Bell, Buildings, ChatCircleDots, CurrencyInr, DoorOpen, IdentificationCard, LockKey, Megaphone,
+  Bed, Bell, Buildings, ChatCircleDots, DoorOpen, IdentificationCard, LockKey, Megaphone,
   ArrowRight, QrCode, Receipt, TrendUp, UserCheck, UserPlus, Users, Wallet, WarningCircle,
 } from "phosphor-react-native";
 import { Chip } from "@/components/charts";
@@ -28,11 +28,12 @@ type ToDo = { key: keyof Stats; title: (n: number) => string; href: string; icon
 const kind = (t?: string) => (t === "WOMEN_ONLY" ? "Women only" : t === "MEN_ONLY" ? "Men only" : "Co-living");
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/* "new sign-ups to approve" and "rent due" are deliberately left out here — both already have
+ * their own dedicated surface on this same Home screen (the Resident Approvals banner, and the
+ * rent-collected progress bar), so repeating them in this list was pure duplication. */
 const TODOS: ToDo[] = [
-  { key: "signups_waiting", title: (n) => `${plural(n, "new sign-up", "new sign-ups")} to approve`, href: "/manage/approvals", icon: UserCheck, tone: "violet" },
   { key: "upi_to_confirm", title: (n) => `${plural(n, "UPI payment", "UPI payments")} to confirm`, href: "/manage/confirm-payments", icon: Wallet, tone: "green" },
   { key: "kyc_to_verify", title: (n) => `${n} KYC ${n === 1 ? "is" : "are"} ready to check`, href: "/owner/residents", icon: IdentificationCard, tone: "blue" },
-  { key: "rent_due", title: (n) => `${rupees(n)} rent due`, href: "/owner/money?tab=dues", icon: CurrencyInr, tone: "amber" },
   { key: "open_complaints", title: (n) => `${plural(n, "open complaint", "open complaints")}`, href: "/manage/complaints", icon: ChatCircleDots, tone: "rose" },
   { key: "access_paused", title: (n) => `${plural(n, "resident's", "residents'")} app access paused`, href: "/owner/residents", icon: LockKey, tone: "sand" },
 ];

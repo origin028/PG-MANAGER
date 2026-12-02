@@ -3,37 +3,34 @@ import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
-  Megaphone, QrCode, SignOut, User, UserPlus, Users, Wallet,
+  Megaphone, QrCode, SignOut, User, Users, Wallet,
 } from "phosphor-react-native";
 import { confirmAction } from "@/components/kit";
 import { useSession, type Role } from "@/lib/session";
 import { color, radius, space, type } from "@/lib/theme";
 
-type Item = { href: string; label: string; icon: typeof House; match?: string[] };
+type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean };
 const OWNER: { group?: string; items: Item[] }[] = [
   { items: [
     { href: "/owner", label: "Home", icon: House },
     { href: "/manage/notifications", label: "Alerts", icon: Bell },
-    { href: "/owner/residents", label: "Residents", icon: Users, match: ["/manage/resident", "/manage/add-resident", "/manage/approvals", "/approve"] },
     { href: "/owner/rooms", label: "Rooms & beds", icon: Bed, match: ["/manage/room"] },
+    { href: "/owner/residents", label: "Residents", icon: Users, match: ["/manage/resident", "/manage/add-resident", "/manage/approvals", "/approve"] },
     { href: "/owner/money", label: "Payments", icon: Wallet, match: ["/manage/confirm-payments"] },
-    { href: "/manage/finance", label: "Finance", icon: ChartBar },
-  ] },
-  { group: "Your PGs", items: [
     { href: "/manage/properties", label: "Properties", icon: Buildings },
-    { href: "/manage/staff", label: "Staff", icon: IdentificationBadge },
-    { href: "/manage/menu", label: "Food menu", icon: ForkKnife },
+    { href: "/manage/finance", label: "Finance", icon: ChartBar },
+    { href: "/manage/reports", label: "Reports", icon: ChartLineUp },
   ] },
   { group: "Day to day", items: [
     { href: "/manage/complaints", label: "Complaints", icon: ChatCircleDots },
+    { href: "/manage/menu", label: "Food menu", icon: ForkKnife },
     { href: "/manage/announcements", label: "Announcements", icon: Megaphone },
-    { href: "/manage/leads", label: "Leads", icon: UserPlus },
-    { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
+    { href: "/manage/staff", label: "Staff", icon: IdentificationBadge },
     { href: "/manage/attendance", label: "Attendance", icon: Fingerprint },
   ] },
-  { group: "Analytics & Settings", items: [
-    { href: "/manage/reports", label: "Reports", icon: ChartLineUp },
-    { href: "/manage/kitchen", label: "Kitchen & meal passes", icon: CookingPot },
+  { items: [
+    { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
+    { href: "/manage/kitchen", label: "Kitchen & meal passes", icon: CookingPot, disabled: true },
     { href: "/manage/settings", label: "Settings", icon: Gear },
   ] },
 ];
@@ -84,13 +81,18 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
             <View key={gi} style={{ marginBottom: space(4) }}>
               {g.group ? <Text style={[type.small, { color: color.ink3, fontWeight: "600", paddingHorizontal: space(3), marginBottom: space(1.5) }]}>{g.group}</Text> : null}
               {g.items.map((it) => {
-                const on = isActive(path, it);
+                const on = !it.disabled && isActive(path, it);
                 const Icon = it.icon;
                 return (
-                  <Pressable key={it.href} onPress={() => router.push(it.href as never)} accessibilityRole="link"
+                  <Pressable key={it.href} disabled={it.disabled} onPress={() => router.push(it.href as never)} accessibilityRole="link"
                     style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 42, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.ink : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
-                    <Icon size={20} color={on ? color.bg : color.ink} weight={on ? "fill" : "regular"} />
-                    <Text style={[type.label, { color: on ? color.bg : color.ink, fontWeight: on ? "600" : "500" }]}>{it.label}</Text>
+                    <Icon size={20} color={it.disabled ? color.ink3 : on ? color.bg : color.ink} weight={on ? "fill" : "regular"} />
+                    <Text style={[type.label, { color: it.disabled ? color.ink3 : on ? color.bg : color.ink, fontWeight: on ? "600" : "500", flex: 1 }]}>{it.label}</Text>
+                    {it.disabled ? (
+                      <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
+                        <Text style={[type.small, { color: color.ink3, fontSize: 10, fontWeight: "700" }]}>Soon</Text>
+                      </View>
+                    ) : null}
                   </Pressable>
                 );
               })}

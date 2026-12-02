@@ -1,14 +1,16 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Wrench } from "phosphor-react-native";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
 import { Header } from "@/components/kit";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
 import { listOf } from "@/lib/owner";
-import { color, space, type } from "@/lib/theme";
+import { color, radius, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
+
+const QUICK_REPLIES = ["Done", "Need some time"];
 
 type StaffM = { id: string; name: string; role: string; is_active: boolean };
 type Complaint = { assigned_staff_name?: string; id: string; title: string; description?: string; category: string; status: string; priority?: string; created_at: string; resident_name?: string; room_number?: string };
@@ -66,6 +68,14 @@ export default function Issues() {
               {tab === "open" && assigning !== c.id && open !== c.id ? <Button title={c.assigned_staff_name ? "Reassign" : "Assign to staff"} variant="ghost" onPress={() => setAssigning(c.id)} /> : null}
               {tab === "open" ? (open === c.id ? (
                 <>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginBottom: space(2) }}>
+                    {QUICK_REPLIES.map((q) => (
+                      <Pressable key={q} onPress={() => setNote(q)}
+                        style={{ paddingHorizontal: space(3), height: 34, borderRadius: radius.pill, borderWidth: 1, borderColor: note === q ? color.ink : color.line, backgroundColor: note === q ? color.ink : color.card, justifyContent: "center" }}>
+                        <Text style={[type.small, { color: note === q ? color.bg : color.ink, fontWeight: "600" }]}>{q}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
                   <Field label="What was done?" value={note} onChangeText={setNote} placeholder="Tap replaced" />
                   {err ? <ErrorBox message={err} /> : null}
                   <Button title="Mark resolved" onPress={() => resolve(c)} loading={busy} disabled={note.trim().length < 3} />

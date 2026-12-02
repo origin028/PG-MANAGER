@@ -2,6 +2,7 @@
  * Building blocks for the owner console: page header with back/action, list rows, sections,
  * confirm dialogs and choice pickers. Keeps every management screen consistent and short.
  */
+import { Image as ExpoImage } from "expo-image";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
@@ -68,6 +69,12 @@ export function Initials({ name, size = 42 }: { name: string; size?: number }) {
       <Text style={[type.label, { color: fg, fontWeight: "700" }]}>{name.split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
     </View>
   );
+}
+
+/** Profile avatar: the resident's own photo when they have one, otherwise initials. */
+export function Avatar({ name, photoUrl, size = 42 }: { name: string; photoUrl?: string | null; size?: number }) {
+  if (!photoUrl) return <Initials name={name} size={size} />;
+  return <ExpoImage source={photoUrl} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color.cream }} contentFit="cover" />;
 }
 
 /** Native confirm on iOS/Android, window.confirm on web. */

@@ -9,7 +9,11 @@ import { Header } from "@/components/kit";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
-export type Pending = { resident_id: string; property_id: string; full_name: string; phone: string; email: string; property_name: string; occupation?: string; registered_at: string; date_of_birth?: string; emergency_contact?: string; verification_method?: string; city?: string; state?: string };
+export type Pending = {
+  resident_id: string; property_id: string; full_name: string; phone: string; email: string; property_name: string;
+  occupation?: string; registered_at: string; date_of_birth?: string; emergency_contact?: string; verification_method?: string;
+  house_flat_no?: string; street?: string; landmark?: string; city?: string; state?: string; pincode?: string;
+};
 
 export default function Approvals() {
   const { data, error, loading, refreshing, reload } = useData<{ items: Pending[] }>("/residents/pending-approvals");

@@ -4,7 +4,7 @@ import { ArrowRight, CaretLeft, CaretRight } from "phosphor-react-native";
 import { AreaChart, Chip, Donut, FlowBars, Ring, compact, useTween, type Unit } from "@/components/charts";
 import { Header, nice } from "@/components/kit";
 import { ProgressBar } from "@/components/motion";
-import { Body, Card, ErrorBox, H2, LoadingCards, Screen, Segmented } from "@/components/ui";
+import { Body, Card, ErrorBox, H2, LoadingCards, Screen } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { color, radius, rupees, space, type } from "@/lib/theme";
@@ -31,7 +31,6 @@ const METRICS: { key: keyof Point; title: string; unit: Unit; good: boolean }[] 
   { key: "collected", title: "Collected", unit: "money", good: true },
   { key: "spent", title: "Spent", unit: "money", good: false },
   { key: "residents", title: "Residents", unit: "count", good: true },
-  { key: "occupancy_percent", title: "Occupancy", unit: "percent", good: true },
   { key: "collection_rate_percent", title: "Rent collected %", unit: "percent", good: true },
   { key: "unpaid_now", title: "Unpaid", unit: "money", good: false },
 ];
@@ -65,11 +64,13 @@ function Kpi({ title, value, d, upIsGood, unit, vs, hint, width }: { title: stri
 
 export default function Finance() {
   const wide = useWide();
-  const { props, setCurrent } = useProperties();
+  const { props, current } = useProperties();
   const thisMonth = ym(new Date());
   const [month, setMonth] = useState(thisMonth);
   const [range, setRange] = useState<6 | 12>(6);
-  const [scope, setScope] = useState<string>("all");
+  // The owner already focused one PG from Home ("Your PGs" -> tap a card); this screen just
+  // follows that choice instead of offering its own separate property switcher.
+  const scope = current ?? "all";
   const [metric, setMetric] = useState<keyof Point>("profit");
   const [focus, setFocus] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -107,7 +108,11 @@ export default function Finance() {
           <Chip on={range === 6} onPress={() => setRange(6)}>6 months</Chip>
           <Chip on={range === 12} onPress={() => setRange(12)}>12 months</Chip>
         </View>
-        {props.length > 1 ? <Segmented value={scope} onChange={(v) => { setScope(v); if (v !== "all") setCurrent(v); }} options={[{ value: "all", label: "All homes" }, ...props.map((p) => ({ value: p.id, label: p.name }))]} /> : null}
+        {props.length > 1 && !current ? (
+          <Text style={[type.label, { color: color.ink3 }]}>All homes</Text>
+        ) : props.length > 1 ? (
+          <Text style={[type.label, { color: color.ink }]}>{props.find((p) => p.id === current)?.name}</Text>
+        ) : null}
       </View>
 
       {loading && !data ? <LoadingCards /> : error && !data ? <ErrorBox message={error} onRetry={reload} /> : c && data && (

@@ -4,7 +4,7 @@ from typing import Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError, PermissionDeniedError
+from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.models.bed import Bed
 from app.models.complaint import Complaint
 from app.models.food_menu import FoodMenu
@@ -30,6 +30,7 @@ from app.schemas.resident_mobile import (
     ResidentComplaintCreate,
     ResidentComplaintRead,
     ResidentDashboardResponse,
+    ResidentExitRequestResponse,
     ResidentInvoiceDetailResponse,
     ResidentInvoiceListItem,
     ResidentKYCStatusInfo,
@@ -442,6 +443,7 @@ class ResidentMobileService:
             phone=user.phone,
             email=user.email,
             avatar_url=user.avatar_url,
+            status=active_resident.status,
             date_of_birth=getattr(active_resident, "date_of_birth", None),
             gender=getattr(active_resident, "gender", None),
             occupation=getattr(active_resident, "occupation", None),
@@ -720,3 +722,13 @@ class ResidentMobileService:
             rent_reminders_enabled=pref.rent_reminders_enabled,
             maintenance_alerts_enabled=pref.maintenance_alerts_enabled,
         )
+
+    def request_exit(self, active_resident: Resident) -> ResidentExitRequestResponse:
+        """Resident self-service: puts their own tenancy on notice. The PG owner sees them
+        under the existing "On notice" filter and completes the move-out via Check out."""
+        if active_resident.status != "ACTIVE":
+            raise BadRequestError("You can only request an exit while your stay is active.")
+        active_resident.status = "NOTICE_PERIOD"
+        self.db.commit()
+        self.db.refresh(active_resident)
+        return ResidentExitRequestResponse(status=active_resident.status)

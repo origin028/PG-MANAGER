@@ -10,6 +10,7 @@ import { onPortalOff } from "@/lib/api";
 import { registerOwnerPhone } from "@/lib/push";
 import { SessionProvider, useSession } from "@/lib/session";
 import { color } from "@/lib/theme";
+import { ThemeProvider, useTheme } from "@/lib/theme-context";
 
 /** Sends people to the right place: signed-out -> welcome, resident -> resident tabs, owner -> owner tabs. */
 function Gate() {
@@ -31,7 +32,7 @@ function Gate() {
     // Paths each mode may visit; anything else redirects to that mode's home.
     const allowed: Record<string, string[]> = {
       signedOut: ["/welcome", "/resident-login", "/owner-login", "/join", "/set-password"],
-      resident: ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused"],
+      resident: ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused", "/notifications", "/call-management"],
       kitchen: ["/kitchen"],
       owner: ["/owner", "/approve", "/manage"],
     };
@@ -59,13 +60,25 @@ function Gate() {
   return wide && mode ? <WebShell mode={mode}>{stack}</WebShell> : stack;
 }
 
+/** Remounted by `key={mode}` so every screen re-reads the freshly mutated `color.*` tokens. */
+function Themed() {
+  const { mode } = useTheme();
+  return (
+    <View key={mode} style={{ flex: 1 }}>
+      <StatusBar style={mode === "dark" ? "light" : "dark"} />
+      <Gate />
+      <ToastHost />
+    </View>
+  );
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SessionProvider>
-        <StatusBar style="dark" />
-        <Gate />
-        <ToastHost />
+        <ThemeProvider>
+          <Themed />
+        </ThemeProvider>
       </SessionProvider>
     </SafeAreaProvider>
   );

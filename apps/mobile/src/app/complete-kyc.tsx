@@ -72,8 +72,9 @@ export default function CompleteKyc() {
 
   return (
     <Screen narrow>
-      <Pressable onPress={back} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={back} hitSlop={12} style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(1), alignSelf: "flex-start" }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
+        <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>Back</Text>
       </Pressable>
       {loadError ? <View style={{ marginTop: space(6) }}><ErrorBox message={loadError} /></View> : !k ? <View style={{ marginTop: space(6) }}><LoadingCards /></View> : (
         <>

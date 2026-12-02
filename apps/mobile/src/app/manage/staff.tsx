@@ -10,7 +10,7 @@ import { useData } from "@/lib/use-data";
 
 type S = { id: string; name: string; role: string; phone: string; email?: string; salary: number; joining_date?: string; is_active: boolean; property_id?: string; property_name?: string };
 type Form = { id?: string; name: string; role: string; phone: string; salary: string; joining_date: string; property_id: string };
-const ROLES = ["WARDEN", "COOK", "HOUSEKEEPING", "SECURITY", "MAINTENANCE", "MANAGER"];
+const ROLES = ["WARDEN", "COOK", "HOUSEKEEPING", "SECURITY", "MAINTENANCE", "MANAGER", "OTHER"];
 
 /** Staff register (people on payroll). Kitchen app logins are managed separately in Kitchen & meal passes. */
 export default function Staff() {

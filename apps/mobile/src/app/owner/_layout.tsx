@@ -67,7 +67,7 @@ export default function OwnerTabs() {
         headerShown: false,
         tabBarActiveTintColor: color.ink,
         tabBarInactiveTintColor: color.ink3,
-        tabBarStyle: wide ? { display: "none" } : tabBarBase,
+        tabBarStyle: wide ? { display: "none" } : tabBarBase(),
         tabBarBadgeStyle: { backgroundColor: color.bad, fontSize: 10, fontWeight: "700" },
         tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
         sceneStyle: { backgroundColor: color.bg },

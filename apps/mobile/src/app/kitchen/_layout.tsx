@@ -13,7 +13,7 @@ export default function KitchenTabs() {
       headerShown: false,
       tabBarActiveTintColor: color.ink,
       tabBarInactiveTintColor: color.ink3,
-      tabBarStyle: wide ? { display: "none" } : tabBarBase,
+      tabBarStyle: wide ? { display: "none" } : tabBarBase(),
       tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
       sceneStyle: { backgroundColor: color.bg },
       animation: "shift",

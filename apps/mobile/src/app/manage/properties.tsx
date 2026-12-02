@@ -44,7 +44,6 @@ export default function Properties() {
         <Card style={{ marginBottom: space(4) }}>
           <Text style={[type.h2, { color: color.ink, marginBottom: space(4) }]}>{f.id ? "Edit property" : "New property"}</Text>
           <Field label="Name" value={f.name} onChangeText={set("name")} placeholder="Origin Grand PG" />
-          <Field label="Short code" value={f.code} onChangeText={set("code")} autoCapitalize="characters" placeholder="OG-02" />
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Type</Text>
           <Segmented value={f.property_type} onChange={set("property_type")} options={TYPES} />
           <View style={{ height: space(4) }} />
@@ -56,7 +55,7 @@ export default function Properties() {
           <Field label="Contact mobile" value={f.contact_phone} onChangeText={set("contact_phone")} keyboardType="phone-pad" />
           <Field label="Contact email" value={f.contact_email} onChangeText={set("contact_email")} autoCapitalize="none" keyboardType="email-address" />
           {error ? <ErrorBox message={error} /> : null}
-          <Button title={f.id ? "Save changes" : "Create property"} onPress={save} loading={busy} disabled={!f.name.trim() || !f.code.trim() || !f.address_line1.trim() || f.pincode.length !== 6} />
+          <Button title={f.id ? "Save changes" : "Create property"} onPress={save} loading={busy} disabled={!f.name.trim() || !f.address_line1.trim() || f.pincode.length !== 6} />
           {f.id ? (
             <Button title="Deactivate property" variant="danger" style={{ marginTop: space(2) }} onPress={() => confirmAction("Deactivate this property?", "Only possible when nobody lives there. Its records are kept.", "Deactivate", async () => {
               setBusy(true); setError(null);

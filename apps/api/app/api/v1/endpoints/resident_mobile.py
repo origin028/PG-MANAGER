@@ -14,6 +14,7 @@ from app.schemas.resident_mobile import (
     ResidentComplaintCreate,
     ResidentComplaintRead,
     ResidentDashboardResponse,
+    ResidentExitRequestResponse,
     ResidentInvoiceDetailResponse,
     ResidentInvoiceListItem,
     ResidentPaymentHistoryItem,
@@ -522,3 +523,28 @@ async def submit_my_kyc(request: Request, current_user: User = Depends(get_curre
                 f"{r.full_name} sent their details and ID photos at {prop.name if prop else 'your PG'}.", f"/manage/resident/{r.id}")
     return APIResponse(success=True, message="Thanks! Your details were sent to the PG for verification.",
                        data={"kyc_status": r.kyc_status})
+
+
+# ---------------------------------------------------------------------------
+# 10. Resident-Initiated Exit
+# ---------------------------------------------------------------------------
+@router.post(
+    "/exit-request",
+    response_model=APIResponse[ResidentExitRequestResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Request to Move Out",
+)
+def request_exit(
+    active_resident: Resident = Depends(get_current_active_resident),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Resident self-service: puts their tenancy on notice so their PG sees them under
+    "On notice" and can follow up on move-out, deposit refund, and check-out."""
+    service = ResidentMobileService(db)
+    data = service.request_exit(active_resident)
+    from app.services.alert_service import notify_home
+
+    notify_home(db, active_resident.property_id, "RESIDENT_EXIT_REQUESTED", f"{current_user.full_name} wants to move out",
+               f"{current_user.full_name} requested to move out via the app. They're now on notice.", f"/manage/resident/{active_resident.id}")
+    return APIResponse(success=True, message="You're now on notice. Your PG has been let know.", data=data)

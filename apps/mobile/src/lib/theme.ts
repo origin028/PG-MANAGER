@@ -1,5 +1,5 @@
 /** Origin Living mobile design tokens: bright cream + pure black, same as the website. */
-export const color = {
+const LIGHT = {
   bg: "#fbf8f1",
   card: "#ffffff",
   cream: "#f2ede2",
@@ -13,7 +13,32 @@ export const color = {
   warnBg: "#fbf0dc",
   bad: "#b3261e",
   badBg: "#fbe7e5",
-} as const;
+};
+
+const DARK = {
+  bg: "#141311",
+  card: "#1f1d19",
+  cream: "#2a2722",
+  ink: "#f5f2ea",
+  ink2: "#d8d3c8",
+  ink3: "#938c7e",
+  line: "#33302a",
+  ok: "#3fae76",
+  okBg: "#1b3328",
+  warn: "#d59a3c",
+  warnBg: "#3a2e16",
+  bad: "#e0564c",
+  badBg: "#3a1e1b",
+};
+
+/** Mutable in place (not reassigned) so every `color.x` read across the app stays live;
+ * `setThemeMode` below mutates these same keys, and the root layout force-remounts the
+ * tree on toggle so every component re-reads the fresh values. See lib/theme-context.tsx. */
+export const color: typeof LIGHT = { ...LIGHT };
+
+export function setThemeMode(mode: "light" | "dark") {
+  Object.assign(color, mode === "dark" ? DARK : LIGHT);
+}
 
 /** Soft accent pairs [background, foreground] for icon tiles and highlights. Used sparingly next to the black/cream brand. */
 export const tint = {

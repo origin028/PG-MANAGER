@@ -2,21 +2,26 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { X } from "phosphor-react-native";
+import { Avatar } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Row, Screen, Segmented, Skeleton } from "@/components/ui";
 import type { Pending } from "@/app/manage/approvals";
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
+import { loadProtectedImage } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 
 type Bed = { id: string; room_id: string; room_number?: string; bed_number: string; monthly_rent?: number };
 const DOCS = [
-  ["aadhaar_front", "Aadhaar front"], ["aadhaar_back", "Aadhaar back"], ["pan_card", "PAN"], ["passport", "Passport"], ["resident_selfie", "Selfie"],
+  ["aadhaar_front", "Aadhaar front"], ["aadhaar_back", "Aadhaar back"], ["pan_card", "PAN"], ["passport", "Passport"],
 ] as const;
+
+const addressOf = (p: Pending) => [p.house_flat_no, p.street, p.landmark, p.city, p.state, p.pincode].filter(Boolean).join(", ");
 
 export default function Approve() {
   const { id, data } = useLocalSearchParams<{ id: string; data?: string }>();
   const p = data ? (JSON.parse(data) as Pending) : null;
+  const [selfie, setSelfie] = useState<string | null>(null);
   const [beds, setBeds] = useState<Bed[] | null>(null);
   const [bedId, setBedId] = useState<string>("");
   const [rent, setRent] = useState("");
@@ -33,6 +38,11 @@ export default function Approve() {
     if (!p?.property_id) return;
     api<Bed[]>(`/beds?property_id=${p.property_id}&status=AVAILABLE`).then(setBeds).catch(() => setBeds([]));
   }, [p?.property_id]);
+
+  useEffect(() => {
+    if (!id) return;
+    loadProtectedImage(`/residents/${id}/kyc-document/resident_selfie`).then(setSelfie).catch(() => setSelfie(null));
+  }, [id]);
 
   const bed = beds?.find((b) => b.id === bedId);
   const validDay = Number(dueDay) >= 1 && Number(dueDay) <= 28;
@@ -62,7 +72,8 @@ export default function Approve() {
 
   return (
     <Screen>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(4) }}>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(4), gap: space(3) }}>
+        <Avatar name={p?.full_name ?? "?"} photoUrl={selfie} size={44} />
         <Text style={[type.h1, { color: color.ink, flex: 1 }]} numberOfLines={1}>{p?.full_name ?? "Resident"}</Text>
         <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
       </View>
@@ -73,6 +84,7 @@ export default function Approve() {
           {p.occupation ? <Row label="Occupation" value={p.occupation} /> : null}
           {p.date_of_birth ? <Row label="Born" value={fmtDate(p.date_of_birth)} /> : null}
           {p.emergency_contact ? <Row label="Emergency" value={p.emergency_contact} /> : null}
+          {addressOf(p) ? <Row label="Permanent address" value={addressOf(p)} /> : null}
           <Row label="Home" value={p.property_name} />
         </Card>
       ) : null}
