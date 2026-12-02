@@ -52,6 +52,9 @@ class Settings(BaseSettings):
 
     # ---- Database ----------------------------------------------------------
     DATABASE_URL: str = ""
+    # "postgres" (default, full feature set) or "firestore" (no-cost mode: skips Postgres/Cloud SQL
+    # entirely; only the auth/residents/payments/kitchen demo path is served, from Firestore).
+    DATA_BACKEND: str = "postgres"
 
     # ---- Payments (unchanged behaviour; mock is blocked in production) -----
     PAYMENT_GATEWAY_PROVIDER: str = "AUTO"
@@ -170,6 +173,12 @@ class Settings(BaseSettings):
                 self.CORS_ORIGINS = list(_DEV_CORS)
             return self
 
+        if self.DATA_BACKEND.strip().lower() == "firestore" and not self.DATABASE_URL:
+            # Never connected to (DATA_BACKEND=firestore): a syntactically valid placeholder so
+            # SQLAlchemy's create_engine(), called eagerly at import time by the not-yet-ported
+            # endpoint modules, doesn't raise on an empty string and crash the whole app at boot.
+            self.DATABASE_URL = "postgresql+psycopg://unused:unused@localhost/unused"
+
         problems: List[str] = []
         if self.DEBUG:
             problems.append("DEBUG must be false in production")
@@ -184,8 +193,9 @@ class Settings(BaseSettings):
                 Fernet(self.ENCRYPTION_KEY.encode())
             except Exception:
                 problems.append("ENCRYPTION_KEY is not a valid Fernet key")
-        if not self.DATABASE_URL or "localhost" in self.DATABASE_URL or "127.0.0.1" in self.DATABASE_URL:
-            problems.append("DATABASE_URL must point to the production database")
+        if self.DATA_BACKEND.strip().lower() != "firestore":
+            if not self.DATABASE_URL or "localhost" in self.DATABASE_URL or "127.0.0.1" in self.DATABASE_URL:
+                problems.append("DATABASE_URL must point to the production database")
         if not self.CORS_ORIGINS or "*" in self.CORS_ORIGINS:
             problems.append("CORS_ORIGINS must be an explicit allow-list (no '*')")
         if self.PAYMENT_GATEWAY_PROVIDER.strip().upper() == "MOCK":

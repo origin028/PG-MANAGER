@@ -19,30 +19,33 @@ async def lifespan(app: FastAPI):
     setup_logging()
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
 
-    # 1. Non-destructive database connectivity ping
-    try:
-        from app.db.session import engine
-        import sqlalchemy as sa
-        with engine.connect() as conn:
-            conn.execute(sa.text("SELECT 1"))
-        logger.info("Database connection verified successfully.")
-    except Exception as exc:
-        logger.error(f"Database connectivity verification check failed: {type(exc).__name__}")
-        if settings.is_production:
-            raise RuntimeError("Database connectivity check failed on startup.") from exc
+    if settings.DATA_BACKEND.strip().lower() == "firestore":
+        logger.info("DATA_BACKEND=firestore: skipping Postgres connectivity check and role bootstrap.")
+    else:
+        # 1. Non-destructive database connectivity ping
+        try:
+            from app.db.session import engine
+            import sqlalchemy as sa
+            with engine.connect() as conn:
+                conn.execute(sa.text("SELECT 1"))
+            logger.info("Database connection verified successfully.")
+        except Exception as exc:
+            logger.error(f"Database connectivity verification check failed: {type(exc).__name__}")
+            if settings.is_production:
+                raise RuntimeError("Database connectivity check failed on startup.") from exc
 
-    # 2. Idempotent system role bootstrap (schema is migrated by the release step, never at boot)
-    try:
-        from app.db.session import SessionLocal
-        from app.services.role_service import ensure_system_roles_exist
+        # 2. Idempotent system role bootstrap (schema is migrated by the release step, never at boot)
+        try:
+            from app.db.session import SessionLocal
+            from app.services.role_service import ensure_system_roles_exist
 
-        with SessionLocal() as db:
-            ensure_system_roles_exist(db)
-        logger.info("System roles verified and active.")
-    except Exception as exc:
-        logger.error(f"Error ensuring system roles on startup: {exc}", exc_info=True)
-        if settings.is_production:
-            raise RuntimeError("System role bootstrap failed. Run `alembic upgrade head` first.") from exc
+            with SessionLocal() as db:
+                ensure_system_roles_exist(db)
+            logger.info("System roles verified and active.")
+        except Exception as exc:
+            logger.error(f"Error ensuring system roles on startup: {exc}", exc_info=True)
+            if settings.is_production:
+                raise RuntimeError("System role bootstrap failed. Run `alembic upgrade head` first.") from exc
 
     yield
     # Shutdown lifecycle

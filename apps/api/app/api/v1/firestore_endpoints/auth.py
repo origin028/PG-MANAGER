@@ -1,0 +1,125 @@
+"""DATA_BACKEND=firestore: login/me/refresh, plus resident self-registration by email OTP
+(matches apps/mobile's join.tsx). Admin registration-by-email and the OTP resident *login* path
+are out of scope for the demo path: residents sign in with a password instead (also supported
+by /login below), which the join/approve flow already sets at approval time."""
+import secrets
+
+from fastapi import APIRouter, Depends, Request, status
+from pydantic import BaseModel, EmailStr, Field
+
+from app.core.config import settings
+from app.core.exceptions import AuthenticationError, BadRequestError
+from app.core.security import create_access_token, create_refresh_token, decode_token
+from app.firestore_db import repo
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user
+from app.integrations.email import get_email_provider, mask_email
+from app.schemas.auth import LoginRequest, RefreshRequest, TokenResponse
+from app.schemas.common import APIResponse
+from app.schemas.user import PropertySummary, RoleRead, UserProfile
+
+router = APIRouter()
+
+
+class RegisterOtpVerify(BaseModel):
+    phone: str = Field(min_length=10, max_length=15)
+    otp: str = Field(min_length=4, max_length=10)
+
+ROLE_DISPLAY = {
+    "SUPER_ADMIN": "Owner", "PROPERTY_MANAGER": "Manager", "STAFF": "Staff",
+    "KITCHEN": "Kitchen", "RESIDENT": "Resident",
+}
+
+
+def _profile(doc: dict) -> UserProfile:
+    role_name = doc["role_name"]
+    properties = [PropertySummary(id=pid, name="", code="", property_type="PG", city="", is_active=True)
+                  for pid in (doc.get("property_ids") or [])]
+    return UserProfile(
+        id=doc["id"], company_id=doc["company_id"], full_name=doc.get("full_name") or "",
+        email=doc.get("email"), phone=doc.get("phone") or "",
+        role=RoleRead(id=role_name, name=role_name, display_name=ROLE_DISPLAY.get(role_name, role_name),
+                      permissions=[], is_system_role=True),
+        allowed_properties=properties, is_active=doc.get("is_active", True), is_verified=doc.get("is_verified", True),
+        approval_status="APPROVED", created_at=doc.get("created_at") or "2026-01-01T00:00:00Z",
+    )
+
+
+def _tokens(doc: dict) -> TokenResponse:
+    access = create_access_token(subject=doc["id"], claims={"role": doc["role_name"]})
+    refresh = create_refresh_token(subject=doc["id"])
+    return TokenResponse(access_token=access, refresh_token=refresh, token_type="bearer",
+                          expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=_profile(doc))
+
+
+@router.post("/login", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
+def login(payload: LoginRequest):
+    doc = repo.authenticate(payload.identifier, payload.password)
+    if not doc:
+        raise AuthenticationError("Incorrect email/phone or password.")
+    return APIResponse(success=True, message="Signed in.", data=_tokens(doc))
+
+
+@router.post("/refresh", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
+def refresh_token(payload: RefreshRequest):
+    try:
+        claims = decode_token(payload.refresh_token)
+    except Exception:
+        raise AuthenticationError("Invalid or expired refresh token.")
+    if claims.get("type") != "refresh":
+        raise AuthenticationError("Invalid token type.")
+    doc = repo.get_user(claims["sub"])
+    if not doc or not doc.get("is_active"):
+        raise AuthenticationError("Account is no longer active.")
+    return APIResponse(success=True, message="Refreshed.", data=_tokens(doc))
+
+
+@router.post("/logout", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def logout():
+    return APIResponse(success=True, message="Signed out.", data={})
+
+
+@router.get("/me", response_model=APIResponse[UserProfile], status_code=status.HTTP_200_OK)
+def get_current_user_profile(current_user: FSUser = Depends(get_current_fs_user)):
+    doc = repo.get_user(current_user.id)
+    return APIResponse(success=True, message="Current user.", data=_profile(doc))
+
+
+@router.get("/resident/properties", status_code=status.HTTP_200_OK)
+def resident_join_properties():
+    """Unauthenticated: which homes a prospective resident can pick on the Join screen."""
+    props = repo.list_all_active_properties()
+    return [{"id": p["id"], "name": p["name"], "city": p.get("city")} for p in props]
+
+
+@router.post("/resident/register/otp/request", status_code=status.HTTP_200_OK)
+async def request_resident_registration_otp(request: Request):
+    """Multipart form (matches join.tsx's FormData, KYC doc files included but not stored in
+    this demo path — see module docstring). Emails a 6-digit code to the address given."""
+    form = await request.form()
+    data = {k: v for k, v in form.items() if isinstance(v, str)}
+    phone = "".join(ch for ch in str(data.get("primary_phone", "")) if ch.isdigit())[-10:]
+    email = str(data.get("email", "")).strip().lower()
+    if len(phone) != 10 or "@" not in email:
+        raise BadRequestError("A valid phone number and email are required.")
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email})
+    get_email_provider().send_email(email, "Your Origin Living verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
+    return {"email_masked": mask_email(email)}
+
+
+@router.post("/resident/register/otp/verify", status_code=status.HTTP_200_OK)
+def verify_resident_registration_otp(payload: RegisterOtpVerify):
+    phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    pending = repo.get_pending_registration(phone)
+    if not pending or pending.get("otp") != payload.otp:
+        raise AuthenticationError("Incorrect or expired code.")
+    d = pending["data"]
+    prop = repo.get_property(d.get("property_id", "")) or {}
+    resident = repo.request_resident_signup(
+        company_id=prop.get("company_id", ""), property_id=d.get("property_id", ""),
+        property_name=prop.get("name", ""), full_name=d.get("full_name", ""), phone=phone, email=d.get("email"),
+        extra={"date_of_birth": d.get("date_of_birth"), "gender": d.get("gender"),
+               "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact")},
+    )
+    repo.clear_pending_registration(phone)
+    return APIResponse(success=True, message="Registered. Pending owner approval.", data={"resident_id": resident["id"]})
