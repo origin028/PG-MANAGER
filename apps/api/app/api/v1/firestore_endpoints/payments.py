@@ -37,9 +37,24 @@ def _out(p: dict) -> dict:
     }
 
 
+def _own_property(property_id: str, current_user: FSUser) -> dict:
+    prop = repo.get_property(property_id)
+    if not prop or prop.get("company_id") != current_user.company_id:
+        raise NotFoundError("Property not found.")
+    return prop
+
+
+def _own_payment(payment_id: str, current_user: FSUser) -> dict:
+    p = repo.get_payment(payment_id)
+    if not p or p.get("company_id") != current_user.company_id:
+        raise NotFoundError("Payment not found.")
+    return p
+
+
 @router.get("", response_model=APIResponse[PaginatedData[dict]], status_code=status.HTTP_200_OK)
 def list_payments(property_id: str = Query(...), page_size: int = Query(100),
                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_property(property_id, current_user)
     items = [_out(p) for p in repo.list_payments(property_id, status="PENDING_VERIFICATION", limit=page_size)]
     return APIResponse(success=True, message=f"{len(items)} payments.",
                         data=PaginatedData(items=items, total=len(items), page=1, page_size=page_size, total_pages=1))
@@ -47,22 +62,23 @@ def list_payments(property_id: str = Query(...), page_size: int = Query(100),
 
 @router.get("/history", response_model=APIResponse[list], status_code=status.HTTP_200_OK)
 def get_payment_history(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    items = repo.list_payments(property_id, status="SUCCESS") if property_id else []
+    if not property_id:
+        return APIResponse(success=True, message="0 payments.", data=[])
+    _own_property(property_id, current_user)
+    items = repo.list_payments(property_id, status="SUCCESS")
     return APIResponse(success=True, message=f"{len(items)} payments.", data=[_out(p) for p in items])
 
 
 @router.get("/{payment_id}/status", status_code=status.HTTP_200_OK)
 def get_payment_status(payment_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    p = repo.get_payment(payment_id)
-    if not p:
-        raise NotFoundError("Payment not found.")
+    p = _own_payment(payment_id, current_user)
     return APIResponse(success=True, message="Payment status.", data=_out(p))
 
 
 @router.post("/manual", status_code=status.HTTP_201_CREATED)
 def record_manual_payment(payload: ManualPaymentRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     resident = repo.get_resident(payload.resident_id)
-    if not resident:
+    if not resident or resident.get("company_id") != current_user.company_id:
         raise NotFoundError("Resident not found.")
     p = repo.record_manual_payment(
         company_id=current_user.company_id, property_id=resident["property_id"], resident_id=resident["id"],
@@ -74,8 +90,6 @@ def record_manual_payment(payload: ManualPaymentRequest, current_user: FSUser = 
 
 @router.post("/upi/{payment_id}/admin-settle", status_code=status.HTTP_200_OK)
 def admin_settle_upi_payment(payment_id: str, payload: SettleRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    p = repo.get_payment(payment_id)
-    if not p:
-        raise NotFoundError("Payment not found.")
+    _own_payment(payment_id, current_user)
     p = repo.admin_settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
     return APIResponse(success=True, message="Payment marked as paid.", data=_out(p))

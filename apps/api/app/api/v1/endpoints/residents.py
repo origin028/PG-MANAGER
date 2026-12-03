@@ -4,7 +4,7 @@ from pathlib import Path
 import secrets
 from typing import List, Optional
 import uuid
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import Response
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -13,7 +13,7 @@ from app.services.file_service import FileService
 from app.services.deposit_service import DepositService, compute_exit_settlement, money
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.core.security import get_password_hash
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services.audit_service import record_audit_log
 from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access
@@ -276,8 +276,7 @@ def onboard_resident(
         success=True,
         message=f"Resident '{resident.full_name}' added."
         + (f" We emailed {clean_email} a code to set their password." if invite_sent else
-           " No login email was sent: add an email address, then use 'Send login invite'." if not clean_email else
-           " The login email could not be sent right now: use 'Send login invite' to try again."),
+           " Set a password for them below so they can sign in now."),
         data=data,
     )
 
@@ -324,6 +323,49 @@ def _send_invite(db: Session, user: User, resident: Resident) -> bool:
 
     prop = db.get(Property, resident.property_id)
     return OTPService(db).send_account_invite(user, prop.name if prop else "your PG")
+
+
+class SetPasswordRequest(BaseModel):
+    password: str = Field(..., min_length=8)
+
+
+@router.post("/{resident_id}/set-password", status_code=status.HTTP_200_OK, summary="Owner sets or resets a resident's login password directly")
+def set_resident_password(
+    resident_id: uuid.UUID,
+    payload: SetPasswordRequest,
+    request: Request,
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
+    db: Session = Depends(get_db),
+):
+    """Sets a resident's password without sending any email — the owner shares it with the resident directly.
+
+    This is the no-email path for both initial credentials and lost-password recovery. It fully
+    replaces the resident's credential with no resident-side confirmation, so it's rate-limited
+    and its audit entry carries the acting admin's IP/user-agent for investigating a compromised
+    admin account.
+    """
+    from app.core.rate_limit import hit
+
+    wait = hit(f"set-password:{current_user.id}", 10, 3600)
+    if wait:
+        raise BadRequestError(f"Too many password resets. Try again in {wait // 60 + 1} minutes.")
+
+    resident = db.get(Resident, resident_id)
+    if not resident:
+        raise NotFoundError("Resident not found.")
+    verify_property_access(resident.property_id, current_user, db)
+    user = db.get(User, resident.user_id) if resident.user_id else None
+    if not user:
+        raise BadRequestError("This resident has no linked login account.")
+    user.password_hash = get_password_hash(payload.password)
+    record_audit_log(
+        db=db, action="RESIDENT_PASSWORD_SET", resource_type="residents",
+        user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,
+        property_id=resident.property_id, resource_id=str(resident.id), details={},
+        ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+    )
+    db.commit()
+    return APIResponse(success=True, message=f"Password set for {resident.full_name}.", data={"phone": resident.phone})
 
 
 @router.post("/{resident_id}/send-invite", status_code=status.HTTP_200_OK, summary="Email the resident a code to set their password")
@@ -1181,6 +1223,11 @@ def verify_resident_kyc(
     if payload.notes:
         resident.kyc_notes = payload.notes.strip()
 
+    record_audit_log(
+        db=db, action="RESIDENT_KYC_VERIFIED", resource_type="residents",
+        user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,
+        property_id=resident.property_id, resource_id=str(resident.id), details={"notes": payload.notes} if payload.notes else {},
+    )
     db.commit()
     db.refresh(resident)
 
@@ -1204,11 +1251,23 @@ def reject_resident_kyc(
         raise NotFoundError("Resident record not found.")
     verify_property_access(resident.property_id, current_user, db)
 
+    prior_verified_by = resident.verified_by_id
+    prior_verified_at = resident.verified_at
     resident.kyc_status = "REJECTED"
     resident.kyc_notes = payload.notes.strip() if payload.notes else "KYC rejected by administrator."
     resident.verified_at = None
     resident.verified_by_id = None
 
+    record_audit_log(
+        db=db, action="RESIDENT_KYC_REJECTED", resource_type="residents",
+        user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,
+        property_id=resident.property_id, resource_id=str(resident.id),
+        details={
+            "notes": resident.kyc_notes,
+            "prior_verified_by_id": str(prior_verified_by) if prior_verified_by else None,
+            "prior_verified_at": prior_verified_at.isoformat() if prior_verified_at else None,
+        },
+    )
     db.commit()
     db.refresh(resident)
 

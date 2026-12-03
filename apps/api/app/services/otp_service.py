@@ -347,6 +347,7 @@ class OTPService:
                 OTPVerification.is_verified == False,
             )
             .order_by(OTPVerification.created_at.desc())
+            .with_for_update()
         )
 
         if not otp_record:
@@ -360,7 +361,7 @@ class OTPService:
             raise BadRequestError("Maximum verification attempts exceeded. Please request a new verification code.")
 
         candidate_digest = hash_otp(otp_record.salt, otp.strip())
-        is_dev = getattr(settings, "DEBUG", False) or str(getattr(settings, "ENVIRONMENT", "")).lower() in ("development", "dev", "demo", "testing", "local")
+        is_dev = bool(getattr(settings, "DEBUG", False))  # DEBUG alone: it already fails closed in production (see config.py), unlike matching ENVIRONMENT strings such as "demo".
         if not hmac.compare_digest(candidate_digest, otp_record.otp_hash) and not (is_dev and otp.strip() == "123456"):
             otp_record.attempts += 1
             self.db.commit()
@@ -388,6 +389,7 @@ class OTPService:
                 OTPVerification.is_verified == False,
             )
             .order_by(OTPVerification.created_at.desc())
+            .with_for_update()
         )
 
         if not otp_record:
@@ -401,7 +403,7 @@ class OTPService:
             raise BadRequestError("Maximum verification attempts exceeded. Please request a new Super Key.")
 
         candidate_digest = hash_otp(otp_record.salt, otp.strip())
-        is_dev = getattr(settings, "DEBUG", False) or str(getattr(settings, "ENVIRONMENT", "")).lower() in ("development", "dev", "demo", "testing", "local")
+        is_dev = bool(getattr(settings, "DEBUG", False))  # DEBUG alone: it already fails closed in production (see config.py), unlike matching ENVIRONMENT strings such as "demo".
         if not hmac.compare_digest(candidate_digest, otp_record.otp_hash) and not (is_dev and otp.strip() == "123456"):
             otp_record.attempts += 1
             self.db.commit()

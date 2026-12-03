@@ -3,12 +3,14 @@
 are out of scope for the demo path: residents sign in with a password instead (also supported
 by /login below), which the join/approve flow already sets at approval time."""
 import secrets
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError
+from app.core.exceptions import AuthenticationError, BadRequestError, TooManyRequestsError
+from app.core.rate_limit import hit
 from app.core.security import create_access_token, create_refresh_token, decode_token
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user
@@ -101,6 +103,9 @@ async def request_resident_registration_otp(request: Request):
     email = str(data.get("email", "")).strip().lower()
     if len(phone) != 10 or "@" not in email:
         raise BadRequestError("A valid phone number and email are required.")
+    wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
+    if wait:
+        raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email})
     get_email_provider().send_email(email, "Your Origin Living verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
@@ -110,8 +115,19 @@ async def request_resident_registration_otp(request: Request):
 @router.post("/resident/register/otp/verify", status_code=status.HTTP_200_OK)
 def verify_resident_registration_otp(payload: RegisterOtpVerify):
     phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    wait = hit(f"fs-reg-otp-verify:{phone}", 5, 900)
+    if wait:
+        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
     pending = repo.get_pending_registration(phone)
-    if not pending or pending.get("otp") != payload.otp:
+    if not pending or not secrets.compare_digest(str(pending.get("otp") or ""), payload.otp):
+        raise AuthenticationError("Incorrect or expired code.")
+    created_at = pending.get("created_at")
+    try:
+        created = datetime.fromisoformat(created_at) if created_at else None
+    except ValueError:
+        created = None
+    if not created or datetime.now(timezone.utc) - created > timedelta(minutes=15):
+        repo.clear_pending_registration(phone)
         raise AuthenticationError("Incorrect or expired code.")
     d = pending["data"]
     prop = repo.get_property(d.get("property_id", "")) or {}

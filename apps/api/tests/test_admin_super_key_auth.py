@@ -267,14 +267,15 @@ def test_admin_registration_to_login_case_insensitive_super_key_and_dashboard_ac
     assert cap_resp.json()["data"]["used_beds"] == 0
 
 
-def test_admin_register_verify_correct_super_key(client: TestClient):
-    """Verify endpoint successfully activates and returns tokens with valid Common Super Key."""
+def test_admin_register_verify_is_deprecated_and_never_issues_tokens(client: TestClient):
+    """/admin/register/verify is dead backward-compat surface: /admin/register already returns a
+    fully active account, so this must never accept the shared Super Key as a login credential —
+    doing so previously let anyone holding that org-wide key impersonate ANY existing admin."""
     unique = secrets.token_hex(4)
     email = f"verify_valid_{unique}@originpg.com"
     password = "AdminPass@2026!"
     super_key = "ORG-240-X7K9-PQ82"
 
-    # Register admin
     reg_resp = client.post(
         "/api/v1/auth/admin/register",
         json={
@@ -287,56 +288,34 @@ def test_admin_register_verify_correct_super_key(client: TestClient):
     )
     assert reg_resp.status_code == 201
 
-    # Verify endpoint
     verify_resp = client.post(
         "/api/v1/auth/admin/register/verify",
-        json={
-            "email": email,
-            "super_key": super_key,
-        },
-    )
-    assert verify_resp.status_code == 200
-    data = verify_resp.json()["data"]
-    assert "access_token" in data
-    assert "refresh_token" in data
-    assert data["token_type"] == "bearer"
-    assert data["user"]["email"] == email
-
-
-def test_admin_register_verify_incorrect_super_key(client: TestClient):
-    """Verify endpoint rejects incorrect Super Key with HTTP 400 Bad Request."""
-    unique = secrets.token_hex(4)
-    email = f"verify_badkey_{unique}@originpg.com"
-    password = "AdminPass@2026!"
-    super_key = "ORG-240-X7K9-PQ82"
-
-    # Register admin
-    client.post(
-        "/api/v1/auth/admin/register",
-        json={
-            "business_name": f"BadKey PG {unique}",
-            "email": email,
-            "password": password,
-            "confirm_password": password,
-            "super_key": super_key,
-        },
-    )
-
-    # Attempt verify with incorrect super key
-    verify_resp = client.post(
-        "/api/v1/auth/admin/register/verify",
-        json={
-            "email": email,
-            "super_key": "WRONG-KEY-9999",
-        },
+        json={"email": email, "super_key": super_key},
     )
     assert verify_resp.status_code == 400
-    msg = _get_error_message(verify_resp).lower()
-    assert "invalid" in msg or "super key" in msg
+    assert "access_token" not in str(verify_resp.json())
+
+    # The real, live path still works: email + password.
+    login_resp = client.post(
+        "/api/v1/auth/admin/login",
+        json={"email": email, "password": password},
+    )
+    assert login_resp.status_code == 200
+    assert "access_token" in login_resp.json()["data"]
+
+
+def test_admin_register_verify_rejects_regardless_of_super_key(client: TestClient):
+    """Even a well-formed, correct Super Key must not authenticate anyone via this endpoint."""
+    verify_resp = client.post(
+        "/api/v1/auth/admin/register/verify",
+        json={"email": "whoever@originpg.com", "super_key": "WRONG-KEY-9999"},
+    )
+    assert verify_resp.status_code == 400
 
 
 def test_admin_register_verify_missing_super_key(client: TestClient):
-    """Verify endpoint rejects missing super_key with HTTP 422 Unprocessable Entity."""
+    """Verify endpoint rejects missing super_key with HTTP 422 Unprocessable Entity (request-shape
+    validation only — the endpoint itself no longer does anything with the value)."""
     unique = secrets.token_hex(4)
     email = f"verify_missingkey_{unique}@originpg.com"
 
@@ -349,57 +328,15 @@ def test_admin_register_verify_missing_super_key(client: TestClient):
     assert verify_resp.status_code == 422
 
 
-def test_admin_register_verify_missing_env_config(client: TestClient):
-    """Verify endpoint returns 500 CONFIGURATION_ERROR if server has no Super Key configured."""
-    unique = secrets.token_hex(4)
-    email = f"verify_unconfigured_{unique}@originpg.com"
-
-    orig_key = settings.ADMIN_REGISTRATION_SUPER_KEY
-    orig_hash = getattr(settings, "ADMIN_REGISTRATION_SUPER_KEY_HASH", "")
-    try:
-        settings.ADMIN_REGISTRATION_SUPER_KEY = ""
-        settings.ADMIN_REGISTRATION_SUPER_KEY_HASH = ""
-
-        verify_resp = client.post(
-            "/api/v1/auth/admin/register/verify",
-            json={
-                "email": email,
-                "super_key": "ORG-240-X7K9-PQ82",
-            },
-        )
-        assert verify_resp.status_code == 500
-        data = verify_resp.json()
-        assert data.get("error", {}).get("code") == "CONFIGURATION_ERROR" or "not configured" in str(data)
-    finally:
-        settings.ADMIN_REGISTRATION_SUPER_KEY = orig_key
-        settings.ADMIN_REGISTRATION_SUPER_KEY_HASH = orig_hash
-
-
-def test_admin_register_verify_incorrect_email(client: TestClient):
-    """Verify endpoint returns 404 Not Found when email does not exist."""
-    unique = secrets.token_hex(4)
-    non_existent_email = f"nonexistent_{unique}@originpg.com"
-
-    verify_resp = client.post(
-        "/api/v1/auth/admin/register/verify",
-        json={
-            "email": non_existent_email,
-            "super_key": "ORG-240-X7K9-PQ82",
-        },
-    )
-    assert verify_resp.status_code == 404
-    msg = _get_error_message(verify_resp).lower()
-    assert "not found" in msg or "administrator" in msg
-
-
-def test_admin_register_verify_already_verified_returns_tokens(client: TestClient):
-    """An already-verified account calling verify endpoint with valid Super Key receives valid tokens."""
+def test_admin_register_verify_does_not_impersonate_existing_admin(client: TestClient):
+    """The scenario this is actually guarding against: someone who knows the shared org-wide
+    Super Key (every new customer does) must not be able to get tokens for an EXISTING,
+    already-active admin's account just by supplying that admin's email."""
     unique = secrets.token_hex(4)
     email = f"already_verified_{unique}@originpg.com"
     password = "AdminPass@2026!"
     super_key = "ORG-240-X7K9-PQ82"
 
-    # Register admin (creates verified user)
     reg_resp = client.post(
         "/api/v1/auth/admin/register",
         json={
@@ -412,18 +349,17 @@ def test_admin_register_verify_already_verified_returns_tokens(client: TestClien
     )
     assert reg_resp.status_code == 201
 
-    # Call verify first time
     v1 = client.post(
         "/api/v1/auth/admin/register/verify",
         json={"email": email, "super_key": super_key},
     )
-    assert v1.status_code == 200
+    assert v1.status_code == 400
+    assert "access_token" not in str(v1.json())
 
-    # Call verify second time (already verified)
     v2 = client.post(
         "/api/v1/auth/admin/register/verify",
         json={"email": email, "super_key": super_key},
     )
-    assert v2.status_code == 200
-    assert "access_token" in v2.json()["data"]
+    assert v2.status_code == 400
+    assert "access_token" not in str(v2.json())
 

@@ -19,7 +19,11 @@ from typing import List, Optional, Union
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEV_ENVIRONMENTS = {"development", "dev", "local", "test", "testing", "demo"}
+# "demo" is deliberately NOT dev-mode here: this app has its own documented no-cost demo
+# deployment path (DATA_BACKEND=firestore), and an operator could reasonably set
+# ENVIRONMENT=demo for it — that must still get full production hardening (real secrets,
+# no OTP bypass, no wildcard CORS), not the relaxed dev defaults below.
+DEV_ENVIRONMENTS = {"development", "dev", "local", "test", "testing"}
 _DEV_DB_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/pg_management"
 _DEV_CORS = [
     "http://localhost:3000",
@@ -100,6 +104,12 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = ""
     SMTP_FROM_NAME: str = "Origin PG Living"
     SMTP_USE_TLS: bool = True
+    # Explicit, deliberate opt-out of real email delivery in production — e.g. a rollout where
+    # SMTP isn't set up yet. Must be set on purpose; leaving SMTP unconfigured by accident still
+    # fails to boot. With this on, OTPService still refuses (at request time, not at boot) to
+    # dispatch any OTP/invite email in production — owners use the direct set-password endpoint
+    # (POST /residents/{id}/set-password) instead of email-based onboarding/recovery.
+    ALLOW_EMAIL_DISABLED_IN_PRODUCTION: bool = False
 
     # ---- HTTP hardening ----------------------------------------------------
     CORS_ORIGINS: Union[List[str], str] = []
@@ -200,10 +210,10 @@ class Settings(BaseSettings):
             problems.append("CORS_ORIGINS must be an explicit allow-list (no '*')")
         if self.PAYMENT_GATEWAY_PROVIDER.strip().upper() == "MOCK":
             problems.append("PAYMENT_GATEWAY_PROVIDER=MOCK is not allowed in production")
-        if self.EMAIL_PROVIDER.strip().upper() != "SMTP":
-            problems.append("EMAIL_PROVIDER must be SMTP in production")
-        elif not (self.SMTP_USERNAME and self.SMTP_PASSWORD and self.SMTP_FROM_EMAIL):
-            problems.append("SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM_EMAIL are required")
+        if self.EMAIL_PROVIDER.strip().upper() == "SMTP" and not (self.SMTP_USERNAME and self.SMTP_PASSWORD and self.SMTP_FROM_EMAIL):
+            problems.append("SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM_EMAIL are required when EMAIL_PROVIDER=SMTP")
+        elif self.EMAIL_PROVIDER.strip().upper() != "SMTP" and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
+            problems.append("EMAIL_PROVIDER must be SMTP in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
         if self.MEAL_DEMO_OPEN:
             problems.append("MEAL_DEMO_OPEN must be false in production")
         if not (self.ADMIN_REGISTRATION_SUPER_KEY or self.ADMIN_REGISTRATION_SUPER_KEY_HASH):

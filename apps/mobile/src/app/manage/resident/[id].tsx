@@ -54,7 +54,7 @@ type Deposit = {
   entries: { type: string; amount: string; note?: string; at: string }[];
 };
 
-type Panel = null | "edit" | "move" | "deposit" | "checkout" | "reject";
+type Panel = null | "edit" | "move" | "deposit" | "checkout" | "reject" | "password";
 
 const DOCS = [
   ["aadhaar_front", "Aadhaar front"],
@@ -74,12 +74,11 @@ export default function ResidentDetail() {
   const [notice, setNotice] = useState<string | null>(
     invite === "sent"
       ? "Resident added. We emailed them a code to set their password; they'll fill in their details and KYC themselves."
-      : invite === "failed"
-      ? "Resident added, but the login email could not be sent. Add their email in Edit so they can set a password and sign in."
-      : invite === "none"
-      ? "Resident added. Add their email (Edit) and send a login invite so they can sign in."
+      : invite === "failed" || invite === "none"
+      ? "Resident added. Set a password for them below so they can sign in now."
       : null,
   );
+  const [newPassword, setNewPassword] = useState("");
   const [form, setForm] = useState({
     full_name: "",
     phone: "",
@@ -177,6 +176,12 @@ export default function ResidentDetail() {
       () => api(`/residents/${id}/kyc/reject`, { method: "POST", json: { notes: reason.trim() } }),
       "KYC rejected.",
     );
+
+  const setResidentPassword = () =>
+    run(async () => {
+      await api(`/residents/${id}/set-password`, { method: "POST", json: { password: newPassword } });
+      setNewPassword("");
+    }, "Password set. Share it with them directly — no email is sent.");
 
   const setAccess = (on: boolean) =>
     run(async () => {
@@ -380,9 +385,15 @@ export default function ResidentDetail() {
                 </View>
                 {!d.portal_enabled && d.portal_reason === "KYC_OVERDUE" ? <Body muted style={{ fontSize: 13 }}>Turning it on gives them a fresh deadline. Verifying their KYC also turns it back on.</Body> : null}
                 <Divider />
-                <Body muted style={{ fontSize: 14 }}>
-                  {d.email ? `Sign-in: ${d.email} or ${d.phone}. Send a code if they haven't set a password or forgot it.` : "Add their email (Edit) so they can set a password and sign in."}
-                </Body>
+                <Body muted style={{ fontSize: 14 }}>Sign-in: {d.phone}{d.email ? ` or ${d.email}` : ""}.</Body>
+                {panel === "password" ? (
+                  <>
+                    <Field label="New password" value={newPassword} onChangeText={setNewPassword} autoCapitalize="none" hint="At least 8 characters. You share this with them yourself — no email is sent." />
+                    <Button title="Set password" onPress={setResidentPassword} loading={busy} disabled={newPassword.trim().length < 8} />
+                  </>
+                ) : (
+                  <Button title="Set / reset password" variant="secondary" onPress={() => open("password")} />
+                )}
               </Card>
             ) : null}
 
