@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, monthName } from "@/lib/dates";
 import { listOf, useProperties } from "@/lib/owner";
-import { color, radius, rupees, space, type } from "@/lib/theme";
+import { color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type OverviewData = {
@@ -101,10 +101,12 @@ function Dues({ propertyId }: { propertyId: string }) {
 
   return (
     <>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: space(3), gap: space(2) }}>
-        <Body style={{ fontWeight: "600", flex: 1 }}>{dues.length} pending · {rupees(total)}</Body>
-        <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
-        <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" }); }} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginBottom: space(3), gap: space(2) }}>
+        <Body style={{ fontWeight: "600" }}>{dues.length} pending · {rupees(total)}</Body>
+        <View style={{ flexDirection: "row", gap: space(2) }}>
+          <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
+          <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" }); }} />
+        </View>
       </View>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
       {bill ? (
@@ -324,11 +326,11 @@ export default function PaymentsTab() {
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
           <View>
             <Text style={[type.small, { color: "#ffffffaa" }]}>Collected this month</Text>
-            <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: color.bg }} />
+            <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
           </View>
           <View style={{ alignItems: "flex-end" }}>
             <Text style={[type.small, { color: "#ffffffaa" }]}>Pending / Still due</Text>
-            <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : color.bg }} />
+            <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : onBrandBlack }} />
           </View>
         </View>
         <ProgressBar pct={pct} dark />

@@ -8,7 +8,7 @@ import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen, tap } from
 import { fmtDate, greeting, todayKey } from "@/lib/dates";
 import { mealName, mealNow } from "@/lib/meals";
 import { useProtectedImage } from "@/lib/owner";
-import { color, radius, rupees, space, type, type Tint } from "@/lib/theme";
+import { color, onBrandBlack, radius, rupees, space, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Dashboard = {
@@ -96,7 +96,7 @@ export default function Home() {
             {!d.stay_details.room_number && due <= 0 ? (
               <Card tone="black" style={{ gap: space(2) }}>
                 <Text style={[type.small, { color: "#ffffffaa" }]}>Welcome</Text>
-                <Text style={{ fontSize: 30, fontWeight: "700", letterSpacing: -1, color: color.bg }}>Your bed is being arranged</Text>
+                <Text style={{ fontSize: 30, fontWeight: "700", letterSpacing: -1, color: onBrandBlack }}>Your bed is being arranged</Text>
                 <Text style={[type.body, { color: "#ffffffaa" }]}>Your PG will assign your room and rent. You'll see it here.</Text>
               </Card>
             ) : d.stay_details.room_number && due <= 0 ? (
@@ -120,11 +120,11 @@ export default function Home() {
                   <Text style={[type.small, { color: "#ffffffaa" }]}>Rent due</Text>
                   {days !== null ? (
                     <View style={{ backgroundColor: days < 0 ? "#ff5a4f33" : "#ffffff1a", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
-                      <Text style={[type.small, { color: days < 0 ? "#ff9b93" : color.bg, fontWeight: "700" }]}>{dueText(days)}</Text>
+                      <Text style={[type.small, { color: days < 0 ? "#ff9b93" : onBrandBlack, fontWeight: "700" }]}>{dueText(days)}</Text>
                     </View>
                   ) : null}
                 </View>
-                <CountUp value={due} format={rupees} style={{ fontSize: 46, fontWeight: "700", letterSpacing: -1.6, color: color.bg }} />
+                <CountUp value={due} format={rupees} style={{ fontSize: 46, fontWeight: "700", letterSpacing: -1.6, color: onBrandBlack }} />
                 <Text style={[type.body, { color: "#ffffffaa" }]}>Due {fmtDate(d.rent_summary.rent_due_date)}</Text>
                 <Button title="Pay now with UPI" variant="secondary" onPress={() => router.push("/resident/pay")} />
               </Card>

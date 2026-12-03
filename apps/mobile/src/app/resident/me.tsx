@@ -92,7 +92,7 @@ export default function Me() {
             </View>
           </Card>
 
-          {residentStatus === "ACTIVE" ? (
+          {residentStatus !== "NOTICE_PERIOD" && residentStatus !== "CHECKED_OUT" ? (
             <Card style={{ marginTop: space(8), gap: space(2) }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
                 <DoorOpen size={20} color={color.ink} />

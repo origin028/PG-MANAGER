@@ -8,7 +8,7 @@ import { Body, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } fro
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { roomTypeLabel } from "@/lib/rooms";
-import { color, radius, rupees, space, type } from "@/lib/theme";
+import { color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Room = { id: string; room_number: string; floor_number: number; room_type: string; base_rent: number; total_beds: number; occupied_beds: number; available_beds: number; is_active: boolean };
@@ -55,14 +55,14 @@ export default function RoomsTab() {
             <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: space(2) }}>
               <View style={{ gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap" }}>
-                  <CountUp value={totals.beds - totals.occ} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: color.bg }} />
+                  <CountUp value={totals.beds - totals.occ} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
                   <Text style={[type.body, { color: "#ffffffcc" }]}> beds free · </Text>
-                  <CountUp value={emptyRoomsCount} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: color.bg }} />
+                  <CountUp value={emptyRoomsCount} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
                   <Text style={[type.body, { color: "#ffffffcc" }]}> rooms empty</Text>
                 </View>
                 <Text style={[type.small, { color: "#ffffff88" }]}>{totals.beds - totals.occ} of {totals.beds} beds free · {emptyRoomsCount} of {totalRoomsCount} rooms empty</Text>
               </View>
-              <Text style={[type.label, { color: color.bg }]}>{totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0}% full</Text>
+              <Text style={[type.label, { color: onBrandBlack }]}>{totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0}% full</Text>
             </View>
             <ProgressBar pct={totals.beds ? (totals.occ / totals.beds) * 100 : 0} dark />
           </Card>

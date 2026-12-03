@@ -56,8 +56,8 @@ export default function CallManagement() {
         <View style={{ gap: space(3) }}>
           {c.data.property_manager ? <ContactRow c={c.data.property_manager} propertyName={c.data.property_name} /> : null}
           {c.data.night_caretaker_security ? <ContactRow c={c.data.night_caretaker_security} propertyName={c.data.property_name} /> : null}
-          {c.data.staff_contacts.map((s) => <ContactRow key={s.id} c={s} propertyName={c.data!.property_name} />)}
-          {!c.data.property_manager && !c.data.night_caretaker_security && !c.data.staff_contacts.length ? (
+          {(c.data.staff_contacts ?? []).map((s) => <ContactRow key={s.id} c={s} propertyName={c.data!.property_name} />)}
+          {!c.data.property_manager && !c.data.night_caretaker_security && !(c.data.staff_contacts ?? []).length ? (
             <Empty icon={<Phone size={40} color={color.ink} weight="light" />} title="No contacts added yet" body="Your PG hasn't added staff contact numbers." />
           ) : null}
         </View>

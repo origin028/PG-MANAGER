@@ -21,7 +21,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CONTENT_MAX, useWide } from "@/lib/layout";
 import { Springy } from "@/components/motion";
-import { color, radius, shadow, space, type } from "@/lib/theme";
+import { brandBlack, color, radius, shadow, space, type } from "@/lib/theme";
 
 export const tap = () => {
   if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -91,7 +91,7 @@ export function Body({ children, muted, style }: { children: ReactNode; muted?: 
 }
 
 export function Card({ children, style, onPress, tone = "white" }: { children: ReactNode; style?: ViewStyle; onPress?: () => void; tone?: "white" | "cream" | "black" }) {
-  const bg = tone === "black" ? color.ink : tone === "cream" ? color.cream : color.card;
+  const bg = tone === "black" ? brandBlack : tone === "cream" ? color.cream : color.card;
   const lift = tone === "white" ? shadow : null;
   if (!onPress) return <View style={[s.card, lift, { backgroundColor: bg }, style]}>{children}</View>;
   return (

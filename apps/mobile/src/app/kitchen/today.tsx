@@ -3,7 +3,7 @@ import { SignOut } from "phosphor-react-native";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Screen, Segmented, Title } from "@/components/ui";
 import { useProperties } from "@/lib/owner";
 import { useSession } from "@/lib/session";
-import { color, space, type } from "@/lib/theme";
+import { color, onBrandBlack, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Today = { current_meal: string | null; next_meal: string | null; residents: number; served: Record<string, number>; recent: { name: string; room?: string; meal: string; served_at: string }[] };
@@ -23,7 +23,7 @@ export default function KitchenToday() {
         <>
           <Card tone="black" style={{ gap: space(1) }}>
             <Text style={[type.small, { color: "#ffffffaa" }]}>{data.current_meal ? "Serving now" : "Next up"}</Text>
-            <Text style={{ fontSize: 40, fontWeight: "700", letterSpacing: -1.4, color: color.bg }}>{nice(data.current_meal ?? data.next_meal) || "Closed"}</Text>
+            <Text style={{ fontSize: 40, fontWeight: "700", letterSpacing: -1.4, color: onBrandBlack }}>{nice(data.current_meal ?? data.next_meal) || "Closed"}</Text>
             {data.current_meal ? (
               <Text style={[type.body, { color: "#ffffffaa" }]}>{data.served[data.current_meal] ?? 0} of {data.residents} residents served</Text>
             ) : null}

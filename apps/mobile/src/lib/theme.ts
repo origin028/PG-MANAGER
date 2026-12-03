@@ -40,6 +40,14 @@ export function setThemeMode(mode: "light" | "dark") {
   Object.assign(color, mode === "dark" ? DARK : LIGHT);
 }
 
+/** Fixed regardless of theme — for the handful of branded "always-black" hero cards (rent
+ * due, beds overview, payments summary...) and the text/icons inside them. These must stay
+ * black-with-white-text in both themes, not invert like color.ink/color.bg do: their text
+ * was written assuming a guaranteed-black background, so making the card itself theme-
+ * reactive (as it used to be, via color.ink) silently broke contrast in dark mode. */
+export const brandBlack = "#000000";
+export const onBrandBlack = "#ffffff";
+
 /** Soft accent pairs [background, foreground] for icon tiles and highlights. Used sparingly next to the black/cream brand. */
 export const tint = {
   green: ["#e3f4ea", "#1f7a4d"],

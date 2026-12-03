@@ -6,7 +6,7 @@ import { Reveal } from "@/components/motion";
 import { Header, Initials, ListRow, SmallButton, nice } from "@/components/kit";
 import { Badge, Body, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { listOf, useProperties } from "@/lib/owner";
-import { color, radius, space } from "@/lib/theme";
+import { color, onBrandBlack, radius, space } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type R = { id: string; full_name: string; phone: string; room_number?: string; bed_number?: string; status: string; kyc_status?: string; portal_enabled?: boolean; kyc_days_left?: number | null };
@@ -34,8 +34,8 @@ export default function ResidentsTab() {
       <Header back={false} title="Residents" sub={currentProp ? `${currentProp.name} · ${items.length} ${items.length === 1 ? "person" : "people"}` : (items.length && !list.loading ? `${items.length} ${items.length === 1 ? "person" : "people"}${q ? " found" : ""}` : undefined)} action={<SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => router.push(current ? { pathname: "/manage/add-resident", params: { property: current } } : "/manage/add-resident")} />} />
       {waiting ? (
         <Card tone="black" onPress={() => router.push("/manage/approvals")} style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginBottom: space(4) }}>
-          <UserCheck size={26} color={color.bg} />
-          <Body style={{ color: color.bg, flex: 1 }}>{waiting} new {waiting === 1 ? "sign-up" : "sign-ups"} waiting for approval</Body>
+          <UserCheck size={26} color={onBrandBlack} />
+          <Body style={{ color: onBrandBlack, flex: 1 }}>{waiting} new {waiting === 1 ? "sign-up" : "sign-ups"} waiting for approval</Body>
         </Card>
       ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), height: 50, marginBottom: space(3) }}>

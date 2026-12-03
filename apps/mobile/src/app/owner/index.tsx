@@ -13,7 +13,7 @@ import { greeting } from "@/lib/dates";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { useSession } from "@/lib/session";
-import { color, radius, rupees, shadow, space, tint, type, type Tint } from "@/lib/theme";
+import { color, onBrandBlack, radius, rupees, shadow, space, tint, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Stats = {
@@ -43,7 +43,7 @@ function MiniStat({ icon: I, value, label }: { icon: IconC; value: number; label
     <View style={{ flex: 1, gap: 2 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <I size={16} color="#ffffffaa" weight="fill" />
-        <CountUp value={value} style={{ fontSize: 20, fontWeight: "700", color: color.bg }} />
+        <CountUp value={value} style={{ fontSize: 20, fontWeight: "700", color: onBrandBlack }} />
       </View>
       <Text style={[type.small, { color: "#ffffff88" }]}>{label}</Text>
     </View>
@@ -161,11 +161,11 @@ export default function Home() {
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Text style={[type.small, { color: "#ffffffaa" }]}>{one ? one.name : homes.length > 1 ? `All ${homes.length} PGs` : "Occupancy"}</Text>
                 <View style={{ backgroundColor: "#ffffff1a", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3 }}>
-                  <CountUp value={s.occupancy_percent ?? 0} format={(n) => `${Math.round(n)}% full`} style={[type.small, { color: color.bg, fontWeight: "700" }]} />
+                  <CountUp value={s.occupancy_percent ?? 0} format={(n) => `${Math.round(n)}% full`} style={[type.small, { color: onBrandBlack, fontWeight: "700" }]} />
                 </View>
               </View>
               <View style={{ flexDirection: "row", alignItems: "baseline" }}>
-                <CountUp value={s.occupied_beds} style={{ fontSize: 52, fontWeight: "700", letterSpacing: -2, color: color.bg }} />
+                <CountUp value={s.occupied_beds} style={{ fontSize: 52, fontWeight: "700", letterSpacing: -2, color: onBrandBlack }} />
                 <Text style={{ fontSize: 24, fontWeight: "600", color: "#ffffff66" }}> / {s.beds} beds</Text>
               </View>
               <ProgressBar pct={s.occupancy_percent} dark />
@@ -202,7 +202,7 @@ export default function Home() {
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
-                  <Text style={[type.label, { color: color.ink, fontSize: 17 }]}>Resident Approvals</Text>
+                  <Text style={[type.label, { color: tint.violet[1], fontSize: 17 }]}>Resident Approvals</Text>
                   {s.signups_waiting ? <Badge label={`${s.signups_waiting} pending`} tone="warn" /> : null}
                 </View>
                 <Body muted style={{ fontSize: 13 }}>Review new residents who signed up via link or QR code.</Body>
