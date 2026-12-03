@@ -1,6 +1,6 @@
 import { Tabs } from "expo-router";
 import { ChartBar, ForkKnife, Scan } from "phosphor-react-native";
-import { tabBarBase, tabIcon } from "@/components/tab-icon";
+import { tabIcon, useTabBarBase } from "@/components/tab-icon";
 import { useWide } from "@/lib/layout";
 import { color } from "@/lib/theme";
 
@@ -8,12 +8,13 @@ const icon = tabIcon;
 
 export default function KitchenTabs() {
   const wide = useWide();
+  const tabBarBase = useTabBarBase();
   return (
     <Tabs screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: color.ink,
       tabBarInactiveTintColor: color.ink3,
-      tabBarStyle: wide ? { display: "none" } : tabBarBase(),
+      tabBarStyle: wide ? { display: "none" } : tabBarBase,
       tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
       sceneStyle: { backgroundColor: color.bg },
       animation: "shift",

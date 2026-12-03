@@ -3,7 +3,7 @@ import { Tabs } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Platform, Text, View } from "react-native";
 import { Bed, DotsThreeOutline, House, LockSimple, Users, Wallet } from "phosphor-react-native";
-import { tabBarBase, tabIcon } from "@/components/tab-icon";
+import { tabIcon, useTabBarBase } from "@/components/tab-icon";
 import { Button } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useWide } from "@/lib/layout";
@@ -52,6 +52,7 @@ export default function OwnerTabs() {
   const { locked, unlock } = useBiometricLock();
   const wide = useWide();
   const counts = useTabCounts();
+  const tabBarBase = useTabBarBase();
   if (locked) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: space(4), backgroundColor: color.bg, padding: space(8) }}>
@@ -67,7 +68,7 @@ export default function OwnerTabs() {
         headerShown: false,
         tabBarActiveTintColor: color.ink,
         tabBarInactiveTintColor: color.ink3,
-        tabBarStyle: wide ? { display: "none" } : tabBarBase(),
+        tabBarStyle: wide ? { display: "none" } : tabBarBase,
         tabBarBadgeStyle: { backgroundColor: color.bad, fontSize: 10, fontWeight: "700" },
         tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
         sceneStyle: { backgroundColor: color.bg },
