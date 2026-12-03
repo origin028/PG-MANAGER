@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
-import { Linking, Platform, Pressable, Text, View } from "react-native";
-import { CheckCircle, FilePdf, Phone, Plus, Wallet, WhatsappLogo } from "phosphor-react-native";
+import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Wallet, WhatsappLogo } from "phosphor-react-native";
 import { Header, ListRow, SmallButton, digits, nice } from "@/components/kit";
 import { CountUp, ProgressBar, Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, monthName } from "@/lib/dates";
 import { listOf, useProperties } from "@/lib/owner";
-import { color, rupees, space, type } from "@/lib/theme";
+import { color, radius, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type OverviewData = {
@@ -35,12 +35,45 @@ function remind(phone: string, name: string, amount: number, due: string, month:
 }
 const call = (phone: string) => Linking.openURL(`tel:${phone.replace(/\D/g, "").slice(-10)}`).catch(() => {});
 
+/** Find a resident by typing their name instead of scrolling a chip list — used by both
+ * New bill and Record payment, since both need to pick one resident out of potentially many. */
+function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]; value: string; onChange: (id: string) => void }) {
+  const [q, setQ] = useState("");
+  const picked = residents.find((r) => r.id === value);
+  if (picked && !q) {
+    return (
+      <Pressable onPress={() => onChange("")} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4) }}>
+        <Text style={[type.body, { color: color.ink }]}>{picked.full_name}{picked.room_number ? ` · Room ${picked.room_number}` : ""}</Text>
+        <Text style={[type.small, { color: color.ink3, fontWeight: "600" }]}>Change</Text>
+      </Pressable>
+    );
+  }
+  const t = q.trim().toLowerCase();
+  const matches = t ? residents.filter((r) => r.full_name.toLowerCase().includes(t) || (r.room_number ?? "").toLowerCase().includes(t)) : residents;
+  return (
+    <View style={{ gap: space(2) }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), height: 50 }}>
+        <MagnifyingGlass size={18} color={color.ink3} />
+        <TextInput value={q} onChangeText={setQ} placeholder="Search resident by name or room" placeholderTextColor={color.ink3} style={{ flex: 1, fontSize: 16, color: color.ink }} autoFocus />
+      </View>
+      <ScrollView style={{ maxHeight: 220 }}>
+        {matches.length ? matches.map((r) => (
+          <Pressable key={r.id} onPress={() => { onChange(r.id); setQ(""); }} style={{ paddingVertical: space(3), borderBottomWidth: 1, borderBottomColor: color.line }}>
+            <Text style={[type.body, { color: color.ink }]}>{r.full_name}{r.room_number ? ` · Room ${r.room_number}` : ""}</Text>
+          </Pressable>
+        )) : <Body muted style={{ paddingVertical: space(3) }}>No matches.</Body>}
+      </ScrollView>
+    </View>
+  );
+}
+
 function Dues({ propertyId }: { propertyId: string }) {
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
   const res = useData<{ items: Res[] }>(`/residents?status=ACTIVE&property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
   const [pay, setPay] = useState({ amount: "", mode: "CASH", ref: "" });
   const [bill, setBill] = useState<null | { resident: string; type: string; amount: string; due: string; notes: string }>(null);
+  const [recordFor, setRecordFor] = useState<null | string>(null); // "" once searching, a resident id once picked
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const phoneOf = new Map(listOf<Res>(res.data as never).map((r) => [r.id, r.phone ?? ""]));
@@ -68,15 +101,16 @@ function Dues({ propertyId }: { propertyId: string }) {
 
   return (
     <>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: space(3) }}>
-        <Body style={{ fontWeight: "600" }}>{dues.length} pending · {rupees(total)}</Body>
-        <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" })} />
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: space(3), gap: space(2) }}>
+        <Body style={{ fontWeight: "600", flex: 1 }}>{dues.length} pending · {rupees(total)}</Body>
+        <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
+        <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" }); }} />
       </View>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
       {bill ? (
         <Card style={{ marginBottom: space(3) }}>
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Resident</Text>
-          <Segmented value={bill.resident} onChange={(v) => setBill({ ...bill, resident: v })} options={listOf<Res>(res.data as never).map((r) => ({ value: r.id, label: r.full_name.split(" ")[0] + (r.room_number ? ` · ${r.room_number}` : "") }))} />
+          <ResidentSearchPicker residents={listOf<Res>(res.data as never)} value={bill.resident} onChange={(id) => setBill({ ...bill, resident: id })} />
           <View style={{ height: space(3) }} />
           <Segmented value={bill.type} onChange={(v) => setBill({ ...bill, type: v })} options={["RENT", "MAINTENANCE", "ELECTRICITY", "PENALTY"].map((t) => ({ value: t, label: nice(t) }))} />
           <View style={{ height: space(3) }} />
@@ -85,6 +119,49 @@ function Dues({ propertyId }: { propertyId: string }) {
           <Field label="Note (optional)" value={bill.notes} onChangeText={(t) => setBill({ ...bill, notes: t })} placeholder="Rent for current month" />
           <Button title="Create bill" onPress={createBill} loading={busy} disabled={!bill.resident || Number(bill.amount) <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(bill.due)} />
           <Button title="Cancel" variant="ghost" onPress={() => setBill(null)} />
+        </Card>
+      ) : null}
+      {recordFor !== null ? (
+        <Card style={{ marginBottom: space(3), gap: space(3) }}>
+          <Text style={[type.label, { color: color.ink }]}>Who paid?</Text>
+          <ResidentSearchPicker residents={listOf<Res>(res.data as never)} value={recordFor} onChange={setRecordFor} />
+          {recordFor ? (() => {
+            const theirDues = dues.filter((i) => i.resident_id === recordFor);
+            if (!theirDues.length) {
+              const name = listOf<Res>(res.data as never).find((r) => r.id === recordFor)?.full_name ?? "They";
+              return (
+                <>
+                  <Body muted>{name} has no pending bill to record a payment against.</Body>
+                  <Button title="Create a bill for them instead" variant="secondary"
+                    onPress={() => { setBill({ resident: recordFor, type: "RENT", amount: "", due: today(), notes: "" }); setRecordFor(null); }} />
+                </>
+              );
+            }
+            return (
+              <View style={{ gap: space(2) }}>
+                {theirDues.map((i) => {
+                  const bal = i.amount - i.paid_amount;
+                  return open === i.id ? (
+                    <View key={i.id} style={{ gap: space(2) }}>
+                      <Body style={{ fontWeight: "600" }}>{nice(i.invoice_type)} · {monthName(i.billing_month)} · {rupees(bal)} due</Body>
+                      <Field label="Amount received (₹)" value={pay.amount} onChangeText={(t) => setPay({ ...pay, amount: digits(t) })} keyboardType="number-pad" />
+                      <Segmented value={pay.mode} onChange={(v) => setPay({ ...pay, mode: v })} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
+                      {pay.mode !== "CASH" ? <Field label="Reference / UTR" value={pay.ref} onChangeText={(t) => setPay({ ...pay, ref: t })} autoCapitalize="characters" /> : null}
+                      <Button title="Save payment" onPress={async () => { await collect(i); setRecordFor(null); }} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} />
+                      <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
+                    </View>
+                  ) : (
+                    <Pressable key={i.id} onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }}
+                      style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
+                      <Body>{nice(i.invoice_type)} · {monthName(i.billing_month)}</Body>
+                      <Text style={[type.label, { color: color.ink }]}>{rupees(bal)}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            );
+          })() : null}
+          <Button title="Close" variant="ghost" onPress={() => setRecordFor(null)} />
         </Card>
       ) : null}
       {inv.loading ? <LoadingCards /> : inv.error ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : dues.length ? (

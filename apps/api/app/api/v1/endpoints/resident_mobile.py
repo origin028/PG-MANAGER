@@ -437,6 +437,29 @@ def _own_resident(user: User, db: Session) -> Resident:
     return r
 
 
+@router.get("/avatar", summary="My own KYC selfie, as an avatar image")
+def my_avatar(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Self-scoped: a resident's own selfie only, never another resident's — unlike
+    /residents/{id}/kyc-document, which forbids the RESIDENT role entirely."""
+    from fastapi import Response
+
+    from app.core.exceptions import NotFoundError
+    from app.services.file_service import FileService
+
+    r = _own_resident(current_user, db)
+    if not r.resident_selfie_path:
+        raise NotFoundError("No photo on file yet.")
+    content, mime_type = FileService.load(r.resident_selfie_path)
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "private, no-cache, no-store, must-revalidate",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/portal", status_code=status.HTTP_200_OK, summary="My app access and KYC deadline")
 def my_portal(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.services import portal_service

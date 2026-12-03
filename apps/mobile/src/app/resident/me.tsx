@@ -6,6 +6,7 @@ import { Avatar, confirmAction } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { api } from "@/lib/api";
+import { useProtectedImage } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
 import { color, radius, rupees, space, type } from "@/lib/theme";
@@ -40,13 +41,14 @@ export default function Me() {
     } catch (e) { setExitError((e as Error).message); } finally { setExitBusy(false); }
   }
   const residentStatus = status ?? p.data?.status;
+  const avatarUri = useProtectedImage(p.data?.avatar_url);
 
   return (
     <Screen onRefresh={() => { p.reload(); dep.reload(); }} refreshing={p.refreshing}>
       {p.loading ? <LoadingCards n={2} /> : p.data && (
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginTop: space(3), marginBottom: space(5) }}>
-            <Avatar name={p.data.full_name} photoUrl={p.data.avatar_url} size={56} />
+            <Avatar name={p.data.full_name} photoUrl={avatarUri} size={56} />
             <Text style={[type.h1, { color: color.ink, flex: 1 }]} numberOfLines={1}>{p.data.full_name}</Text>
           </View>
 

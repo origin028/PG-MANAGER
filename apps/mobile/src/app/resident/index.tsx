@@ -7,6 +7,7 @@ import { CountUp, IconTile, Reveal, Springy } from "@/components/motion";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen, tap } from "@/components/ui";
 import { fmtDate, greeting, todayKey } from "@/lib/dates";
 import { mealName, mealNow } from "@/lib/meals";
+import { useProtectedImage } from "@/lib/owner";
 import { color, radius, rupees, space, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -50,13 +51,14 @@ export default function Home() {
   const { now, next } = mealNow(today);
   const spot = now ?? next;
   const name = d?.resident_info.full_name ?? "";
+  const avatarUri = useProtectedImage(d?.resident_info.avatar_url);
 
   return (
     <Screen onRefresh={reload} refreshing={dash.refreshing}>
       <Reveal>
         <View style={{ marginTop: space(4), marginBottom: space(5), flexDirection: "row", alignItems: "center", gap: space(3) }}>
           <Springy onPress={() => { tap(); router.push("/resident/me"); }} accessibilityLabel="My profile" scaleTo={0.9}>
-            <Avatar name={name || "?"} photoUrl={d?.resident_info.avatar_url} size={48} />
+            <Avatar name={name || "?"} photoUrl={avatarUri} size={48} />
           </Springy>
           <View style={{ flex: 1 }}>
             <Body muted>{greeting()}</Body>

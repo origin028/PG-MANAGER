@@ -51,3 +51,15 @@ export async function loadProtectedImage(path: string): Promise<string> {
 }
 
 export const listOf = <T,>(d: T[] | { items: T[] } | null | undefined): T[] => (!d ? [] : Array.isArray(d) ? d : d.items ?? []);
+
+/** Resolves a protected image path (e.g. a resident's own avatar) to a displayable data URI. Not owner-specific — any authenticated role can use this, since it's a plain bearer-token fetch. */
+export function useProtectedImage(path: string | null | undefined): string | null {
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    loadProtectedImage(path).then((u) => { if (live) setUri(u); }).catch(() => { if (live) setUri(null); });
+    return () => { live = false; };
+  }, [path]);
+  return uri;
+}

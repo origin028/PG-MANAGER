@@ -155,14 +155,16 @@ export function Field({ label, error, hint, ...p }: TextInputProps & { label: st
   );
 }
 
-const badgeTone: Record<string, [string, string]> = {
+/** A function, not a module-scope object — reading `color.*` only when called means this
+ * stays live across the light/dark toggle, instead of freezing today's hex values forever. */
+const badgeTone = (): Record<string, [string, string]> => ({
   ok: [color.okBg, color.ok],
   warn: [color.warnBg, color.warn],
   bad: [color.badBg, color.bad],
   neutral: [color.cream, color.ink2],
-};
-export function Badge({ label, tone = "neutral" }: { label: string; tone?: keyof typeof badgeTone }) {
-  const [bg, fg] = badgeTone[tone];
+});
+export function Badge({ label, tone = "neutral" }: { label: string; tone?: keyof ReturnType<typeof badgeTone> }) {
+  const [bg, fg] = badgeTone()[tone];
   return (
     <View style={{ backgroundColor: bg, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4, alignSelf: "flex-start" }}>
       <Text style={[type.small, { color: fg, fontWeight: "600" }]}>{label}</Text>
@@ -170,7 +172,7 @@ export function Badge({ label, tone = "neutral" }: { label: string; tone?: keyof
   );
 }
 
-export function statusTone(status?: string): keyof typeof badgeTone {
+export function statusTone(status?: string): keyof ReturnType<typeof badgeTone> {
   const st = (status ?? "").toUpperCase();
   if (["PAID", "ACTIVE", "RESOLVED", "CLOSED", "SUCCESS", "APPROVED", "VERIFIED", "SETTLED"].includes(st)) return "ok";
   if (["OVERDUE", "REJECTED", "FAILED", "CANCELLED"].includes(st)) return "bad";

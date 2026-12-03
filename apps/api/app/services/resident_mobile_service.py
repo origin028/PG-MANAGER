@@ -51,6 +51,15 @@ class ResidentMobileService:
     def __init__(self, db: Session):
         self.db = db
 
+    @staticmethod
+    def _avatar_url(active_resident: Resident, user: User) -> Optional[str]:
+        """A resident's own uploaded KYC selfie, served through the self-scoped avatar
+        endpoint (never the admin-only kyc-document route, which forbids RESIDENT access).
+        Falls back to an explicitly-set user.avatar_url (e.g. set via PATCH /users/me)."""
+        if getattr(active_resident, "resident_selfie_path", None):
+            return "/resident/avatar"
+        return user.avatar_url
+
     def get_dashboard(self, active_resident: Resident, user: User) -> ResidentDashboardResponse:
         """Aggregates all key dashboard widgets for the authenticated resident."""
         # 1. Stay & Property info
@@ -77,7 +86,7 @@ class ResidentMobileService:
             full_name=user.full_name,
             phone=user.phone,
             email=user.email,
-            avatar_url=user.avatar_url,
+            avatar_url=self._avatar_url(active_resident, user),
             approval_status=getattr(user, "approval_status", "APPROVED"),
             status=active_resident.status,
         )
@@ -442,7 +451,7 @@ class ResidentMobileService:
             full_name=user.full_name,
             phone=user.phone,
             email=user.email,
-            avatar_url=user.avatar_url,
+            avatar_url=self._avatar_url(active_resident, user),
             status=active_resident.status,
             date_of_birth=getattr(active_resident, "date_of_birth", None),
             gender=getattr(active_resident, "gender", None),
