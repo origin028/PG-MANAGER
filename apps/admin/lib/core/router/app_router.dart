@@ -62,15 +62,23 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.home_work_rounded, size: 100, color: Colors.white),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Image.asset(
+                'assets/images/smart_group_admin_logo.jpg',
+                width: 120,
+                height: 120,
+                fit: BoxFit.contain,
+              ),
+            ),
             const SizedBox(height: 20),
             const Text(
-              'PG PILOT',
+              'Smart Group Admin',
               style: TextStyle(
-                  fontSize: 36,
+                  fontSize: 28,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
-                  letterSpacing: 2.0),
+                  letterSpacing: 0.8),
             ),
             const SizedBox(height: 10),
             Text(
@@ -247,15 +255,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Center(
-                child: Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: isDark ? AppTheme.lightTealDark : AppTheme.lightTeal,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.apartment_rounded, color: AppTheme.primaryTeal, size: 26),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Image.asset(
+                    'assets/images/smart_group_admin_logo.jpg',
+                    width: 84,
+                    height: 84,
+                    fit: BoxFit.contain,
                   ),
                 ),
               ),
@@ -432,22 +438,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [AppTheme.brightTeal, AppTheme.primaryTeal],
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.asset(
+                          'assets/images/smart_group_admin_logo.jpg',
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.contain,
                         ),
                       ),
                       const SizedBox(width: 14),
                       const Text(
-                        'PG Owner',
+                        'Smart Group Admin',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 18,
@@ -486,7 +488,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ],
                   ),
                   const Text(
-                    '© 2026 PG Pilot',
+                    '© 2026 Smart Group Admin',
                     style: TextStyle(
                       color: Color(0xFF7FA0AB),
                       fontSize: 12,

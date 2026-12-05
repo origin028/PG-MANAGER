@@ -5,6 +5,7 @@
 // gestures. You can also use WidgetTester to find child widgets in the widget
 // tree, read text, and verify that the values of widget properties are correct.
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:admin_app/main.dart';
@@ -15,7 +16,8 @@ void main() {
     await tester.pumpWidget(const AdminApp());
 
     // Verify splash screen branding is shown
-    expect(find.text('PG PILOT'), findsOneWidget);
+    expect(find.text('Smart Group Admin'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
 
     // Fast-forward past the splash timer
     await tester.pump(const Duration(milliseconds: 2600));

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
@@ -805,6 +807,17 @@ class _LoginScreenState extends State<LoginScreen>
                       ],
                     ),
                   ),
+                  const SizedBox(height: 18),
+
+                  // PG Property Image Gallery
+                  MotionEntrance(
+                    delay: const Duration(milliseconds: 240),
+                    slideOffset: const Offset(0, 0.02),
+                    child: _WelcomePgGallery(
+                      palette: palette,
+                      isActive: !_isRegisterMode,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -876,70 +889,69 @@ class _LoginScreenState extends State<LoginScreen>
     );
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(24, topInset + 16, 24, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.fromLTRB(24, topInset + 14, 24, 24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           FadeTransition(
             opacity: fadeAnim,
             child: ScaleTransition(
               scale: scaleAnim,
               child: Container(
-                width: 56,
-                height: 56,
+                width: 80,
+                height: 80,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFF14998B), Color(0xFF0B6B63)],
-                  ),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
                     color: Colors.white.withValues(alpha: 0.22),
                   ),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x8814998B),
-                      blurRadius: 22,
-                      offset: Offset(0, 10),
+                      color: Color(0x55000000),
+                      blurRadius: 20,
+                      offset: Offset(0, 8),
                     ),
                   ],
                 ),
-                child: const Icon(
-                  Icons.apartment_rounded,
-                  size: 28,
-                  color: Colors.white,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(17),
+                  child: Image.asset(
+                    'assets/images/smart_group_pgs_logo.jpg',
+                    fit: BoxFit.contain,
+                  ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 20),
-          MotionEntrance(
-            delay: const Duration(milliseconds: 50),
-            slideOffset: const Offset(0, 0.04),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'PG Pilot',
-                  style: HomeThemeTokens.manrope(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.8,
-                    height: 1.15,
-                    color: Colors.white,
+          const SizedBox(width: 16),
+          Expanded(
+            child: MotionEntrance(
+              delay: const Duration(milliseconds: 50),
+              slideOffset: const Offset(0, 0.04),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Smart Group PGs',
+                    style: HomeThemeTokens.manrope(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                      height: 1.15,
+                      color: Colors.white,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Resident portal for your PG stay',
-                  style: HomeThemeTokens.manrope(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white.withValues(alpha: 0.72),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Resident portal for your PG stay',
+                    style: HomeThemeTokens.manrope(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: 0.78),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -1365,6 +1377,220 @@ class _LoginFocusGlowFieldState extends State<_LoginFocusGlowField> {
         ),
         child: widget.child,
       ),
+    );
+  }
+}
+
+class _PgGalleryPhoto {
+  final String assetPath;
+  final double aspectRatio;
+
+  const _PgGalleryPhoto(this.assetPath, this.aspectRatio);
+}
+
+class _WelcomePgGallery extends StatefulWidget {
+  final _LoginPalette palette;
+  final bool isActive;
+
+  const _WelcomePgGallery({required this.palette, required this.isActive});
+
+  @override
+  State<_WelcomePgGallery> createState() => _WelcomePgGalleryState();
+}
+
+class _WelcomePgGalleryState extends State<_WelcomePgGallery>
+    with SingleTickerProviderStateMixin {
+  static const double _galleryHeight = 132.0;
+  static const double _itemSpacing = 10.0;
+  static const double _scrollSpeedPxPerSec = 36.0;
+
+  static const List<_PgGalleryPhoto> _photos = [
+    _PgGalleryPhoto('assets/images/pg_property_01.jpg', 0.72),
+    _PgGalleryPhoto('assets/images/pg_property_02.jpg', 0.72),
+    _PgGalleryPhoto('assets/images/pg_property_03.jpg', 0.72),
+    _PgGalleryPhoto('assets/images/pg_property_04.jpg', 1.50),
+    _PgGalleryPhoto('assets/images/pg_property_05.jpg', 1.50),
+    _PgGalleryPhoto('assets/images/pg_property_06.jpg', 0.68),
+    _PgGalleryPhoto('assets/images/pg_property_07.jpg', 1.50),
+    _PgGalleryPhoto('assets/images/pg_property_08.jpg', 0.68),
+    _PgGalleryPhoto('assets/images/pg_property_09.jpg', 1.50),
+    _PgGalleryPhoto('assets/images/pg_property_10.jpg', 0.72),
+  ];
+
+  late final ScrollController _scrollController;
+  late final double _cycleWidth;
+  Ticker? _ticker;
+  Timer? _resumeTimer;
+  Duration _lastElapsed = Duration.zero;
+  bool _isUserInteracting = false;
+
+  static double _tileWidth(_PgGalleryPhoto photo) =>
+      (_galleryHeight * photo.aspectRatio).roundToDouble();
+
+  @override
+  void initState() {
+    super.initState();
+    _cycleWidth = _photos.fold<double>(
+      0.0,
+      (sum, photo) => sum + _tileWidth(photo) + _itemSpacing,
+    );
+    _scrollController = ScrollController(initialScrollOffset: _cycleWidth);
+    _ticker = createTicker(_onTick);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncTickerState();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WelcomePgGallery oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _syncTickerState();
+    }
+  }
+
+  void _syncTickerState() {
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final shouldRun = widget.isActive && !disableAnim && tickerEnabled;
+    if (shouldRun) {
+      if (_ticker != null && !_ticker!.isActive) {
+        _lastElapsed = Duration.zero;
+        _ticker!.start();
+      }
+    } else {
+      _ticker?.stop();
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!mounted || _isUserInteracting || !_scrollController.hasClients) {
+      _lastElapsed = elapsed;
+      return;
+    }
+    if (_lastElapsed == Duration.zero) {
+      _lastElapsed = elapsed;
+      return;
+    }
+
+    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1000000.0).clamp(
+      0.0,
+      0.05,
+    );
+    _lastElapsed = elapsed;
+    if (dt <= 0) return;
+
+    double nextOffset = _scrollController.offset + (_scrollSpeedPxPerSec * dt);
+    if (nextOffset >= _cycleWidth * 2) {
+      nextOffset -= _cycleWidth;
+    } else if (nextOffset < _cycleWidth) {
+      nextOffset += _cycleWidth;
+    }
+    _scrollController.jumpTo(nextOffset);
+  }
+
+  void _pauseAutoScroll() {
+    _resumeTimer?.cancel();
+    _isUserInteracting = true;
+  }
+
+  void _scheduleResumeAutoScroll() {
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      _normalizeScrollOffset();
+      _lastElapsed = Duration.zero;
+      _isUserInteracting = false;
+    });
+  }
+
+  void _normalizeScrollOffset() {
+    if (!_scrollController.hasClients) return;
+    double current = _scrollController.offset;
+    if (current < _cycleWidth || current >= _cycleWidth * 2) {
+      current = _cycleWidth + (current % _cycleWidth);
+      _scrollController.jumpTo(current);
+    }
+  }
+
+  @override
+  void dispose() {
+    _resumeTimer?.cancel();
+    _ticker?.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            'Explore Our PG Spaces',
+            style: HomeThemeTokens.manrope(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: palette.mute,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: _galleryHeight,
+          child: Listener(
+            onPointerDown: (_) => _pauseAutoScroll(),
+            onPointerUp: (_) => _scheduleResumeAutoScroll(),
+            onPointerCancel: (_) => _scheduleResumeAutoScroll(),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification is ScrollStartNotification &&
+                    notification.dragDetails != null) {
+                  _pauseAutoScroll();
+                } else if (notification is ScrollEndNotification) {
+                  _scheduleResumeAutoScroll();
+                }
+                return false;
+              },
+              child: ListView.builder(
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.only(left: 16),
+                itemBuilder: (context, index) {
+                  final photo = _photos[index % _photos.length];
+                  final tileWidth = _tileWidth(photo);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: _itemSpacing),
+                    child: Container(
+                      width: tileWidth,
+                      height: _galleryHeight,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: palette.line),
+                        color: palette.card,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Image.asset(
+                        photo.assetPath,
+                        fit: BoxFit.cover,
+                        cacheWidth: 460,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

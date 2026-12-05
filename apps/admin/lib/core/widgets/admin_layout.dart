@@ -416,22 +416,21 @@ class _AdminLayoutState extends State<AdminLayout> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.all(7),
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [AppTheme.brightTeal, AppTheme.primaryTeal],
-                                      ),
-                                      borderRadius: BorderRadius.circular(10),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.asset(
+                                      'assets/images/smart_group_admin_logo.jpg',
+                                      width: 36,
+                                      height: 36,
+                                      fit: BoxFit.contain,
                                     ),
-                                    child: const Icon(Icons.apartment_rounded, color: Colors.white, size: 19),
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    'PG Pilot',
+                                    'Smart Group Admin',
                                     style: GoogleFonts.manrope(
                                       fontWeight: FontWeight.w800,
-                                      fontSize: 16,
+                                      fontSize: 15,
                                       color: textPri,
                                       letterSpacing: -0.3,
                                     ),
@@ -794,17 +793,13 @@ class _AdminLayoutState extends State<AdminLayout> {
             padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
             child: Row(
               children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [AppTheme.brightTeal, AppTheme.primaryTeal],
-                    ),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.apartment_rounded, color: Colors.white, size: 20),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: Image.asset(
+                    'assets/images/smart_group_admin_logo.jpg',
+                    width: 46,
+                    height: 46,
+                    fit: BoxFit.contain,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -814,10 +809,10 @@ class _AdminLayoutState extends State<AdminLayout> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        'PG Owner',
+                        'Smart Group Admin',
                         style: GoogleFonts.manrope(
                           fontWeight: FontWeight.w800,
-                          fontSize: 16,
+                          fontSize: 15,
                           color: Colors.white,
                           letterSpacing: -0.2,
                         ),
@@ -825,7 +820,7 @@ class _AdminLayoutState extends State<AdminLayout> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        'PG Pilot admin',
+                        'Admin Portal',
                         style: GoogleFonts.manrope(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,

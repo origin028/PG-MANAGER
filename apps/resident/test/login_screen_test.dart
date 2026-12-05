@@ -167,11 +167,21 @@ void main() {
               home: const LoginScreen(),
             ),
           );
-          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
 
           final lightScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
           expect(lightScaffold.backgroundColor, const Color(0xFFF2F5F4));
-          expect(find.text('PG Pilot'), findsOneWidget);
+          expect(find.text('Smart Group PGs'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is Image &&
+                  w.image is AssetImage &&
+                  (w.image as AssetImage).assetName ==
+                      'assets/images/smart_group_pgs_logo.jpg',
+            ),
+            findsOneWidget,
+          );
           expect(find.text('Resident portal for your PG stay'), findsOneWidget);
           expect(find.text('Mobile number'), findsOneWidget);
           expect(find.text('+91'), findsOneWidget);
@@ -186,11 +196,11 @@ void main() {
               home: const LoginScreen(),
             ),
           );
-          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 500));
 
           final darkScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
           expect(darkScaffold.backgroundColor, const Color(0xFF0B1417));
-          expect(find.text('PG Pilot'), findsOneWidget);
+          expect(find.text('Smart Group PGs'), findsOneWidget);
           expect(find.text('Get OTP'), findsOneWidget);
         }
       },
@@ -211,11 +221,11 @@ void main() {
                 home: const LoginScreen(),
               ),
             );
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 500));
 
             // Submit empty / invalid mobile number
             await tester.tap(find.text('Get OTP'));
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 450));
             expect(
               find.text('Enter a valid 10-digit mobile number'),
               findsOneWidget,
@@ -227,14 +237,15 @@ void main() {
 
             // Enter valid 10-digit mobile number and tap Get OTP
             await tester.enterText(find.byType(TextFormField), '9876543210');
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 300));
             expect(
               find.text('Enter a valid 10-digit mobile number'),
               findsNothing,
             );
 
             await tester.tap(find.text('Get OTP'));
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 500));
+            await tester.pump(const Duration(milliseconds: 300));
 
             // Redesigned OTP verification screen opens cleanly
             expect(find.text("Verify it's you"), findsOneWidget);
@@ -264,13 +275,13 @@ void main() {
                 home: const LoginScreen(),
               ),
             );
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 500));
 
             await tester.enterText(find.byType(TextFormField), '9876543210');
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 300));
 
             await tester.tap(find.text('Get OTP'));
-            await tester.pumpAndSettle();
+            await tester.pump(const Duration(milliseconds: 500));
 
             expect(find.text('Approval Pending'), findsOneWidget);
           },
@@ -311,7 +322,76 @@ void main() {
 
         await tester.tap(find.byIcon(Icons.arrow_back_rounded));
         await tester.pump();
-        expect(find.text('PG Pilot'), findsOneWidget);
+        expect(find.text('Smart Group PGs'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Welcome PG gallery includes all 10 property photos, excludes logos, and auto-scrolls continuously',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        await tester.pumpWidget(
+          MaterialApp(theme: AppTheme.lightTheme, home: const LoginScreen()),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final galleryListFinder = find.byWidgetPredicate(
+          (w) => w is ListView && w.scrollDirection == Axis.horizontal,
+        );
+        expect(galleryListFinder, findsOneWidget);
+
+        final listView = tester.widget<ListView>(galleryListFinder);
+        final controller = listView.controller!;
+        final startOffset = controller.offset;
+
+        // Verify auto-scroll advances smoothly right-to-left (offset increases)
+        for (int i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(controller.offset, greaterThan(startOffset));
+
+        // Walk through one full cycle in frame-sized steps and confirm all 10 PG photos appear and neither logo appears in the gallery
+        final seenAssets = <String>{};
+        bool wrappedSeamlessly = false;
+        double prevOffset = controller.offset;
+        for (int step = 0; step < 60; step++) {
+          final galleryImages = tester.widgetList<Image>(
+            find.descendant(
+              of: galleryListFinder,
+              matching: find.byType(Image),
+            ),
+          );
+          for (final img in galleryImages) {
+            final rawProvider = img.image;
+            final provider = rawProvider is ResizeImage
+                ? rawProvider.imageProvider
+                : rawProvider;
+            if (provider is AssetImage) {
+              seenAssets.add(provider.assetName);
+              expect(provider.assetName, isNot(contains('logo')));
+            }
+          }
+          for (int f = 0; f < 25; f++) {
+            await tester.pump(const Duration(milliseconds: 40));
+            final currOffset = controller.offset;
+            if (currOffset < prevOffset) {
+              // Verify seamless cycle wrap stays within [cycleWidth, 2 * cycleWidth)
+              expect(currOffset, greaterThanOrEqualTo(startOffset - 1.0));
+              wrappedSeamlessly = true;
+            }
+            prevOffset = currOffset;
+          }
+        }
+
+        expect(wrappedSeamlessly, isTrue);
+        for (int i = 1; i <= 10; i++) {
+          final expected =
+              'assets/images/pg_property_${i.toString().padLeft(2, '0')}.jpg';
+          expect(seenAssets, contains(expected));
+        }
       },
     );
   });

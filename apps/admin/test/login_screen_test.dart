@@ -36,6 +36,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Verify Smart Group Admin logo asset is rendered
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Image &&
+            w.image is AssetImage &&
+            (w.image as AssetImage).assetName ==
+                'assets/images/smart_group_admin_logo.jpg',
+      ),
+      findsOneWidget,
+    );
+
     // Verify Title and Subtitle
     expect(find.text('Welcome Back'), findsOneWidget);
     expect(find.text('Sign in with your administrator credentials'), findsOneWidget);

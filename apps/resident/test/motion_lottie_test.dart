@@ -298,13 +298,23 @@ void main() {
           ),
           const RentDepositScreen(),
           const ComplaintsScreen(),
-          const LoginScreen(),
         ]) {
           await tester.pumpWidget(
             MaterialApp(theme: AppTheme.lightTheme, home: screen),
           );
           await tester.pumpAndSettle();
         }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const MediaQuery(
+              data: MediaQueryData(disableAnimations: true),
+              child: LoginScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
 
         appRouter.go('/login');
         await tester.pumpWidget(
@@ -313,16 +323,19 @@ void main() {
             routerConfig: appRouter,
           ),
         );
-        await tester.pumpAndSettle();
-        expect(find.text('PG Pilot'), findsOneWidget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Smart Group PGs'), findsOneWidget);
 
         appRouter.go('/register');
         await tester.pumpAndSettle();
         expect(find.text('Self-onboarding'), findsOneWidget);
 
         appRouter.go('/login');
-        await tester.pumpAndSettle();
-        expect(find.text('PG Pilot'), findsOneWidget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Smart Group PGs'), findsOneWidget);
       },
     );
   });

@@ -104,15 +104,13 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               // Top Brand Badge
               Center(
-                child: Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: isDark ? AppTheme.lightTealDark : AppTheme.lightTeal,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.apartment_rounded, color: AppTheme.primaryTeal, size: 26),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Image.asset(
+                    'assets/images/smart_group_admin_logo.jpg',
+                    width: 84,
+                    height: 84,
+                    fit: BoxFit.contain,
                   ),
                 ),
               ),
@@ -283,22 +281,18 @@ class _LoginScreenState extends State<LoginScreen> {
                   // Brand Header
                   Row(
                     children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [AppTheme.brightTeal, AppTheme.primaryTeal],
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.apartment_rounded, color: Colors.white, size: 22),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.asset(
+                          'assets/images/smart_group_admin_logo.jpg',
+                          width: 48,
+                          height: 48,
+                          fit: BoxFit.contain,
                         ),
                       ),
                       const SizedBox(width: 14),
                       Text(
-                        'PG Owner',
+                        'Smart Group Admin',
                         style: GoogleFonts.manrope(
                           color: Colors.white,
                           fontSize: 18,
@@ -341,7 +335,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                   // Footer Copyright
                   Text(
-                    '© 2026 PG Pilot',
+                    '© 2026 Smart Group Admin',
                     style: GoogleFonts.manrope(
                       color: const Color(0xFF7FA0AB),
                       fontSize: 12,

@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import { router, usePathname } from "expo-router";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -57,22 +58,30 @@ function isActive(path: string, it: Item) {
   return exact || (it.match ?? []).some((m) => path === m || path.startsWith(`${m}/`));
 }
 
+const ADMIN_LOGO = require("../../assets/images/smart_group_admin_logo.jpg");
+const RESIDENT_LOGO = require("../../assets/images/smart_group_pgs_logo.jpg");
+
 /** Desktop sidebar + content area. Used only on wide browser windows. */
 export function WebShell({ mode, children }: { mode: Role; children: ReactNode }) {
   const path = usePathname();
   const { me, signOut } = useSession();
   const nav = mode === "owner" ? OWNER : mode === "kitchen" ? KITCHEN : RESIDENT;
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
+  const brandLogo = mode === "owner" ? ADMIN_LOGO : RESIDENT_LOGO;
+  const brandTitle = mode === "owner" ? "Smart Group Admin" : "Smart Group PGs";
 
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
       <View style={{ width: 264, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5), paddingHorizontal: space(6), paddingTop: space(7), paddingBottom: space(6) }}>
-          <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: color.ink, alignItems: "center", justifyContent: "flex-end" }}>
-            <View style={{ width: 12, height: 16, borderTopLeftRadius: 6, borderTopRightRadius: 6, backgroundColor: color.bg }} />
-          </View>
-          <View>
-            <Text style={[type.label, { fontSize: 16, color: color.ink }]}>Origin Living</Text>
+          <Image
+            source={brandLogo}
+            style={{ width: 42, height: 42, borderRadius: 10, borderWidth: 1, borderColor: color.line }}
+            contentFit="contain"
+            accessibilityLabel={brandTitle}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={[type.label, { fontSize: 15, color: color.ink }]} numberOfLines={1}>{brandTitle}</Text>
             <Text style={[type.small, { color: color.ink3 }]}>{role}</Text>
           </View>
         </View>

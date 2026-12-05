@@ -17,13 +17,13 @@ void main() {
         await tester.pumpWidget(
           const MaterialApp(home: Scaffold(body: LoginScreen())),
         );
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
 
         final newRegButton = find.text('New Registration');
         expect(newRegButton, findsOneWidget);
 
         await tester.tap(newRegButton);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
 
         expect(find.text('New Resident Registration'), findsOneWidget);
         expect(find.text('Full Name *'), findsOneWidget);
@@ -32,10 +32,12 @@ void main() {
 
         await tester.enterText(find.byType(TextField).at(1), 'Rohan Mehta');
         await tester.enterText(find.byType(TextField).at(2), '9876543290');
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 200));
 
         await tester.tap(find.text('Submit Registration'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
 
         expect(find.text('New Resident Registration'), findsNothing);
         expect(

@@ -25,7 +25,7 @@ class ResidentApp extends StatelessWidget {
       valueListenable: AppTheme.themeModeNotifier,
       builder: (context, currentMode, _) {
         return MaterialApp.router(
-          title: 'PG Pilot Resident',
+          title: "Smart Group PG's",
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,

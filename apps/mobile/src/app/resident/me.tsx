@@ -111,7 +111,7 @@ export default function Me() {
         </>
       )}
       <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
-      <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Origin Living</Body>
+      <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Smart Group PGs</Body>
     </Screen>
   );
 }

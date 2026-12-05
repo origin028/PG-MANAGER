@@ -19,7 +19,7 @@ class AdminApp extends StatelessWidget {
       valueListenable: AppTheme.themeModeNotifier,
       builder: (context, currentMode, _) {
         return MaterialApp.router(
-          title: 'PG Pilot Admin',
+          title: 'Smart Group Admin',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,

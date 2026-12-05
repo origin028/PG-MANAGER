@@ -1,6 +1,7 @@
-import { Image } from "expo-image";
-import { router } from "expo-router";
-import { Text, View } from "react-native";
+import { Image, type ImageSource } from "expo-image";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { AccessibilityInfo, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -8,16 +9,192 @@ import { DemoEntry } from "@/demo/demo-entry"; // DEMO-MODE
 import { useWide } from "@/lib/layout";
 import { color, radius, space, type } from "@/lib/theme";
 
-const HERO = "https://images.unsplash.com/photo-1617325247661-675ab4b64ae2?w=1400&h=1600&fit=crop&auto=format&q=75";
+const SMART_GROUP_PGS_LOGO = require("../../../assets/images/smart_group_pgs_logo.jpg");
+
+type GalleryPhoto = {
+  source: ImageSource;
+  aspectRatio: number;
+  label: string;
+};
+
+const PG_GALLERY_PHOTOS: GalleryPhoto[] = [
+  { source: require("../../../assets/images/pg_property_01.jpg"), aspectRatio: 0.72, label: "Smart Group PG building exterior" },
+  { source: require("../../../assets/images/pg_property_02.jpg"), aspectRatio: 0.72, label: "Furnished twin-sharing bedroom" },
+  { source: require("../../../assets/images/pg_property_03.jpg"), aspectRatio: 0.72, label: "Attached tiled bathroom" },
+  { source: require("../../../assets/images/pg_property_04.jpg"), aspectRatio: 1.5, label: "Common dining hall" },
+  { source: require("../../../assets/images/pg_property_05.jpg"), aspectRatio: 1.5, label: "Twin bedroom with wardrobe" },
+  { source: require("../../../assets/images/pg_property_06.jpg"), aspectRatio: 0.68, label: "Reception lobby" },
+  { source: require("../../../assets/images/pg_property_07.jpg"), aspectRatio: 1.5, label: "Lobby lounge seating" },
+  { source: require("../../../assets/images/pg_property_08.jpg"), aspectRatio: 0.68, label: "Glass entrance foyer" },
+  { source: require("../../../assets/images/pg_property_09.jpg"), aspectRatio: 1.5, label: "Dining area and counter" },
+  { source: require("../../../assets/images/pg_property_10.jpg"), aspectRatio: 0.72, label: "Elevator lobby" },
+];
+
+const GALLERY_GAP = 10;
+const SCROLL_SPEED_PX_PER_SEC = 36;
+const REPEATED_GALLERY_PHOTOS = [...PG_GALLERY_PHOTOS, ...PG_GALLERY_PHOTOS, ...PG_GALLERY_PHOTOS];
 
 function Brand() {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5) }}>
-      <View style={{ width: 30, height: 30, borderRadius: 9, backgroundColor: color.ink, alignItems: "center", justifyContent: "flex-end" }}>
-        <View style={{ width: 12, height: 16, borderTopLeftRadius: 6, borderTopRightRadius: 6, backgroundColor: color.bg }} />
-      </View>
-      <Text style={[type.label, { fontSize: 17, color: color.ink }]}>Origin Living</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+      <Image
+        source={SMART_GROUP_PGS_LOGO}
+        style={{ width: 52, height: 52, borderRadius: 12, borderWidth: 1, borderColor: color.line }}
+        contentFit="contain"
+        accessibilityLabel="Smart Group PGs logo"
+      />
+      <Text style={[type.label, { fontSize: 18, color: color.ink }]}>Smart Group PGs</Text>
     </View>
+  );
+}
+
+function PgPropertyGallery({ height }: { height: number }) {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const offsetRef = useRef(0);
+  const interactingRef = useRef(false);
+  const initializedRef = useRef(false);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [focused, setFocused] = useState(true);
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  const cycleWidth = PG_GALLERY_PHOTOS.reduce(
+    (sum, p) => sum + Math.round(height * p.aspectRatio) + GALLERY_GAP,
+    0,
+  );
+
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => { if (alive) setReduceMotion(v); })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (v) => setReduceMotion(v));
+    return () => { alive = false; sub.remove(); };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+
+  const normalizeOffset = useCallback((x: number) => {
+    if (cycleWidth <= 0) return x;
+    if (x >= cycleWidth * 2 || x < cycleWidth) {
+      return cycleWidth + (((x % cycleWidth) + cycleWidth) % cycleWidth);
+    }
+    return x;
+  }, [cycleWidth]);
+
+  useEffect(() => {
+    initializedRef.current = false;
+  }, [cycleWidth]);
+
+  useEffect(() => {
+    if (!focused || reduceMotion || cycleWidth <= 0) return;
+
+    let rafId: number | null = null;
+    let lastTime = 0;
+
+    const tick = (now: number) => {
+      if (lastTime === 0) {
+        lastTime = now;
+      } else if (!interactingRef.current && scrollRef.current) {
+        const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+        lastTime = now;
+        if (dt > 0) {
+          let next = offsetRef.current + SCROLL_SPEED_PX_PER_SEC * dt;
+          if (next >= cycleWidth * 2) next -= cycleWidth;
+          else if (next < cycleWidth) next += cycleWidth;
+          offsetRef.current = next;
+          scrollRef.current.scrollTo({ x: next, animated: false });
+        }
+      } else {
+        lastTime = now;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+    };
+  }, [focused, reduceMotion, cycleWidth]);
+
+  const pauseScroll = () => {
+    interactingRef.current = true;
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  };
+
+  const scheduleResume = () => {
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    resumeTimerRef.current = setTimeout(() => {
+      const normalized = normalizeOffset(offsetRef.current);
+      if (normalized !== offsetRef.current) {
+        offsetRef.current = normalized;
+        scrollRef.current?.scrollTo({ x: normalized, animated: false });
+      }
+      interactingRef.current = false;
+    }, 900);
+  };
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    offsetRef.current = e.nativeEvent.contentOffset.x;
+  };
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      scrollEventThrottle={16}
+      onContentSizeChange={() => {
+        if (!initializedRef.current && cycleWidth > 0) {
+          initializedRef.current = true;
+          offsetRef.current = cycleWidth;
+          scrollRef.current?.scrollTo({ x: cycleWidth, animated: false });
+        }
+      }}
+      onTouchStart={pauseScroll}
+      onTouchEnd={scheduleResume}
+      onTouchCancel={scheduleResume}
+      onScrollBeginDrag={pauseScroll}
+      onScrollEndDrag={scheduleResume}
+      onMomentumScrollEnd={scheduleResume}
+      onScroll={handleScroll}
+      style={{ height }}
+      contentContainerStyle={{ alignItems: "center", paddingLeft: GALLERY_GAP }}
+    >
+      {REPEATED_GALLERY_PHOTOS.map((photo, index) => (
+        <View
+          key={`${photo.label}-${index}`}
+          style={{
+            width: Math.round(height * photo.aspectRatio),
+            height,
+            marginRight: GALLERY_GAP,
+            borderRadius: radius.md + 4,
+            overflow: "hidden",
+            backgroundColor: color.card,
+            borderWidth: 1,
+            borderColor: color.line,
+          }}
+        >
+          <Image
+            source={photo.source}
+            style={{ width: "100%", height: "100%" }}
+            contentFit="cover"
+            accessibilityLabel={photo.label}
+          />
+        </View>
+      ))}
+    </ScrollView>
   );
 }
 
@@ -34,13 +211,15 @@ function Actions() {
 
 export default function Welcome() {
   const wide = useWide();
+  const [galleryHeight, setGalleryHeight] = useState(176);
+
   if (wide) {
-    // Desktop: photo on the left, sign-in choices on the right.
+    // Desktop: photo gallery on the left, sign-in choices on the right.
     return (
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
-        <View style={{ flex: 1.1, padding: space(6) }}>
-          <View style={{ flex: 1, borderRadius: radius.lg + 12, overflow: "hidden", backgroundColor: color.cream }}>
-            <Image source={HERO} style={{ flex: 1 }} contentFit="cover" transition={400} accessibilityLabel="A bright, furnished bedroom" />
+        <View style={{ flex: 1.1, padding: space(6), justifyContent: "center" }}>
+          <View style={{ borderRadius: radius.lg + 12, overflow: "hidden", backgroundColor: color.cream, paddingVertical: space(6) }}>
+            <PgPropertyGallery height={300} />
           </View>
         </View>
         <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: space(16) }}>
@@ -58,10 +237,18 @@ export default function Welcome() {
   }
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: color.bg }}>
-      <View style={{ flex: 1, padding: space(5), gap: space(5) }}>
+      <View style={{ flex: 1, padding: space(5), gap: space(4) }}>
         <Brand />
-        <View style={{ flex: 1, borderRadius: radius.lg + 8, overflow: "hidden", backgroundColor: color.cream }}>
-          <Image source={HERO} style={{ flex: 1 }} contentFit="cover" transition={400} accessibilityLabel="A bright, furnished bedroom" />
+        <View
+          style={{ flex: 1, minHeight: 140, justifyContent: "center", borderRadius: radius.lg + 8, overflow: "hidden", backgroundColor: color.cream }}
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height - 16);
+            if (h >= 124 && Math.abs(h - galleryHeight) > 4) {
+              setGalleryHeight(Math.min(260, h));
+            }
+          }}
+        >
+          <PgPropertyGallery height={galleryHeight} />
         </View>
         <View>
           <Text style={[type.hero, { color: color.ink }]}>Live well.{"\n"}Pay once.</Text>

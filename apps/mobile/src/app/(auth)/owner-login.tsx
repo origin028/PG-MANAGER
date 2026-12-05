@@ -1,6 +1,7 @@
+import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Pressable, Text } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { ArrowLeft } from "phosphor-react-native";
 import { Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -8,6 +9,8 @@ import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoHint } from "@/demo/demo-entry"; // DEMO-MODE
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
+
+const ADMIN_LOGO = require("../../../assets/images/smart_group_admin_logo.jpg");
 
 export default function OwnerLogin() {
   const { signInWithTokens } = useSession();
@@ -32,6 +35,15 @@ export default function OwnerLogin() {
       <Pressable onPress={() => router.back()} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5), marginTop: space(5) }}>
+        <Image
+          source={ADMIN_LOGO}
+          style={{ width: 46, height: 46, borderRadius: 11, borderWidth: 1, borderColor: color.line }}
+          contentFit="contain"
+          accessibilityLabel="Smart Group Admin logo"
+        />
+        <Text style={[type.label, { fontSize: 16, color: color.ink }]}>Smart Group Admin</Text>
+      </View>
       <Title sub="Owners and kitchen staff sign in here.">Staff login</Title>
       {DEMO && <DemoHint login="admin" password="admin" onUse={() => { setEmail("admin"); setPassword("admin"); }} />}{/* DEMO-MODE */}
       <Field label="Email or mobile" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" />
