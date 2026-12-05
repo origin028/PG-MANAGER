@@ -6,7 +6,7 @@ import {
   ArrowRight, QrCode, Receipt, TrendUp, UserCheck, UserPlus, Users, Wallet, WarningCircle,
 } from "phosphor-react-native";
 import { Chip } from "@/components/charts";
-import { Divider } from "@/components/kit";
+import { Divider, NoPropertyState } from "@/components/kit";
 import { ActionGrid, CountPill, CountUp, Fab, IconTile, ProgressBar, Reveal, Sheet, Springy } from "@/components/motion";
 import { Badge, Body, Card, ErrorBox, H2, LoadingCards, Screen, tap } from "@/components/ui";
 import { greeting } from "@/lib/dates";
@@ -154,7 +154,9 @@ export default function Home() {
         </ScrollView>
       ) : null}
 
-      {ov.loading && !ov.data ? <LoadingCards /> : ov.error && !ov.data ? <ErrorBox message={ov.error} onRetry={ov.reload} /> : s && (
+      {ov.loading && !ov.data ? <LoadingCards /> : ov.error && !ov.data && !ov.isEmptyError ? <ErrorBox message={ov.error} onRetry={ov.reload} /> : (ov.isEmptyError || (ov.data && homes.length === 0)) ? (
+        <NoPropertyState title="Welcome! Add your first PG" body="Create your first PG property to set up rooms, add residents, and track rent." />
+      ) : s && (
         <View key={scope}>
           <Reveal index={0}>
             <Card tone="black" onPress={() => go("/owner/rooms", one?.id)} style={{ gap: space(3) }}>

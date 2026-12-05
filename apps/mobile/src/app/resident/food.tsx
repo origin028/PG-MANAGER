@@ -16,7 +16,7 @@ const ORDER = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY
 const MEAL_ORDER = ["BREAKFAST", "LUNCH", "SNACKS", "DINNER"];
 
 export default function Food() {
-  const { data, error, loading, refreshing, reload } = useData<Menu>("/resident/food-menu");
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Menu>("/resident/food-menu");
   const [day, setDay] = useState<string>(todayKey());
   const pass = useData<{ enabled?: boolean }>("/resident/meal-pass");
   const meals = [...(data?.menu_by_day?.[day] ?? [])].sort((a, b) => MEAL_ORDER.indexOf(a.meal_type) - MEAL_ORDER.indexOf(b.meal_type));
@@ -28,7 +28,7 @@ export default function Food() {
       {pass.data?.enabled ? <Button title="Show my meal pass" icon={<QrCode size={20} color={color.bg} />} onPress={() => router.push("/meal-pass")} style={{ marginBottom: space(5) }} /> : null}
       <Segmented value={day} onChange={setDay} options={ORDER.map((d) => ({ value: d, label: d === todayKey() ? "Today" : d.slice(0, 3).charAt(0) + d.slice(1, 3).toLowerCase() }))} />
       <View style={{ height: space(4) }} />
-      {loading ? <LoadingCards /> : error ? <ErrorBox message={error} onRetry={reload} /> : meals.length ? (
+      {loading ? <LoadingCards /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : meals.length ? (
         <View key={day} style={{ gap: space(3) }}>
           {meals.map((m, i) => (
             <Reveal key={m.meal_type} index={i}>

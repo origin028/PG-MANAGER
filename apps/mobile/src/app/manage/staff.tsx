@@ -56,7 +56,7 @@ export default function Staff() {
           <Button title="Cancel" variant="ghost" onPress={() => setF(null)} />
         </Card>
       ) : null}
-      {list.loading ? <LoadingCards n={2} /> : list.error ? <ErrorBox message={list.error} onRetry={list.reload} /> : list.data?.length ? (
+      {list.loading ? <LoadingCards n={2} /> : all.error && !all.isEmptyError ? <ErrorBox message={all.error} onRetry={all.reload} /> : list.data?.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {list.data.map((s) => (
             <ListRow key={s.id} leading={<IdentificationBadge size={24} color={color.ink} weight="light" />} title={s.name} sub={`${nice(s.role)} · ${s.phone} · ${rupees(s.salary)}/mo`}
@@ -64,7 +64,7 @@ export default function Staff() {
               onPress={() => setF({ id: s.id, name: s.name, role: s.role, phone: s.phone, salary: String(s.salary ?? ""), joining_date: s.joining_date ?? "", property_id: s.property_id ?? current ?? "" })} />
           ))}
         </Card>
-      ) : <Empty icon={<IdentificationBadge size={44} color={color.ink} weight="light" />} title="No staff added" body="Add your cook, warden and housekeeping team." />}
+      ) : !f ? <Empty icon={<IdentificationBadge size={36} color={color.ink} weight="light" />} title="No staff added" body="Add your cook, warden and housekeeping team." action={<Button title="Add staff" onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: new Date().toISOString().slice(0, 10), property_id: current ?? "" })} />} /> : null}
       <Body muted style={{ marginTop: space(4) }}>Kitchen app logins are set up in More › Kitchen & meal passes.</Body>
     </Screen>
   );

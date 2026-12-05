@@ -4,6 +4,7 @@ import { Buildings, Plus } from "phosphor-react-native";
 import { Header, ListRow, SmallButton, confirmAction, digits, nice } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
+import { listOf, reloadProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -32,7 +33,7 @@ export default function Properties() {
     const body = { ...rest, code: rest.code.trim().toUpperCase(), total_floors: Number(rest.total_floors || 1), contact_phone: digits(rest.contact_phone) || null, contact_email: rest.contact_email.trim() || null };
     try {
       await api(id ? `/properties/${id}` : "/properties", { method: id ? "PATCH" : "POST", json: body });
-      setF(null); list.reload();
+      setF(null); list.reload(); reloadProperties();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const set = (k: keyof Form) => (v: string) => f && setF({ ...f, [k]: v });
@@ -59,20 +60,20 @@ export default function Properties() {
           {f.id ? (
             <Button title="Deactivate property" variant="danger" style={{ marginTop: space(2) }} onPress={() => confirmAction("Deactivate this property?", "Only possible when nobody lives there. Its records are kept.", "Deactivate", async () => {
               setBusy(true); setError(null);
-              try { await api(`/properties/${f.id}`, { method: "DELETE" }); setF(null); list.reload(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+              try { await api(`/properties/${f.id}`, { method: "DELETE" }); setF(null); list.reload(); reloadProperties(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
             })} />
           ) : null}
           <Button title="Cancel" variant="ghost" onPress={() => setF(null)} />
         </Card>
       ) : null}
-      {list.loading ? <LoadingCards n={2} /> : list.error ? <ErrorBox message={list.error} onRetry={list.reload} /> : list.data?.length ? (
+      {list.loading ? <LoadingCards n={2} /> : list.error && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={list.reload} /> : listOf(list.data as never).length ? (
         <Card style={{ paddingVertical: space(1) }}>
-          {list.data.map((p) => (
+          {listOf<P>(list.data as never).map((p) => (
             <ListRow key={p.id} leading={<Buildings size={24} color={color.ink} weight="light" />} title={p.name} sub={[p.code, p.city, nice(p.property_type)].filter(Boolean).join(" · ")}
               right={p.is_active === false ? <Badge label="Inactive" /> : undefined} onPress={() => edit(p)} />
           ))}
         </Card>
-      ) : <Empty icon={<Buildings size={44} color={color.ink} weight="light" />} title="No properties yet" />}
+      ) : !f ? <Empty icon={<Buildings size={36} color={color.ink} weight="light" />} title="No properties yet" body="Add your first PG property to start setting up rooms and residents." action={<Button title="Add property" onPress={() => setF({ ...blank })} />} /> : null}
     </Screen>
   );
 }

@@ -17,7 +17,7 @@ type Complaint = { assigned_staff_name?: string; id: string; title: string; desc
 const OPEN = ["OPEN", "IN_PROGRESS", "ASSIGNED", "PENDING"];
 
 export default function Issues() {
-  const { data, error, loading, refreshing, reload } = useData<Complaint[]>("/complaints?page_size=100");
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>("/complaints?page_size=100");
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
   const [tab, setTab] = useState<"open" | "done">("open");
   const [open, setOpen] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export default function Issues() {
       <Header title="Complaints" sub="Issues residents raised in the app." />
       <Segmented value={tab} onChange={setTab} options={[{ value: "open", label: "Open" }, { value: "done", label: "Resolved" }]} />
       <View style={{ height: space(4) }} />
-      {loading ? <LoadingCards n={2} /> : error ? <ErrorBox message={error} onRetry={reload} /> : shown.length ? (
+      {loading ? <LoadingCards n={2} /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : shown.length ? (
         <View style={{ gap: space(3) }}>
           {shown.map((c) => (
             <Card key={c.id} style={{ gap: space(2) }}>

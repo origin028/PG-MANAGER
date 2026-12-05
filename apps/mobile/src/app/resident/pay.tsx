@@ -92,7 +92,7 @@ export default function Pay() {
         </Card>
       ) : null}
 
-      {inv.loading ? <LoadingCards n={2} /> : inv.error ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : open.length ? (
+      {inv.loading ? <LoadingCards n={2} /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : open.length ? (
         <View style={{ gap: space(3) }}>
           {open.map((i, idx) => (
             <Reveal key={i.id} index={idx}>

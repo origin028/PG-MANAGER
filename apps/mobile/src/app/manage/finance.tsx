@@ -1,10 +1,11 @@
+import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { ArrowRight, CaretLeft, CaretRight } from "phosphor-react-native";
+import { ArrowRight, CaretLeft, CaretRight, TrendUp } from "phosphor-react-native";
 import { AreaChart, Chip, Donut, FlowBars, Ring, compact, useTween, type Unit } from "@/components/charts";
-import { Header, nice } from "@/components/kit";
+import { Header, NoPropertyState, nice } from "@/components/kit";
 import { ProgressBar } from "@/components/motion";
-import { Body, Card, ErrorBox, H2, LoadingCards, Screen } from "@/components/ui";
+import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Screen } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { color, radius, rupees, space, type } from "@/lib/theme";
@@ -64,7 +65,7 @@ function Kpi({ title, value, d, upIsGood, unit, vs, hint, width }: { title: stri
 
 export default function Finance() {
   const wide = useWide();
-  const { props, current } = useProperties();
+  const { props, current, loading: propsLoading } = useProperties();
   const thisMonth = ym(new Date());
   const [month, setMonth] = useState(thisMonth);
   const [range, setRange] = useState<6 | 12>(6);
@@ -74,7 +75,7 @@ export default function Finance() {
   const [metric, setMetric] = useState<keyof Point>("profit");
   const [focus, setFocus] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const { data, error, loading, refreshing, reload } = useData<Report>(
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Report>(
     `/reports/finance?month=${month}&months=${range}${scope !== "all" ? `&property_id=${scope}` : ""}`,
   );
   const progress = useTween(`${data?.current.month}-${range}-${scope}-${metric}-${data ? 1 : 0}`);
@@ -115,7 +116,18 @@ export default function Finance() {
         ) : null}
       </View>
 
-      {loading && !data ? <LoadingCards /> : error && !data ? <ErrorBox message={error} onRetry={reload} /> : c && data && (
+      {propsLoading || (loading && !data) ? <LoadingCards /> : !props.length ? (
+        <NoPropertyState title="No financial data yet" body="Add your first PG property to track rent collections, expenses, and profit." />
+      ) : error && !data ? (
+        isEmptyError ? (
+          <Empty
+            icon={<TrendUp size={36} color={color.ink} weight="light" />}
+            title="No financial data yet"
+            body="Once you record rent payments or expenses, monthly trends and KPIs appear here."
+            action={<Button title="Go to Payments" variant="secondary" onPress={() => router.push("/owner/money")} />}
+          />
+        ) : <ErrorBox message={error} onRetry={reload} />
+      ) : c && data && (
         <>
           {/* 1. Main interactive chart */}
           <Card style={{ gap: space(4), padding: wide ? space(6) : space(4) }}>

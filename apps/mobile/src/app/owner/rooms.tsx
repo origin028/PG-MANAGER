@@ -2,9 +2,9 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { Bed, Plus } from "phosphor-react-native";
-import { Header, SmallButton } from "@/components/kit";
+import { Header, NoPropertyState, SmallButton } from "@/components/kit";
 import { CountUp, ProgressBar, Reveal } from "@/components/motion";
-import { Body, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } from "@/components/ui";
+import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { roomTypeLabel } from "@/lib/rooms";
@@ -27,13 +27,13 @@ function BedDots({ total, occupied }: { total: number; occupied: number }) {
 
 export default function RoomsTab() {
   const wide = useWide();
-  const { props, current } = useProperties();
+  const { props, current, loading: propsLoading, reload: reloadProps } = useProperties();
   const currentProp = props.find((p) => p.id === current);
   const fw = useData<{ floors: Floor[] }>(current ? `/rooms/floor-wise?property_id=${current}` : null);
   const cap = useData<Capacity>("/company/bed-capacity");
   const reload = fw.reload;
   const reloadCap = cap.reload;
-  useFocusEffect(useCallback(() => { reload(); reloadCap(); }, [reload, reloadCap]));
+  useFocusEffect(useCallback(() => { reloadProps(); reload(); reloadCap(); }, [reloadProps, reload, reloadCap]));
 
   // Archived rooms (deleted with history) are kept for records but not shown on the floor plan.
   const floors = (fw.data?.floors ?? []).map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.is_active) })).filter((f) => f.rooms.length)
@@ -73,8 +73,15 @@ export default function RoomsTab() {
           <Segmented value={filter} onChange={setFilter} options={[{ value: "all", label: "All rooms" }, { value: "free", label: "Has free beds" }, { value: "full", label: "Full" }]} />
         </View>
       ) : null}
-      {fw.loading ? <LoadingCards /> : fw.error ? <ErrorBox message={fw.error} onRetry={fw.reload} /> : floors.length && !shown.length ? (
-        <Card tone="cream"><Body>No rooms match this filter.</Body></Card>
+      {propsLoading || fw.loading ? <LoadingCards /> : !current ? (
+        <NoPropertyState title="No PG added yet" body="Add your first PG property to set up floors, rooms, and beds." />
+      ) : fw.error && !fw.isEmptyError ? <ErrorBox message={fw.error} onRetry={fw.reload} /> : floors.length && !shown.length ? (
+        <Empty
+          icon={<Bed size={36} color={color.ink} weight="light" />}
+          title="No matching rooms"
+          body="No rooms match the selected filter."
+          action={<Button title="Show all rooms" variant="secondary" onPress={() => setFilter("all")} />}
+        />
       ) : floors.length ? (
         shown.map((f) => {
           const emptyFloorRooms = f.rooms.filter((r) => r.occupied_beds === 0).length;
@@ -106,7 +113,14 @@ export default function RoomsTab() {
             </View>
           );
         })
-      ) : <Empty icon={<Bed size={44} color={color.ink} weight="light" />} title="No rooms yet" body="Add your first room. Its beds are created automatically." />}
+      ) : (
+        <Empty
+          icon={<Bed size={36} color={color.ink} weight="light" />}
+          title="No rooms yet"
+          body="Add your first room. Its beds are created automatically."
+          action={<Button title="Add room" onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} />}
+        />
+      )}
       {cap.data ? (
         <Card tone="cream" style={{ marginTop: space(2) }}>
           <Body>Bed capacity on your plan: {cap.data.used_beds} of {cap.data.total_capacity} used ({cap.data.remaining_beds} left).</Body>

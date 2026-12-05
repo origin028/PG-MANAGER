@@ -6,8 +6,8 @@ import { Image as ExpoImage } from "expo-image";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
-import { ArrowLeft, CaretRight } from "phosphor-react-native";
-import { Body, tap } from "@/components/ui";
+import { ArrowLeft, Buildings, CaretRight } from "phosphor-react-native";
+import { Body, Button, Empty, tap } from "@/components/ui";
 import { color, radius, space, tint, type } from "@/lib/theme";
 
 export function Header({ title, sub, action, back = true }: { title: string; sub?: string; action?: ReactNode; back?: boolean }) {
@@ -89,3 +89,15 @@ export function confirmAction(title: string, message: string, confirmLabel: stri
 const ACRONYMS: Record<string, string> = { UPI: "UPI", KYC: "KYC", PAN: "PAN", CASH: "Cash", BANK_TRANSFER: "Bank transfer" };
 export const nice = (s?: string | null) => ACRONYMS[s ?? ""] ?? (s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 export const digits = (s: string) => s.replace(/\D/g, "");
+
+/** Friendly interactive state shown on owner screens before any PG property has been added. */
+export function NoPropertyState({ title = "No PG added yet", body = "Add your first PG property to get started." }: { title?: string; body?: string }) {
+  return (
+    <Empty
+      icon={<Buildings size={36} color={color.ink} weight="light" />}
+      title={title}
+      body={body}
+      action={<Button title="Add property" onPress={() => router.push("/manage/properties")} />}
+    />
+  );
+}

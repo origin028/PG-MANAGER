@@ -19,20 +19,36 @@ const selection = {
   subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
 };
 
+let propsCache: Property[] = [];
+let propsLoading = true;
+const propsListeners = new Set<() => void>();
+const notifyProps = () => propsListeners.forEach((l) => l());
+
+export async function reloadProperties() {
+  try {
+    const d = await api<Property[] | { items: Property[] }>("/properties");
+    const list = Array.isArray(d) ? d : (d?.items ?? []);
+    propsCache = list;
+    if (!selection.get() || !list.some((p) => p.id === selection.get())) selection.set(list[0]?.id ?? null);
+  } catch {
+    propsCache = [];
+  } finally {
+    propsLoading = false;
+    notifyProps();
+  }
+}
+
 /** The owner's PGs; most screens work on one at a time and share the choice. */
 export function useProperties() {
-  const [props, setProps] = useState<Property[]>([]);
+  const [, setTick] = useState(0);
   const current = useSyncExternalStore(selection.subscribe, selection.get, selection.get);
   useEffect(() => {
-    api<Property[] | { items: Property[] }>("/properties")
-      .then((d) => {
-        const list = Array.isArray(d) ? d : d.items;
-        setProps(list);
-        if (!selection.get() || !list.some((p) => p.id === selection.get())) selection.set(list[0]?.id ?? null);
-      })
-      .catch(() => setProps([]));
+    const listener = () => setTick((t) => t + 1);
+    propsListeners.add(listener);
+    reloadProperties();
+    return () => { propsListeners.delete(listener); };
   }, []);
-  return { props, current, setCurrent: selection.set };
+  return { props: propsCache, loading: propsLoading, current, setCurrent: selection.set, reload: reloadProperties };
 }
 
 /** Loads a protected KYC image with the bearer token and returns a data URI (works on iOS, Android, web). */

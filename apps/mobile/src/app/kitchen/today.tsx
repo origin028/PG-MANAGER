@@ -1,6 +1,6 @@
 import { Alert, Platform, Text, View } from "react-native";
-import { SignOut } from "phosphor-react-native";
-import { Body, Button, Card, ErrorBox, H2, LoadingCards, Screen, Segmented, Title } from "@/components/ui";
+import { CookingPot, SignOut } from "phosphor-react-native";
+import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Screen, Segmented, Title } from "@/components/ui";
 import { useProperties } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { color, onBrandBlack, space, type } from "@/lib/theme";
@@ -11,15 +11,19 @@ const nice = (m?: string | null) => (m ? m.charAt(0) + m.slice(1).toLowerCase() 
 
 export default function KitchenToday() {
   const { signOut, me } = useSession();
-  const { props, current, setCurrent } = useProperties();
-  const { data, error, loading, refreshing, reload } = useData<Today>(current ? `/kitchen/today?property_id=${current}` : null);
+  const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Today>(current ? `/kitchen/today?property_id=${current}` : null);
   const out = () => (Platform.OS === "web" ? signOut() : Alert.alert("Sign out?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Sign out", style: "destructive", onPress: signOut }]));
 
   return (
-    <Screen onRefresh={reload} refreshing={refreshing}>
+    <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
       <Title sub={me?.full_name}>Today in the kitchen</Title>
       {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
-      {loading ? <LoadingCards /> : error ? <ErrorBox message={error} onRetry={reload} /> : data && (
+      {propsLoading || loading ? <LoadingCards /> : !current ? (
+        <Empty icon={<CookingPot size={36} color={color.ink} weight="light" />} title="No home assigned yet" body="Ask your PG owner to assign your kitchen login to a property." />
+      ) : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : !data ? (
+        <Empty icon={<CookingPot size={36} color={color.ink} weight="light" />} title="No meal data yet" body="Today's meal service summary will appear here once residents or menus are set up." />
+      ) : (
         <>
           <Card tone="black" style={{ gap: space(1) }}>
             <Text style={[type.small, { color: "#ffffffaa" }]}>{data.current_meal ? "Serving now" : "Next up"}</Text>

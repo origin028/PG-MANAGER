@@ -1,8 +1,8 @@
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Wallet, WhatsappLogo } from "phosphor-react-native";
-import { Header, ListRow, SmallButton, digits, nice } from "@/components/kit";
+import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo } from "phosphor-react-native";
+import { Header, ListRow, NoPropertyState, SmallButton, digits, nice } from "@/components/kit";
 import { CountUp, ProgressBar, Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -166,7 +166,7 @@ function Dues({ propertyId }: { propertyId: string }) {
           <Button title="Close" variant="ghost" onPress={() => setRecordFor(null)} />
         </Card>
       ) : null}
-      {inv.loading ? <LoadingCards /> : inv.error ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : dues.length ? (
+      {inv.loading ? <LoadingCards /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : dues.length ? (
         <View style={{ gap: space(3) }}>
           {dues.map((i, idx) => {
             const bal = i.amount - i.paid_amount;
@@ -233,7 +233,7 @@ function History({ propertyId }: { propertyId?: string | null }) {
       <Segmented value={q} onChange={setQ} options={[{ value: "ALL", label: "All" }, { value: "UPI", label: "UPI" }, { value: "CASH", label: "Cash" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
       <View style={{ height: space(3) }} />
       {error ? <ErrorBox message={error} /> : null}
-      {h.loading ? <LoadingCards /> : rows.length ? (
+      {h.loading ? <LoadingCards /> : h.error && !h.isEmptyError ? <ErrorBox message={h.error} onRetry={h.reload} /> : rows.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {rows.map((p) => (
             <ListRow key={p.id} title={`${rupees(p.amount)} · ${p.resident_name ?? "Resident"}`}
@@ -245,13 +245,13 @@ function History({ propertyId }: { propertyId?: string | null }) {
                 </View>} />
           ))}
         </Card>
-      ) : <Body muted>No payments recorded yet.</Body>}
+      ) : <Empty icon={<Receipt size={36} color={color.ink} weight="light" />} title="No payments recorded yet" body="Recorded cash, bank, and confirmed UPI payments appear here." />}
     </>
   );
 }
 
 function ConfirmUpi({ propertyId }: { propertyId: string }) {
-  const { data, error, loading, reload } = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
+  const { data, error, isEmptyError, loading, reload } = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
   const [utr, setUtr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -269,8 +269,8 @@ function ConfirmUpi({ propertyId }: { propertyId: string }) {
   }
 
   if (loading) return <LoadingCards n={2} />;
-  if (error) return <ErrorBox message={error} onRetry={reload} />;
-  if (!toConfirm.length) return <Empty icon={<CheckCircle size={44} color={color.ok} weight="light" />} title="All UPI confirmed" body="No pending UPI payments waiting for your verification." />;
+  if (error && !isEmptyError) return <ErrorBox message={error} onRetry={reload} />;
+  if (!toConfirm.length) return <Empty icon={<CheckCircle size={36} color={color.ok} weight="light" />} title="All UPI confirmed" body="No pending UPI payments waiting for your verification." />;
 
   return (
     <View style={{ gap: space(3) }}>
@@ -297,7 +297,7 @@ function ConfirmUpi({ propertyId }: { propertyId: string }) {
 }
 
 export default function PaymentsTab() {
-  const { props, current } = useProperties();
+  const { props, current, loading: propsLoading, reload: reloadProps } = useProperties();
   const currentProp = props.find((p) => p.id === current);
   type Tab = "dues" | "history" | "confirm";
   const params = useLocalSearchParams<{ tab?: Tab }>();
@@ -309,7 +309,7 @@ export default function PaymentsTab() {
   const ov = useData<OverviewData>("/reports/homes");
 
   const reloadOv = ov.reload;
-  useFocusEffect(useCallback(() => { setKey((k) => k + 1); reloadOv(); }, [reloadOv]));
+  useFocusEffect(useCallback(() => { reloadProps(); setKey((k) => k + 1); reloadOv(); }, [reloadProps, reloadOv]));
 
   const activeHome = current ? ov.data?.homes?.find((h) => h.id === current) : null;
   const collected = activeHome ? activeHome.collected_this_month : ov.data?.totals?.collected_this_month ?? 0;
@@ -318,28 +318,34 @@ export default function PaymentsTab() {
   const pct = billed > 0 ? Math.round((collected / billed) * 100) : 0;
 
   return (
-    <Screen onRefresh={() => { setKey((k) => k + 1); ov.reload(); }} refreshing={ov.refreshing}>
+    <Screen onRefresh={() => { reloadProps(); setKey((k) => k + 1); ov.reload(); }} refreshing={ov.refreshing}>
       <Header back={false} title="Payments" sub={currentProp?.name} />
 
-      {/* Top Rent Collections card */}
-      <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-          <View>
-            <Text style={[type.small, { color: "#ffffffaa" }]}>Collected this month</Text>
-            <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
-          </View>
-          <View style={{ alignItems: "flex-end" }}>
-            <Text style={[type.small, { color: "#ffffffaa" }]}>Pending / Still due</Text>
-            <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : onBrandBlack }} />
-          </View>
-        </View>
-        <ProgressBar pct={pct} dark />
-        <Text style={[type.small, { color: "#ffffff88" }]}>{pct}% of this month&apos;s rent collected</Text>
-      </Card>
+      {propsLoading ? <LoadingCards /> : !current ? (
+        <NoPropertyState title="No PG added yet" body="Add your first PG property to track rent dues, collections, and UPI payments." />
+      ) : (
+        <>
+          {/* Top Rent Collections card */}
+          <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
+              <View>
+                <Text style={[type.small, { color: "#ffffffaa" }]}>Collected this month</Text>
+                <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
+              </View>
+              <View style={{ alignItems: "flex-end" }}>
+                <Text style={[type.small, { color: "#ffffffaa" }]}>Pending / Still due</Text>
+                <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : onBrandBlack }} />
+              </View>
+            </View>
+            <ProgressBar pct={pct} dark />
+            <Text style={[type.small, { color: "#ffffff88" }]}>{pct}% of this month&apos;s rent collected</Text>
+          </Card>
 
-      <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Dues (Who owes)" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
-      <View style={{ height: space(4) }} key={`spacer-${key}`} />
-      {!current ? <LoadingCards /> : tab === "dues" ? <Dues key={key} propertyId={current} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} />}
+          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Dues (Who owes)" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
+          <View style={{ height: space(4) }} key={`spacer-${key}`} />
+          {tab === "dues" ? <Dues key={key} propertyId={current} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} />}
+        </>
+      )}
     </Screen>
   );
 }

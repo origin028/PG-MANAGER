@@ -9,13 +9,13 @@ import { useData } from "@/lib/use-data";
 type Attendance = { currently_in: number; currently_out: number; punches: { resident_name?: string; device_user_id: string; direction: string; punched_at: string }[] };
 
 export default function AttendanceScreen() {
-  const { props, current, setCurrent } = useProperties();
+  const { props, current, setCurrent, loading: propsLoading } = useProperties();
   const att = useData<Attendance>(current ? `/attendance?property_id=${current}` : null);
   return (
     <Screen onRefresh={att.reload} refreshing={att.refreshing}>
       <Header title="Attendance" sub="From the fingerprint machine, today." />
       {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
-      {att.loading ? <LoadingCards n={2} /> : att.data && att.data.punches.length ? (
+      {propsLoading || att.loading ? <LoadingCards n={2} /> : att.data && att.data.punches.length ? (
         <>
           <View style={{ flexDirection: "row", gap: space(3) }}>
             <Card style={{ flex: 1 }}><Text style={{ fontSize: 30, fontWeight: "700", color: color.ink }}>{att.data.currently_in}</Text><Body muted>Inside</Body></Card>
@@ -31,7 +31,7 @@ export default function AttendanceScreen() {
             ))}
           </Card>
         </>
-      ) : <Card tone="cream"><Empty icon={<Fingerprint size={40} color={color.ink} weight="light" />} title="No entries yet today" body="Once the fingerprint machine is connected, entries and exits appear here." /></Card>}
+      ) : <Empty icon={<Fingerprint size={36} color={color.ink} weight="light" />} title="No entries yet today" body="Once the fingerprint machine is connected, entries and exits appear here." />}
     </Screen>
   );
 }

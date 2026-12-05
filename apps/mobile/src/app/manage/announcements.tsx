@@ -42,7 +42,7 @@ export default function Announcements() {
           <Button title="Cancel" variant="ghost" onPress={() => setF(null)} />
         </Card>
       ) : null}
-      {list.loading ? <LoadingCards n={2} /> : list.data?.length ? (
+      {list.loading ? <LoadingCards n={2} /> : list.error && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={list.reload} /> : list.data?.length ? (
         <View style={{ gap: space(3) }}>
           {list.data.map((a) => (
             <Card key={a.id} style={{ gap: space(2), opacity: a.is_active ? 1 : 0.6 }}>
@@ -60,7 +60,7 @@ export default function Announcements() {
             </Card>
           ))}
         </View>
-      ) : <Empty icon={<Megaphone size={44} color={color.ink} weight="light" />} title="No announcements" />}
+      ) : !f ? <Empty icon={<Megaphone size={36} color={color.ink} weight="light" />} title="No announcements" body="Post updates about water, cleaning, or house rules for residents." action={<Button title="New announcement" onPress={() => setF({ title: "", content: "", target: "all" })} />} /> : null}
     </Screen>
   );
 }

@@ -71,13 +71,13 @@ function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: stri
 /** Weekly menu editor used by both the owner and the kitchen. Timings also define when meal passes scan. */
 export function MenuEditor({ propertyId }: { propertyId: string }) {
   const [day, setDay] = useState<string>(todayKey());
-  const { data, error, loading, reload } = useData<Item[]>(`/food-menus?property_id=${propertyId}`);
+  const { data, error, isEmptyError, loading, reload } = useData<Item[]>(`/food-menus?property_id=${propertyId}`);
   const items = (Array.isArray(data) ? data : []).filter((i) => i.day_of_week === day);
   return (
     <>
       <Segmented value={day} onChange={setDay} options={DAYS.map((d) => ({ value: d, label: d === todayKey() ? "Today" : nice(d).slice(0, 3) }))} />
       <View style={{ height: space(4) }} />
-      {loading ? <LoadingCards /> : error ? <ErrorBox message={error} onRetry={reload} /> : (
+      {loading ? <LoadingCards /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : (
         <View style={{ gap: space(3) }}>
           {MEALS.map((m) => {
             const it = items.find((i) => i.meal_type === m);

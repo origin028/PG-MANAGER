@@ -5,7 +5,7 @@ import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
 import { listOf, useProperties } from "@/lib/owner";
-import { Header } from "@/components/kit";
+import { Header, NoPropertyState } from "@/components/kit";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -14,8 +14,8 @@ const DONE = ["SUCCESS", "SETTLED", "PAID", "COMPLETED", "FAILED", "CANCELLED", 
 
 /** Direct UPI has no automatic bank confirmation: the owner checks their bank app and confirms with the UTR. */
 export default function Payments() {
-  const { props, current, setCurrent } = useProperties();
-  const { data, error, loading, refreshing, reload } = useData<{ items: Payment[] }>(current ? `/payments?property_id=${current}&page_size=100` : null);
+  const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<{ items: Payment[] }>(current ? `/payments?property_id=${current}&page_size=100` : null);
   const [open, setOpen] = useState<string | null>(null);
   const [utr, setUtr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,10 +34,12 @@ export default function Payments() {
   }
 
   return (
-    <Screen onRefresh={reload} refreshing={refreshing}>
+    <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
       <Header title="Confirm UPI payments" sub="Check your bank app, then confirm each payment with its UTR number." />
       {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
-      {loading && current ? <LoadingCards n={2} /> : error ? <ErrorBox message={error} onRetry={reload} /> : (
+      {propsLoading || (loading && current) ? <LoadingCards n={2} /> : !current ? (
+        <NoPropertyState title="No PG added yet" body="Add a PG first to verify UPI payments from residents." />
+      ) : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : (
         <>
           {toConfirm.length ? (
             <View style={{ gap: space(3) }}>

@@ -11,7 +11,7 @@ import { useData } from "@/lib/use-data";
 type Complaint = { id: string; title: string; category: string; status: string; created_at: string; resolution_notes?: string };
 
 export default function Help() {
-  const { data, error, loading, refreshing, reload } = useData<Complaint[]>("/resident/complaints");
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>("/resident/complaints");
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
 
   return (
@@ -19,7 +19,7 @@ export default function Help() {
       <Title sub="Something broken or not clean? Tell us and track it here.">Help</Title>
       <Button title="Report an issue" icon={<Plus size={18} color={color.bg} weight="bold" />} onPress={() => router.push("/new-complaint")} />
       <View style={{ height: space(5) }} />
-      {loading ? <LoadingCards n={2} /> : error ? <ErrorBox message={error} onRetry={reload} /> : data?.length ? (
+      {loading ? <LoadingCards n={2} /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : data?.length ? (
         <View style={{ gap: space(3) }}>
           {data.map((c, i) => (
             <Reveal key={c.id} index={i}>

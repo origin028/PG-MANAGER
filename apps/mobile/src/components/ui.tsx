@@ -192,11 +192,15 @@ export function Row({ label, value }: { label: string; value: ReactNode }) {
 
 export function Empty({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
-    <View style={{ alignItems: "center", paddingVertical: space(14), gap: space(2) }}>
-      {icon}
-      <Text style={[type.h2, { color: color.ink, textAlign: "center", marginTop: space(2) }]}>{title}</Text>
-      {body ? <Text style={[type.body, { color: color.ink3, textAlign: "center", maxWidth: 280 }]}>{body}</Text> : null}
-      {action ? <View style={{ marginTop: space(4) }}>{action}</View> : null}
+    <View style={{ alignItems: "center", paddingVertical: space(12), paddingHorizontal: space(5), gap: space(2), backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line }}>
+      {icon ? (
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: color.cream, alignItems: "center", justifyContent: "center", marginBottom: space(1) }}>
+          {icon}
+        </View>
+      ) : null}
+      <Text style={[type.h2, { color: color.ink, textAlign: "center" }]}>{title}</Text>
+      {body ? <Text style={[type.body, { color: color.ink3, textAlign: "center", maxWidth: 300 }]}>{body}</Text> : null}
+      {action ? <View style={{ marginTop: space(3) }}>{action}</View> : null}
     </View>
   );
 }

@@ -46,7 +46,7 @@ export default function Notifications() {
   return (
     <Screen onRefresh={reload} refreshing={list.refreshing}>
       <Header title="Alerts" sub={unread ? `${unread} new` : "You're up to date"} action={unread ? <SmallButton label="Mark all read" onPress={() => { readAll(); }} /> : undefined} />
-      {list.loading && !list.data ? <LoadingCards /> : list.error && !list.data ? <ErrorBox message={list.error} onRetry={reload} /> : items.length ? (
+      {list.loading && !list.data ? <LoadingCards /> : list.error && !list.data && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={reload} /> : items.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {items.map((a, i) => (
             <Pressable key={a.id} onPress={() => open(a)} accessibilityRole="button"
