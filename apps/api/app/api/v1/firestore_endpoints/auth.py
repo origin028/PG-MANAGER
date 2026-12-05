@@ -3,6 +3,7 @@
 are out of scope for the demo path: residents sign in with a password instead (also supported
 by /login below), which the join/approve flow already sets at approval time."""
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, status
@@ -39,7 +40,10 @@ def _profile(doc: dict) -> UserProfile:
     return UserProfile(
         id=doc["id"], company_id=doc["company_id"], full_name=doc.get("full_name") or "",
         email=doc.get("email"), phone=doc.get("phone") or "",
-        role=RoleRead(id=role_name, name=role_name, display_name=ROLE_DISPLAY.get(role_name, role_name),
+        # Firestore roles are string constants, not DB rows with a real UUID (unlike the Postgres
+        # path) -- RoleRead.id is shared with that path, so derive a stable UUID from the name.
+        role=RoleRead(id=uuid.uuid5(uuid.NAMESPACE_DNS, role_name), name=role_name,
+                      display_name=ROLE_DISPLAY.get(role_name, role_name),
                       permissions=[], is_system_role=True),
         allowed_properties=properties, is_active=doc.get("is_active", True), is_verified=doc.get("is_verified", True),
         approval_status="APPROVED", created_at=doc.get("created_at") or "2026-01-01T00:00:00Z",
