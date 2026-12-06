@@ -112,7 +112,7 @@ def clear_password_otp(email: str) -> None:
 # so a resident's ID photos are stored as base64 directly on a Firestore document instead
 # of in a bucket. MAX_KYC_DOC_BYTES keeps each one safely under Firestore's 1 MiB/doc limit
 # once base64's ~33% size overhead is added.
-MAX_KYC_DOC_BYTES = 700_000
+MAX_KYC_DOC_BYTES = 740_000
 
 
 def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: bytes) -> None:

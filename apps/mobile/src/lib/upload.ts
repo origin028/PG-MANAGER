@@ -7,9 +7,12 @@ export type Picked = { uri: string; name: string; type: string };
 // A modern phone photo is several megapixels; JPEG `quality` alone doesn't bound file size
 // (a detailed photo at 0.7 quality can still be multiple MB), which is what was making
 // ordinary photos trip the backend's ~700KB KYC-document cap. Resizing to a fixed width
-// first is what actually keeps the result small and predictable.
-const MAX_WIDTH = 1280;
-const JPEG_QUALITY = 0.6;
+// first is what actually keeps the result small and predictable. Quality is kept high --
+// an ID card is mostly flat color and small text, which still compresses well even at 0.85,
+// and that's exactly the detail that needs to stay legible (an earlier, more aggressive
+// 1280px/0.6 pass was unreadably blurry).
+const MAX_WIDTH = 1600;
+const JPEG_QUALITY = 0.85;
 
 /** Opens the camera (or library) and returns a resized, compressed JPEG ready for upload. */
 export async function pickImage(source: "camera" | "library", front = false): Promise<Picked | null> {
