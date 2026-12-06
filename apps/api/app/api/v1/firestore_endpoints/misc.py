@@ -4,10 +4,10 @@ import re
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
 from app.schemas.common import APIResponse
@@ -16,7 +16,21 @@ properties_router = APIRouter()
 reports_router = APIRouter()
 notifications_router = APIRouter()
 company_router = APIRouter()
+invoices_router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
+
+
+@invoices_router.get("", status_code=status.HTTP_200_OK)
+def list_invoices(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Per-invoice billing isn't ported to this deployment (see CHANGES_SUMMARY) -- this exists so
+    the owner Payments screen's invoice list doesn't 500 against the Postgres-only invoices router
+    while DATA_BACKEND=firestore; it returns an empty list rather than crashing."""
+    return APIResponse(success=True, message="0 invoices.", data=[])
+
+
+@invoices_router.post("", status_code=status.HTTP_200_OK)
+def create_invoice(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    raise BadRequestError("Creating invoices isn't available yet in this deployment. Use Record payment to log a payment directly.")
 
 
 @company_router.get("/bed-capacity", status_code=status.HTTP_200_OK)

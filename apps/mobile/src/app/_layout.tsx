@@ -30,22 +30,19 @@ function Gate() {
 
   useEffect(() => {
     if (!ready) return;
-    // Paths each mode may visit; anything else redirects to that mode's home. The admin
-    // build (owner + kitchen staff) and the public resident build never expose each
-    // other's sign-in paths, so neither app can reach the other's login screen at all.
-    const allowed: Record<string, string[]> = IS_ADMIN_APP
-      ? {
-          signedOut: ["/owner-login", "/set-password"],
-          resident: [],
-          kitchen: ["/kitchen"],
-          owner: ["/owner", "/approve", "/manage"],
-        }
-      : {
-          signedOut: ["/welcome", "/resident-login", "/join", "/set-password"],
-          resident: ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused", "/notifications", "/call-management"],
-          kitchen: [],
-          owner: [],
-        };
+    // Paths each mode may visit; anything else redirects to that mode's home. Only the
+    // SIGNED-OUT entry points differ by build -- the admin build never exposes the resident
+    // welcome/login screens and vice versa, so a brand-new visitor can never even find the
+    // other app's login. An already-authenticated owner/kitchen session keeps full access on
+    // either build: that's just today's shared URL (origin-living-app.vercel.app) still being
+    // used for owner logins until the separate admin app fully replaces it, and the backend
+    // enforces the real role check on every request regardless of which build this is.
+    const allowed: Record<string, string[]> = {
+      signedOut: IS_ADMIN_APP ? ["/owner-login", "/set-password"] : ["/welcome", "/resident-login", "/join", "/set-password"],
+      resident: IS_ADMIN_APP ? [] : ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused", "/notifications", "/call-management"],
+      kitchen: ["/kitchen"],
+      owner: ["/owner", "/approve", "/manage"],
+    };
     const ok = (list: string[]) => list.some((p) => pathname === p || pathname.startsWith(`${p}/`));
     const signedOutHome = IS_ADMIN_APP ? "/owner-login" : "/welcome";
     if (!mode) { if (!ok(allowed.signedOut)) router.replace(signedOutHome); }

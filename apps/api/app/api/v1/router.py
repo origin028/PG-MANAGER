@@ -33,6 +33,7 @@ if FIRESTORE:
     deposits_router = None  # the firestore residents router already serves /residents/{id}/deposit
     rooms_router, company_router = rooms_module.router, misc.company_router
     announcements_router = announcements_module.router
+    invoices_router = misc.invoices_router  # Postgres-only invoices.router would 500 in this mode
 else:
     from app.api.v1.endpoints import (
         attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,
@@ -48,6 +49,7 @@ else:
     )
     rooms_router, company_router = rooms_module.router, company_module.router
     announcements_router = announcements_module.router
+    invoices_router = invoices.router
 
 v1_router = APIRouter()
 
@@ -63,7 +65,7 @@ v1_router.include_router(beds.router, prefix="/beds", tags=["Beds & Allocations"
 v1_router.include_router(residents.router, prefix="/residents", tags=["Residents & KYC"])
 if deposits_router is not None:
     v1_router.include_router(deposits_router, prefix="/residents", tags=["Security Deposit"])
-v1_router.include_router(invoices.router, prefix="/invoices", tags=["Invoices & Billing"])
+v1_router.include_router(invoices_router, prefix="/invoices", tags=["Invoices & Billing"])
 v1_router.include_router(payments.router, prefix="/payments", tags=["Payments & Ledger"])
 v1_router.include_router(receipts.router, prefix="/receipts", tags=["Receipts & Invoicing"])
 v1_router.include_router(complaints.router, prefix="/complaints", tags=["Complaints & Maintenance"])

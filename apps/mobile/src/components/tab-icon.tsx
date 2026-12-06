@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { Animated, Platform, View } from "react-native";
+import { Animated, Platform, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { color } from "@/lib/theme";
 
@@ -14,7 +14,7 @@ export function tabIcon(I: IconC) {
     }, [focused, v]);
     return (
       <View style={{ alignItems: "center", justifyContent: "center", width: 56, height: 30 }}>
-        <Animated.View style={{ position: "absolute", width: 56, height: 30, borderRadius: 15, backgroundColor: color.cream, opacity: v, transform: [{ scaleX: v.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }] }} />
+        <Animated.View style={{ position: "absolute", width: 56, height: 30, borderRadius: 15, backgroundColor: color.card, opacity: v, transform: [{ scaleX: v.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }] }} />
         <Animated.View style={{ transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.12] }) }] }}>
           <I size={23} color={c as string} weight={focused ? "fill" : "regular"} />
         </Animated.View>
@@ -22,6 +22,21 @@ export function tabIcon(I: IconC) {
     );
   }
   return TabIcon;
+}
+
+/** Renders the tab's own label instead of letting react-navigation's web build size it --
+ * on React Native Web that wrapper computes to `height: 0; overflow: hidden`, so the label
+ * text exists in the DOM but is always invisible (confirmed live: tabs showed icons with no
+ * text under them at all). */
+export function tabLabel(title: string) {
+  function TabLabel({ color: c, focused }: { color: unknown; focused: boolean }) {
+    return (
+      <Text style={{ fontSize: 11, fontWeight: focused ? "700" : "600", color: c as string, marginTop: 2 }}>
+        {title}
+      </Text>
+    );
+  }
+  return TabLabel;
 }
 
 /** A hook (not a static object) so it reads the live `color` at render time — needed for the
@@ -35,5 +50,5 @@ export function tabIcon(I: IconC) {
  * — it's a hook), not inside a ternary. */
 export function useTabBarBase() {
   const insets = useSafeAreaInsets();
-  return { backgroundColor: color.card, borderTopColor: color.line, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom) };
+  return { backgroundColor: color.bg, borderTopColor: color.line, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom) };
 }

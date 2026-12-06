@@ -3,10 +3,11 @@ import { Tabs } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Platform, Text, View } from "react-native";
 import { Bed, DotsThreeOutline, House, LockSimple, Users, Wallet } from "phosphor-react-native";
-import { tabIcon, useTabBarBase } from "@/components/tab-icon";
+import { tabIcon, tabLabel, useTabBarBase } from "@/components/tab-icon";
 import { Button } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useWide } from "@/lib/layout";
+import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 
 /** Face ID / fingerprint lock: the owner's phone holds every resident's data. Re-locks after backgrounding. */
@@ -33,25 +34,29 @@ function useBiometricLock() {
 
 const icon = tabIcon;
 
-/** Small counts for the tab bar badges; refreshed every minute and when the app comes back. */
-function useTabCounts() {
+/** Small counts for the tab bar badges; refreshed every minute and when the app comes back.
+ * property_id is required server-side, so this waits for the shared selected-PG property (the
+ * same one owner/residents.tsx already scopes this exact call to) instead of 422ing forever. */
+function useTabCounts(propertyId: string | null) {
   const [n, setN] = useState({ signups: 0 });
   useEffect(() => {
+    if (!propertyId) return;
     let alive = true;
-    const load = () => api<{ items?: unknown[] } | unknown[]>("/residents/pending-approvals")
+    const load = () => api<{ items?: unknown[] } | unknown[]>(`/residents/pending-approvals?property_id=${propertyId}`)
       .then((d) => { if (alive) setN({ signups: (Array.isArray(d) ? d : d.items ?? []).length }); }).catch(() => {});
     load();
     const t = setInterval(load, 60_000);
     const sub = AppState.addEventListener("change", (st) => { if (st === "active") load(); });
     return () => { alive = false; clearInterval(t); sub.remove(); };
-  }, []);
+  }, [propertyId]);
   return n;
 }
 
 export default function OwnerTabs() {
   const { locked, unlock } = useBiometricLock();
   const wide = useWide();
-  const counts = useTabCounts();
+  const { current } = useProperties();
+  const counts = useTabCounts(current);
   const tabBarBase = useTabBarBase();
   if (locked) {
     return (
@@ -75,11 +80,11 @@ export default function OwnerTabs() {
         animation: "shift",
       }}
     >
-      <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House) }} />
-      <Tabs.Screen name="residents" options={{ title: "Residents", tabBarIcon: icon(Users), tabBarBadge: counts.signups || undefined }} />
-      <Tabs.Screen name="rooms" options={{ title: "Rooms", tabBarIcon: icon(Bed) }} />
-      <Tabs.Screen name="money" options={{ title: "Payments", tabBarIcon: icon(Wallet) }} />
-      <Tabs.Screen name="more" options={{ title: "More", tabBarIcon: icon(DotsThreeOutline) }} />
+      <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House), tabBarLabel: tabLabel("Home") }} />
+      <Tabs.Screen name="residents" options={{ title: "Residents", tabBarIcon: icon(Users), tabBarBadge: counts.signups || undefined, tabBarLabel: tabLabel("Residents") }} />
+      <Tabs.Screen name="rooms" options={{ title: "Rooms", tabBarIcon: icon(Bed), tabBarLabel: tabLabel("Rooms") }} />
+      <Tabs.Screen name="money" options={{ title: "Payments", tabBarIcon: icon(Wallet), tabBarLabel: tabLabel("Payments") }} />
+      <Tabs.Screen name="more" options={{ title: "More", tabBarIcon: icon(DotsThreeOutline), tabBarLabel: tabLabel("More") }} />
     </Tabs>
   );
 }

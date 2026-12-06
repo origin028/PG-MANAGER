@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle, Clock } from "phosphor-react-native";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Badge, Body, Button, Card, ErrorBox, Field, LoadingCards, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { clearKycDraft, loadKycDraft, saveKycDraft } from "@/lib/kyc-draft";
 import { color, space, type } from "@/lib/theme";
 
 type Kyc = {
@@ -14,6 +15,32 @@ type Kyc = {
   days_left: number | null; enabled: boolean;
 };
 const STEPS = ["About you", "Address", "ID photos"] as const;
+const DRAFT_FIELDS = [
+  "date_of_birth", "gender", "occupation", "emergency_contact_name", "emergency_contact_phone",
+  "house_flat_no", "street", "landmark", "city", "state", "pincode",
+] as const;
+
+type FieldErrors = Partial<Record<string, string>>;
+
+function validateAbout(k: Kyc): FieldErrors {
+  const e: FieldErrors = {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(k.date_of_birth)) e.date_of_birth = "Use the format YYYY-MM-DD, e.g. 1998-05-21.";
+  if (!k.gender) e.gender = "Select one.";
+  if (!k.occupation.trim() || k.occupation.trim().length < 2) e.occupation = "Tell us what you do.";
+  if (!k.emergency_contact_name.trim() || k.emergency_contact_name.trim().length < 2) e.emergency_contact_name = "Enter a name.";
+  if (k.emergency_contact_phone.replace(/\D/g, "").length !== 10) e.emergency_contact_phone = "Enter a 10-digit mobile number.";
+  return e;
+}
+
+function validateAddress(k: Kyc): FieldErrors {
+  const e: FieldErrors = {};
+  if (!k.house_flat_no.trim()) e.house_flat_no = "Required.";
+  if (!k.street.trim()) e.street = "Required.";
+  if (!k.city.trim()) e.city = "Required.";
+  if (!k.state.trim()) e.state = "Required.";
+  if (!/^\d{6}$/.test(k.pincode)) e.pincode = "Enter a 6-digit PIN code.";
+  return e;
+}
 
 /** A resident the owner added finishes their own details and KYC here. */
 export default function CompleteKyc() {
@@ -25,17 +52,37 @@ export default function CompleteKyc() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [draftReady, setDraftReady] = useState(false);
 
   useEffect(() => {
-    api<Kyc>("/resident/kyc").then(setK).catch((e) => setLoadError((e as Error).message));
+    api<Kyc>("/resident/kyc").then(async (server) => {
+      const draft = !server.kyc_submitted ? await loadKycDraft(server.phone) : null;
+      if (draft) {
+        setK({ ...server, ...draft.fields } as Kyc);
+        setStep(Math.min(Math.max(draft.step, 0), 2));
+      } else {
+        setK(server);
+      }
+      setDraftReady(true);
+    }).catch((e) => setLoadError((e as Error).message));
   }, []);
 
-  const set = (key: keyof Kyc) => (v: string) => setK((p) => (p ? { ...p, [key]: v } : p));
-  const valid = k ? [
-    /^\d{4}-\d{2}-\d{2}$/.test(k.date_of_birth) && !!k.gender && k.occupation.trim().length > 1 && k.emergency_contact_name.trim().length > 1 && k.emergency_contact_phone.replace(/\D/g, "").length >= 10,
-    !!k.house_flat_no.trim() && !!k.street.trim() && !!k.city.trim() && !!k.state.trim() && /^\d{6}$/.test(k.pincode),
-    neededDocs(method).every((d) => docs[d]),
-  ] : [false, false, false];
+  // Autosaves on every change so closing the app mid-fill and reopening it picks back up --
+  // a draft is only useful once the real data has loaded and isn't already submitted.
+  useEffect(() => {
+    if (!draftReady || !k || k.kyc_submitted) return;
+    const fields: Record<string, string> = {};
+    for (const f of DRAFT_FIELDS) fields[f] = (k as unknown as Record<string, string>)[f] ?? "";
+    saveKycDraft({ phone: k.phone, step, fields });
+  }, [k, step, draftReady]);
+
+  const set = (key: keyof Kyc) => (v: string) => {
+    setK((p) => (p ? { ...p, [key]: v } : p));
+    setFieldErrors((e) => (e[key as string] ? { ...e, [key as string]: undefined } : e));
+  };
+
+  const docsValid = neededDocs(method).every((d) => docs[d]);
 
   async function submit() {
     if (!k) return;
@@ -48,8 +95,18 @@ export default function CompleteKyc() {
       Object.entries(fields).forEach(([key, v]) => form.append(key, v));
       await appendDocs(form, method, docs);
       await api("/resident/kyc", { method: "POST", body: form });
+      await clearKycDraft();
       setDone(true);
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  /** Validates the step being left; only advances (or lets Send-for-checking proceed) when
+   * every field in it is valid, and otherwise marks exactly what's wrong in red. */
+  function continueFrom(from: 0 | 1) {
+    if (!k) return;
+    const errors = from === 0 ? validateAbout(k) : validateAddress(k);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length === 0) setStep(from + 1);
   }
 
   const back = () => (step > 0 && !done ? setStep(step - 1) : router.canGoBack() ? router.back() : router.replace("/resident"));
@@ -96,26 +153,27 @@ export default function CompleteKyc() {
           {step === 0 && (
             <>
               <Title sub={`Hi ${k.full_name.split(" ")[0]}. Your PG added you; finish your details to keep using the app.`}>About you</Title>
-              <Field label="Date of birth" value={k.date_of_birth} onChangeText={set("date_of_birth")} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" maxLength={10} />
+              <Field label="Date of birth" value={k.date_of_birth} onChangeText={set("date_of_birth")} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" maxLength={10} error={fieldErrors.date_of_birth} />
               <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Gender</Text>
               <Segmented value={k.gender} onChange={set("gender")} options={[{ value: "Female", label: "Female" }, { value: "Male", label: "Male" }, { value: "Other", label: "Other" }]} />
+              {fieldErrors.gender ? <Text style={[type.small, { color: color.bad, marginTop: space(1.5) }]}>{fieldErrors.gender}</Text> : null}
               <View style={{ height: space(4) }} />
-              <Field label="Occupation" value={k.occupation} onChangeText={set("occupation")} placeholder="Student, software engineer..." />
-              <Field label="Emergency contact name" value={k.emergency_contact_name} onChangeText={set("emergency_contact_name")} />
-              <Field label="Emergency contact mobile" value={k.emergency_contact_phone} onChangeText={set("emergency_contact_phone")} keyboardType="phone-pad" />
-              <Button title="Continue" onPress={() => setStep(1)} disabled={!valid[0]} />
+              <Field label="Occupation" value={k.occupation} onChangeText={set("occupation")} placeholder="Student, software engineer..." error={fieldErrors.occupation} />
+              <Field label="Emergency contact name" value={k.emergency_contact_name} onChangeText={set("emergency_contact_name")} error={fieldErrors.emergency_contact_name} />
+              <Field label="Emergency contact mobile" value={k.emergency_contact_phone} onChangeText={set("emergency_contact_phone")} keyboardType="phone-pad" error={fieldErrors.emergency_contact_phone} />
+              <Button title="Continue" onPress={() => continueFrom(0)} />
             </>
           )}
           {step === 1 && (
             <>
               <Title sub="Your permanent home address.">Address</Title>
-              <Field label="House / flat no." value={k.house_flat_no} onChangeText={set("house_flat_no")} />
-              <Field label="Street" value={k.street} onChangeText={set("street")} />
+              <Field label="House / flat no." value={k.house_flat_no} onChangeText={set("house_flat_no")} error={fieldErrors.house_flat_no} />
+              <Field label="Street" value={k.street} onChangeText={set("street")} error={fieldErrors.street} />
               <Field label="Landmark (optional)" value={k.landmark} onChangeText={set("landmark")} />
-              <Field label="City" value={k.city} onChangeText={set("city")} />
-              <Field label="State" value={k.state} onChangeText={set("state")} />
-              <Field label="PIN code" value={k.pincode} onChangeText={(t) => set("pincode")(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" />
-              <Button title="Continue" onPress={() => setStep(2)} disabled={!valid[1]} />
+              <Field label="City" value={k.city} onChangeText={set("city")} error={fieldErrors.city} />
+              <Field label="State" value={k.state} onChangeText={set("state")} error={fieldErrors.state} />
+              <Field label="PIN code" value={k.pincode} onChangeText={(t) => set("pincode")(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" error={fieldErrors.pincode} />
+              <Button title="Continue" onPress={() => continueFrom(1)} />
             </>
           )}
           {step === 2 && (
@@ -123,7 +181,7 @@ export default function CompleteKyc() {
               <Title sub="Clear photos, all four corners visible. Stored encrypted; only your PG can see them.">Your ID</Title>
               <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} />
               {error ? <View style={{ marginTop: space(4) }}><ErrorBox message={error} /></View> : null}
-              <Button title="Send for checking" onPress={submit} loading={busy} disabled={!valid[2]} style={{ marginTop: space(6) }} />
+              <Button title="Send for checking" onPress={submit} loading={busy} disabled={!docsValid} style={{ marginTop: space(6) }} />
             </>
           )}
         </>

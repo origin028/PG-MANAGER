@@ -45,7 +45,17 @@ class ResidentPatchRequest(BaseModel):
 
 
 def _detail(doc: dict) -> ResidentDetailRead:
-    return ResidentDetailRead(**doc)
+    # The resident's own KYC (complete-kyc.tsx / POST /resident/kyc) stores discrete address
+    # fields (house_flat_no/street/landmark/city/state), but ResidentDetailRead -- shared with
+    # the Postgres path -- only declares one combined `permanent_address` string. Compose it so
+    # the owner's resident-detail screen actually shows the address the resident submitted.
+    merged = dict(doc)
+    if not merged.get("permanent_address"):
+        parts = [merged.get("house_flat_no"), merged.get("street"), merged.get("landmark"), merged.get("city"), merged.get("state")]
+        composed = ", ".join(p for p in parts if p)
+        if composed:
+            merged["permanent_address"] = composed
+    return ResidentDetailRead(**merged)
 
 
 def _summary(doc: dict) -> ResidentSummary:

@@ -66,7 +66,8 @@ def get_meal_pass(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
 def get_portal_status(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
     r = _my_resident(current_user)
     return APIResponse(success=True, message="Portal status.", data={
-        "kyc_status": r.get("kyc_status", "PENDING"), "kyc_submitted": False, "days_left": None, "kyc_notes": None,
+        "kyc_status": r.get("kyc_status", "PENDING"), "kyc_submitted": bool(r.get("kyc_submitted", False)),
+        "days_left": r.get("kyc_days_left"), "kyc_notes": r.get("kyc_notes"),
     })
 
 
@@ -188,6 +189,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
                "house_flat_no", "street", "landmark", "city", "state", "pincode")
     patch = {k: fields[k] for k in allowed if k in fields}
     patch["kyc_submitted"] = True
+    patch["kyc_status"] = "SUBMITTED"
     repo.update_resident(r["id"], patch)
     return APIResponse(success=True, message="Submitted for review.", data={})
 
