@@ -33,7 +33,7 @@ def send_resident_welcome_email(resident: dict) -> None:
                 f"Hi {resident.get('full_name', 'there')}, your account at {pg_name} is ready.",
                 f"<b>Mobile number:</b> {resident.get('phone', '')}",
                 f"<b>Password:</b> {resident.get('phone', '')} (your mobile number -- change it after you sign in)",
-                "Use the Origin Living app to view your rent, raise complaints, check the food menu, and more.",
+                "Use the Smart Group PGs app to view your rent, raise complaints, check the food menu, and more.",
             ],
             pg_name=pg_name,
         )

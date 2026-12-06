@@ -134,7 +134,7 @@ async def request_resident_registration_otp(request: Request):
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email})
-    get_email_provider().send_email(email, "Your Origin Living verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
+    get_email_provider().send_email(email, "Your Smart Group PGs verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
     return {"email_masked": mask_email(email)}
 
 

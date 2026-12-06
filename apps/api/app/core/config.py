@@ -108,7 +108,11 @@ class Settings(BaseSettings):
     # outbound SMTP ports (25/465/587) on free/standard plans. https://resend.com
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = ""
-    RESEND_FROM_NAME: str = "Origin PG Living"
+    RESEND_FROM_NAME: str = "Smart Group PGs"
+    # Resend only sends "From" a domain you've verified by DNS -- a PG's own gmail.com address can
+    # never be verified that way, so we send from Resend's shared/sandbox domain and set this as
+    # Reply-To instead: residents' replies still land straight in the PG's real inbox.
+    RESEND_REPLY_TO_EMAIL: str = ""
     # Explicit, deliberate opt-out of real email delivery in production — e.g. a rollout where
     # SMTP isn't set up yet. Must be set on purpose; leaving SMTP unconfigured by accident still
     # fails to boot. With this on, OTPService still refuses (at request time, not at boot) to

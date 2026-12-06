@@ -57,6 +57,7 @@ class DevMockEmailProvider(EmailProvider):
         subject: str,
         body_text: str,
         body_html: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> bool:
         normalized_email = to_email.strip().lower()
         self._last_sent_emails[normalized_email] = {
@@ -131,6 +132,7 @@ class SMTPEmailProvider(EmailProvider):
         subject: str,
         body_text: str,
         body_html: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> bool:
         masked = mask_email(to_email)
         if not self.host or self.host == "localhost":
@@ -144,6 +146,8 @@ class SMTPEmailProvider(EmailProvider):
         msg["Subject"] = subject
         msg["From"] = f"{self.from_name} <{self.from_email}>"
         msg["To"] = to_email.strip()
+        if reply_to:
+            msg["Reply-To"] = reply_to
         msg.set_content(body_text)
         if body_html:
             msg.add_alternative(body_html, subtype="html")
@@ -184,10 +188,16 @@ class ResendEmailProvider(EmailProvider):
 
     is_mock: bool = False
 
-    def __init__(self, api_key: Optional[str] = None, from_email: Optional[str] = None, from_name: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None, from_email: Optional[str] = None, from_name: Optional[str] = None,
+                 reply_to: Optional[str] = None):
         self.api_key = api_key if api_key is not None else settings.RESEND_API_KEY
         self.from_email = from_email if from_email is not None else settings.RESEND_FROM_EMAIL
         self.from_name = from_name if from_name is not None else settings.RESEND_FROM_NAME
+        # "From" has to be a domain verified with Resend -- a PG's own gmail.com address can
+        # never be verified (nobody can prove ownership of gmail.com), so we send from Resend's
+        # shared/sandbox domain and put the PG's real inbox in Reply-To instead: residents still
+        # reply straight into the PG's own email.
+        self.reply_to = reply_to if reply_to is not None else settings.RESEND_REPLY_TO_EMAIL
 
     def send_email(
         self,
@@ -195,6 +205,7 @@ class ResendEmailProvider(EmailProvider):
         subject: str,
         body_text: str,
         body_html: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> bool:
         masked = mask_email(to_email)
         if not self.api_key:
@@ -209,6 +220,9 @@ class ResendEmailProvider(EmailProvider):
         }
         if body_html:
             payload["html"] = body_html
+        effective_reply_to = reply_to if reply_to is not None else self.reply_to
+        if effective_reply_to:
+            payload["reply_to"] = [effective_reply_to]
 
         try:
             resp = requests.post(
@@ -270,7 +284,7 @@ def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Opt
           {cta_html}
         </td></tr>
         <tr><td style="padding:20px 32px;border-top:1px solid #efece5;">
-          <p style="margin:0;color:#9a9a9a;font-size:12px;">Sent by {pg_name} via Origin Living.</p>
+          <p style="margin:0;color:#9a9a9a;font-size:12px;">Sent by {pg_name} via Smart Group PGs.</p>
         </td></tr>
       </table>
     </td></tr>
