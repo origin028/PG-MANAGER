@@ -73,8 +73,19 @@ export default function SetPassword() {
       ) : step === "code" ? (
         <>
           <Title sub={`Enter the 6-digit code sent to ${cleanEmail}, then choose your password.`}>Check your email</Title>
-          <Field label="6-digit code" value={code} onChangeText={(t) => setCode(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus style={{ letterSpacing: 8, fontSize: 22 } as never} />
-          <Field label="New password" value={pw} onChangeText={setPw} secureTextEntry autoComplete="new-password" textContentType="newPassword" />
+          <Field
+            label="6-digit code"
+            value={code}
+            onChangeText={(t) => setCode(t.replace(/\D/g, "").slice(0, 6))}
+            keyboardType="number-pad"
+            autoComplete="one-time-code"
+            textContentType="oneTimeCode"
+            placeholder="000000"
+            autoFocus={!code}
+            hint={code ? "Already filled in from your email -- check it matches, or edit it." : "Check your email for the code."}
+            style={{ letterSpacing: 8, fontSize: 22, fontWeight: "700", textAlign: "center" } as never}
+          />
+          <Field label="New password" value={pw} onChangeText={setPw} secureTextEntry autoComplete="new-password" textContentType="newPassword" autoFocus={!!code && code.length === 6} />
           <Field label="Type it again" value={pw2} onChangeText={setPw2} secureTextEntry autoComplete="new-password" textContentType="newPassword" onSubmitEditing={save} />
           <View style={{ gap: space(1.5), marginBottom: space(4) }}>
             {rules.map((r) => (
