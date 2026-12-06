@@ -28,7 +28,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** Opens WhatsApp with a polite, pre-filled rent reminder to the resident. */
 function remind(phone: string, name: string, amount: number, due: string, month: string) {
   const n = phone.replace(/\D/g, "").slice(-10);
-  const text = `Hi ${name.split(" ")[0]}, a friendly reminder that ${rupees(amount)} for ${month} was due on ${fmtDate(due)}. You can pay by UPI from the Origin Living app. Thank you!`;
+  const text = `Hi ${name.split(" ")[0]}, a friendly reminder that ${rupees(amount)} for ${month} was due on ${fmtDate(due)}. You can pay by UPI from the Smart Group PGs app. Thank you!`;
   const url = `https://wa.me/91${n}?text=${encodeURIComponent(text)}`;
   if (Platform.OS === "web") globalThis.open?.(url, "_blank");
   else Linking.openURL(url).catch(() => toast("Couldn't open WhatsApp", "error"));

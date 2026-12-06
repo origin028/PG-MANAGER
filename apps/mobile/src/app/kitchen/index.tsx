@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CheckCircle, Prohibit, Scan as ScanIcon } from "phosphor-react-native";
-import { Body, Button } from "@/components/ui";
+import { AppFooter, Body, Button } from "@/components/ui";
 import { api } from "@/lib/api";
 import { color, radius, space, type } from "@/lib/theme";
 
@@ -40,6 +40,7 @@ export default function KitchenScan() {
         <ScanIcon size={52} color={color.ink} weight="light" />
         <Text style={[type.h2, { color: color.ink, textAlign: "center" }]}>Allow the camera to scan meal passes</Text>
         <Button title="Allow camera" onPress={requestPermission} style={{ alignSelf: "stretch" }} />
+        <AppFooter />
       </SafeAreaView>
     );
   }

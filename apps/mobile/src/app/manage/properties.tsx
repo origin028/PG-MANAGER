@@ -44,7 +44,7 @@ export default function Properties() {
       {f ? (
         <Card style={{ marginBottom: space(4) }}>
           <Text style={[type.h2, { color: color.ink, marginBottom: space(4) }]}>{f.id ? "Edit property" : "New property"}</Text>
-          <Field label="Name" value={f.name} onChangeText={set("name")} placeholder="Origin Grand PG" />
+          <Field label="Name" value={f.name} onChangeText={set("name")} placeholder="Smart Group Grand PG" />
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Type</Text>
           <Segmented value={f.property_type} onChange={set("property_type")} options={TYPES} />
           <View style={{ height: space(4) }} />

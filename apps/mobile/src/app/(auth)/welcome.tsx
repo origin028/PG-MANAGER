@@ -3,7 +3,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Button } from "@/components/ui";
+import { AppFooter, Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoEntry } from "@/demo/demo-entry"; // DEMO-MODE
 import { useWide } from "@/lib/layout";
@@ -204,7 +204,6 @@ function Actions() {
       {DEMO && <DemoEntry />}{/* DEMO-MODE */}
       <Button title="I live here" onPress={() => router.push("/resident-login")} />
       <Button title="Join a home" variant="secondary" onPress={() => router.push("/join")} />
-      <Button title="Owner or kitchen login" variant="ghost" onPress={() => router.push("/owner-login")} />
     </View>
   );
 }
@@ -227,9 +226,10 @@ export default function Welcome() {
             <Brand />
             <View>
               <Text style={{ fontSize: 64, lineHeight: 64, fontWeight: "700", letterSpacing: -2.6, color: color.ink }}>Live well.{"\n"}Pay once.</Text>
-              <Text style={[type.body, { color: color.ink3, marginTop: space(4), fontSize: 18, lineHeight: 26 }]}>Your rent, meals, complaints and room. Owners run the whole PG from here too.</Text>
+              <Text style={[type.body, { color: color.ink3, marginTop: space(4), fontSize: 18, lineHeight: 26 }]}>Your rent, meals, complaints and room, all in one app.</Text>
             </View>
             <Actions />
+            <AppFooter />
           </View>
         </View>
       </View>
@@ -255,6 +255,7 @@ export default function Welcome() {
           <Text style={[type.body, { color: color.ink3, marginTop: space(2) }]}>Your rent, meals, complaints and room, in one app.</Text>
         </View>
         <Actions />
+        <AppFooter />
       </View>
     </SafeAreaView>
   );

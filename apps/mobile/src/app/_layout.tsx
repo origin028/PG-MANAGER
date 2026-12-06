@@ -11,6 +11,7 @@ import { registerOwnerPhone } from "@/lib/push";
 import { SessionProvider, useSession } from "@/lib/session";
 import { color } from "@/lib/theme";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
+import { IS_ADMIN_APP } from "@/lib/variant";
 
 /** Sends people to the right place: signed-out -> welcome, resident -> resident tabs, owner -> owner tabs. */
 function Gate() {
@@ -29,16 +30,26 @@ function Gate() {
 
   useEffect(() => {
     if (!ready) return;
-    // Paths each mode may visit; anything else redirects to that mode's home.
-    const allowed: Record<string, string[]> = {
-      signedOut: ["/welcome", "/resident-login", "/owner-login", "/join", "/set-password"],
-      resident: ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused", "/notifications", "/call-management"],
-      kitchen: ["/kitchen"],
-      owner: ["/owner", "/approve", "/manage"],
-    };
+    // Paths each mode may visit; anything else redirects to that mode's home. The admin
+    // build (owner + kitchen staff) and the public resident build never expose each
+    // other's sign-in paths, so neither app can reach the other's login screen at all.
+    const allowed: Record<string, string[]> = IS_ADMIN_APP
+      ? {
+          signedOut: ["/owner-login", "/set-password"],
+          resident: [],
+          kitchen: ["/kitchen"],
+          owner: ["/owner", "/approve", "/manage"],
+        }
+      : {
+          signedOut: ["/welcome", "/resident-login", "/join", "/set-password"],
+          resident: ["/resident", "/new-complaint", "/meal-pass", "/complete-kyc", "/access-paused", "/notifications", "/call-management"],
+          kitchen: [],
+          owner: [],
+        };
     const ok = (list: string[]) => list.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-    if (!mode) { if (!ok(allowed.signedOut)) router.replace("/welcome"); }
-    else if (!ok(allowed[mode])) router.replace(mode === "resident" ? "/resident" : mode === "kitchen" ? "/kitchen" : "/owner");
+    const signedOutHome = IS_ADMIN_APP ? "/owner-login" : "/welcome";
+    if (!mode) { if (!ok(allowed.signedOut)) router.replace(signedOutHome); }
+    else if (!ok(allowed[mode] ?? [])) router.replace(mode === "resident" ? "/resident" : mode === "kitchen" ? "/kitchen" : mode === "owner" ? "/owner" : signedOutHome);
   }, [ready, mode, pathname, router]);
 
   if (!ready) {

@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Unified backend API for the Origin PG Management System (admin web/app and resident web/app).",
+    description="Unified backend API for the Smart Group PGs Management System (admin web/app and resident web/app). Deployed by Origin.",
     openapi_url="/api/v1/openapi.json" if settings.docs_enabled else None,
     docs_url="/api/v1/docs" if settings.docs_enabled else None,
     redoc_url=None,

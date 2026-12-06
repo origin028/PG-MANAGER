@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle } from "phosphor-react-native";
 import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
 import { color, space, type } from "@/lib/theme";
+import { IS_ADMIN_APP } from "@/lib/variant";
 
 /**
  * One screen for both: a new resident setting their first password (code from the welcome email)
@@ -93,8 +94,11 @@ export default function SetPassword() {
           <CheckCircle size={64} weight="fill" color={color.ok} />
           <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>Password set</Text>
           <Body muted style={{ textAlign: "center" }}>Sign in with your email or mobile number and your new password.</Body>
-          <Button title="Sign in" onPress={() => router.replace("/resident-login?mode=password")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
-          <Button title="I'm the owner or staff" variant="ghost" onPress={() => router.replace("/owner-login")} style={{ alignSelf: "stretch" }} />
+          {IS_ADMIN_APP ? (
+            <Button title="Sign in" onPress={() => router.replace("/owner-login")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
+          ) : (
+            <Button title="Sign in" onPress={() => router.replace("/resident-login?mode=password")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
+          )}
         </View>
       )}
     </Screen>

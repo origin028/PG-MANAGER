@@ -86,7 +86,7 @@ def build_text_pdf(
     info_title = _escape_pdf_text(title)
     out += (
         b"trailer\n<< /Size " + str(count).encode() + b" /Root 1 0 R /Info "
-        + b"<< /Title (" + info_title + b") /Producer (Origin PG Management System) >> >>\n"
+        + b"<< /Title (" + info_title + b") /Producer (Smart Group PGs Management System) >> >>\n"
     )
     out += b"startxref\n" + str(xref_offset).encode() + b"\n%%EOF\n"
     return bytes(out)

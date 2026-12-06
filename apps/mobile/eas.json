@@ -17,6 +17,15 @@
     "production": {
       "android": { "buildType": "app-bundle" },
       "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com" }
+    },
+    "admin-preview": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_VARIANT": "admin" }
+    },
+    "admin-production": {
+      "android": { "buildType": "app-bundle" },
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_VARIANT": "admin" }
     }
   }
 }

@@ -21,7 +21,7 @@ export default function JoinQr() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } else {
-      Share.share({ message: `Join ${home?.name ?? "our PG"} on Origin Living: ${link}` }).catch(() => {});
+      Share.share({ message: `Join ${home?.name ?? "our PG"} on Smart Group PGs: ${link}` }).catch(() => {});
     }
   }
 
@@ -35,7 +35,7 @@ export default function JoinQr() {
       ) : (
         <>
           <View nativeID="join-poster" style={{ backgroundColor: color.card, borderRadius: radius.lg, padding: space(8), alignItems: "center", gap: space(4), alignSelf: "center", width: "100%", maxWidth: 460 }}>
-            <Text style={[type.small, { color: color.ink3, letterSpacing: 1.5, textTransform: "uppercase" }]}>Origin Living</Text>
+            <Text style={[type.small, { color: color.ink3, letterSpacing: 1.5, textTransform: "uppercase" }]}>Smart Group PGs</Text>
             <Text style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: color.ink, textAlign: "center" }}>{home?.name ?? "Our PG"}</Text>
             <Body muted style={{ textAlign: "center" }}>Scan to join. Fill in your details and ID in two minutes, no paperwork.</Body>
             <View style={{ padding: space(4), backgroundColor: "#ffffff", borderRadius: radius.md, borderWidth: 1, borderColor: color.line }}>

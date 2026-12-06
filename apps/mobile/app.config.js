@@ -1,0 +1,68 @@
+/** EXPO_PUBLIC_APP_VARIANT=admin builds the staff-only app (separate bundle id, icon and
+ * scheme) from the same codebase as the resident app, so the public APK never ships an
+ * owner/kitchen login path. See eas.json for the build profiles that set this. */
+const isAdmin = process.env.EXPO_PUBLIC_APP_VARIANT === "admin";
+
+module.exports = {
+  expo: {
+    name: isAdmin ? "Smart Group Admin" : "Smart Group PG's",
+    slug: "origin-living",
+    version: "1.0.0",
+    orientation: "portrait",
+    icon: isAdmin ? "./assets/images/smart_group_admin_logo.jpg" : "./assets/icon.png",
+    userInterfaceStyle: "light",
+    ios: {
+      supportsTablet: false,
+      bundleIdentifier: isAdmin ? "com.originliving.admin" : "com.originliving.app",
+      infoPlist: {
+        NSCameraUsageDescription: "Take photos of your ID documents for KYC and of issues for complaints.",
+        NSPhotoLibraryUsageDescription: "Choose ID documents and complaint photos.",
+        NSFaceIDUsageDescription: "Unlock the owner dashboard with Face ID.",
+        LSApplicationQueriesSchemes: ["upi", "phonepe", "gpay", "paytm", "bhim", "whatsapp"],
+      },
+    },
+    android: {
+      adaptiveIcon: {
+        backgroundColor: "#E6F4FE",
+        foregroundImage: "./assets/android-icon-foreground.png",
+        backgroundImage: "./assets/android-icon-background.png",
+        monochromeImage: "./assets/android-icon-monochrome.png",
+      },
+      predictiveBackGestureEnabled: false,
+      package: isAdmin ? "com.originliving.admin" : "com.originliving.app",
+      permissions: [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.CAMERA",
+      ],
+    },
+    web: {
+      favicon: "./assets/favicon.png",
+      bundler: "metro",
+      output: "single",
+    },
+    plugins: [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-image-picker", {
+        photosPermission: "Choose ID documents and complaint photos.",
+        cameraPermission: "Take photos of your ID documents and complaints.",
+      }],
+      ["expo-local-authentication", { faceIDPermission: "Unlock the owner dashboard with Face ID." }],
+      "expo-status-bar",
+      "expo-image",
+      "expo-font",
+      ["expo-camera", { cameraPermission: "Scan resident meal passes and take photos of documents." }],
+      "expo-sharing",
+      ["expo-notifications", { color: "#000000" }],
+    ],
+    scheme: isAdmin ? "smartgroupadmin" : "originliving",
+    backgroundColor: "#fbf8f1",
+    extra: {
+      router: { asyncRoutes: { web: true } },
+      eas: { projectId: "cc633c91-cf8f-4fe1-bbd3-f5432117bdda" },
+    },
+    owner: "dibya14",
+  },
+};

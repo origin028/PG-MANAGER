@@ -99,11 +99,11 @@ def scan(db: Session, token: str, scanner_property_ids: Optional[set[uuid.UUID]]
         claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM],
                             options={"require": ["exp", "type", "rid", "meal", "d"], "verify_exp": False})
     except jwt.PyJWTError:
-        return ScanResult("INVALID", "Not a valid Origin Living meal pass.")
+        return ScanResult("INVALID", "Not a valid Smart Group PGs meal pass.")
     if now.timestamp() > float(claims["exp"]):
         return ScanResult("EXPIRED", "This pass has expired. Ask them to reopen the meal pass.")
     if claims.get("type") != "meal_pass":
-        return ScanResult("INVALID", "Not a valid Origin Living meal pass.")
+        return ScanResult("INVALID", "Not a valid Smart Group PGs meal pass.")
 
     resident = db.get(Resident, uuid.UUID(claims["rid"]))
     if not resident:

@@ -3,10 +3,16 @@ and first login. Every send here is best-effort -- a bounced or unconfigured ema
 fail the underlying onboarding/approval/login request, so every call site wraps these in a plain
 except-and-log, not a propagated error (unlike the OTP email, which legitimately blocks its flow)."""
 from typing import Optional
+from urllib.parse import quote
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.firestore_db import repo
 from app.integrations.email import branded_email_html, get_email_provider
+
+
+def _set_password_url(email: str) -> str:
+    return f"{settings.APP_URL.rstrip('/')}/set-password?email={quote(email)}"
 
 
 def _pg_name(resident: dict) -> str:
@@ -28,6 +34,7 @@ def send_resident_welcome_email(resident: dict) -> bool:
     if not email:
         return False
     pg_name = _pg_name(resident)
+    set_password_url = _set_password_url(email)
     try:
         html = branded_email_html(
             heading=f"Welcome to {pg_name}!",
@@ -36,12 +43,15 @@ def send_resident_welcome_email(resident: dict) -> bool:
                 f"<b>Mobile number:</b> {resident.get('phone', '')}",
                 f"<b>Password:</b> {resident.get('phone', '')} (your mobile number -- change it after you sign in)",
                 "Use the Smart Group PGs app to view your rent, raise complaints, check the food menu, and more.",
+                "Tap the button below, enter the one-time code we'll email you, and set your own password.",
             ],
             pg_name=pg_name,
+            cta=("Set your password", set_password_url),
         )
         get_email_provider().send_email(
             email, f"Welcome to {pg_name} -- your login is ready",
-            f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} (change it after you sign in).",
+            f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} "
+            f"(change it after you sign in). Set your password here: {set_password_url}",
             body_html=html,
         )
         return True

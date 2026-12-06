@@ -89,6 +89,6 @@ def _email(people: list[User], title: str, body: str) -> None:
     for u in people:
         if u.email and "@" in u.email:
             try:
-                svc.send_notice(u.email, title, title, u.full_name, body, "Open the Origin Living app to review.")
+                svc.send_notice(u.email, title, title, u.full_name, body, "Open the Smart Group PGs app to review.")
             except Exception:
                 logger.warning("Owner alert email failed.")

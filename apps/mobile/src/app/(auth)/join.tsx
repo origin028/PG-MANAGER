@@ -91,7 +91,7 @@ export default function Join() {
 
       {step === 0 && (
         <>
-          <Title sub="Takes about two minutes. No photocopies needed.">Join Origin Living</Title>
+          <Title sub="Takes about two minutes. No photocopies needed.">Join Smart Group PGs</Title>
           <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" textContentType="name" />
           <Field label="Date of birth" value={f.date_of_birth} onChangeText={set("date_of_birth")} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" maxLength={10} />
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Gender</Text>

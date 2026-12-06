@@ -402,7 +402,7 @@ def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Opt
           {cta_html}
         </td></tr>
         <tr><td style="padding:20px 32px;border-top:1px solid #efece5;">
-          <p style="margin:0;color:#9a9a9a;font-size:12px;">Sent by {pg_name} via Smart Group PGs.</p>
+          <p style="margin:0;color:#9a9a9a;font-size:12px;">Sent by {pg_name}. Deployed by Origin.</p>
         </td></tr>
       </table>
     </td></tr>

@@ -63,13 +63,27 @@ export function Screen({
             refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.ink} /> : undefined}
           >
             {children}
+            <AppFooter />
           </ScrollView>
         ) : (
-          <View style={[{ flex: 1 }, body]}>{children}</View>
+          <View style={[{ flex: 1 }, body]}>
+            {children}
+            <AppFooter />
+          </View>
         )}
       </KeyboardAvoidingView>
       {overlay}
     </SafeAreaView>
+  );
+}
+
+/** Software-vendor credit, distinct from the PG's own branding -- shown on every screen that
+ * uses `Screen`, plus manually on the handful of screens that don't (welcome, kitchen home). */
+export function AppFooter() {
+  return (
+    <View style={{ marginTop: space(8), alignItems: "center" }}>
+      <Text style={[type.small, { color: color.ink3 }]}>Deployed by Origin</Text>
+    </View>
   );
 }
 

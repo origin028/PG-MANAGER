@@ -13,7 +13,7 @@ import { color, space, type } from "@/lib/theme";
 async function authenticate(): Promise<boolean> {
   const available = (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
   if (!available) return true; // no biometrics on this phone: the signed-in session is the protection
-  return (await LocalAuthentication.authenticateAsync({ promptMessage: "Unlock Origin Living" })).success;
+  return (await LocalAuthentication.authenticateAsync({ promptMessage: "Unlock Smart Group PGs" })).success;
 }
 
 function useBiometricLock() {

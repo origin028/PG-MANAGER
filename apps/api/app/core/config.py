@@ -36,7 +36,7 @@ _DEV_CORS = [
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Origin PG Management System API"
+    PROJECT_NAME: str = "Smart Group PGs Management System API"
     VERSION: str = "2.0.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "production"
@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = ""
-    SMTP_FROM_NAME: str = "Origin PG Living"
+    SMTP_FROM_NAME: str = "Smart Group PGs"
     SMTP_USE_TLS: bool = True
     # HTTP-API alternative to raw SMTP -- needed because most PaaS hosts (Render included) block
     # outbound SMTP ports (25/465/587) on free/standard plans. https://resend.com

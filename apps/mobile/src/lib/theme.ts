@@ -1,4 +1,4 @@
-/** Origin Living mobile design tokens: bright cream + pure black, same as the website. */
+/** Smart Group PGs mobile design tokens: bright cream + pure black, same as the website. */
 const LIGHT = {
   bg: "#fbf8f1",
   card: "#ffffff",
