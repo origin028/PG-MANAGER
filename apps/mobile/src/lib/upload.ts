@@ -1,9 +1,17 @@
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
 
 export type Picked = { uri: string; name: string; type: string };
 
-/** Opens the camera (or library) and returns a compressed JPEG ready for upload. */
+// A modern phone photo is several megapixels; JPEG `quality` alone doesn't bound file size
+// (a detailed photo at 0.7 quality can still be multiple MB), which is what was making
+// ordinary photos trip the backend's ~700KB KYC-document cap. Resizing to a fixed width
+// first is what actually keeps the result small and predictable.
+const MAX_WIDTH = 1280;
+const JPEG_QUALITY = 0.6;
+
+/** Opens the camera (or library) and returns a resized, compressed JPEG ready for upload. */
 export async function pickImage(source: "camera" | "library", front = false): Promise<Picked | null> {
   const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.7, allowsEditing: false, cameraType: front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back };
   if (source === "camera" && Platform.OS !== "web") {
@@ -13,8 +21,9 @@ export async function pickImage(source: "camera" | "library", front = false): Pr
   const res = source === "camera" && Platform.OS !== "web" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
-  const isPng = (a.mimeType ?? "").includes("png");
-  return { uri: a.uri, name: a.fileName ?? `photo.${isPng ? "png" : "jpg"}`, type: a.mimeType ?? (isPng ? "image/png" : "image/jpeg") };
+  const rendered = await ImageManipulator.manipulate(a.uri).resize({ width: MAX_WIDTH }).renderAsync();
+  const resized = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
+  return { uri: resized.uri, name: a.fileName ?? "photo.jpg", type: "image/jpeg" };
 }
 
 /** Appends a picked file to FormData on native (uri object) and web (Blob). */
