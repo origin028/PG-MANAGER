@@ -10,6 +10,7 @@ from app.core.exceptions import NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse, PaginatedData
 from app.schemas.resident import AdminResidentOnboardRequest, ResidentDetailRead, ResidentSummary
 from app.schemas.resident_registration import ResidentApprovalActionRequest, ResidentRejectionActionRequest
@@ -86,6 +87,7 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
             "room_id": str(payload.room_id) if payload.room_id else None, "bed_id": str(payload.bed_id) if payload.bed_id else None,
         },
     )
+    send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident onboarded.", data=_detail(doc))
 
 
@@ -133,6 +135,7 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
         resident_id, room_id=str(payload.room_id), bed_id=str(payload.bed_id),
         monthly_rent=float(payload.monthly_rent or 0), rent_due_day=int(payload.rent_due_day or 5),
     )
+    send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident approved.", data=_detail(doc))
 
 

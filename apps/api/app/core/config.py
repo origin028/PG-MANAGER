@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     UPI_VERIFICATION_PROVIDER_URL: str = ""
     UPI_BANK_API_KEY: str = ""
 
-    # ---- Email (SMTP only; "MOCK" allowed outside production) --------------
+    # ---- Email (SMTP, RESEND, or "MOCK" outside production) -----------------
     EMAIL_PROVIDER: str = "SMTP"
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = ""
     SMTP_FROM_NAME: str = "Origin PG Living"
     SMTP_USE_TLS: bool = True
+    # HTTP-API alternative to raw SMTP -- needed because most PaaS hosts (Render included) block
+    # outbound SMTP ports (25/465/587) on free/standard plans. https://resend.com
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = ""
+    RESEND_FROM_NAME: str = "Origin PG Living"
     # Explicit, deliberate opt-out of real email delivery in production — e.g. a rollout where
     # SMTP isn't set up yet. Must be set on purpose; leaving SMTP unconfigured by accident still
     # fails to boot. With this on, OTPService still refuses (at request time, not at boot) to
@@ -210,10 +215,13 @@ class Settings(BaseSettings):
             problems.append("CORS_ORIGINS must be an explicit allow-list (no '*')")
         if self.PAYMENT_GATEWAY_PROVIDER.strip().upper() == "MOCK":
             problems.append("PAYMENT_GATEWAY_PROVIDER=MOCK is not allowed in production")
-        if self.EMAIL_PROVIDER.strip().upper() == "SMTP" and not (self.SMTP_USERNAME and self.SMTP_PASSWORD and self.SMTP_FROM_EMAIL):
+        email_provider = self.EMAIL_PROVIDER.strip().upper()
+        if email_provider == "SMTP" and not (self.SMTP_USERNAME and self.SMTP_PASSWORD and self.SMTP_FROM_EMAIL):
             problems.append("SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM_EMAIL are required when EMAIL_PROVIDER=SMTP")
-        elif self.EMAIL_PROVIDER.strip().upper() != "SMTP" and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
-            problems.append("EMAIL_PROVIDER must be SMTP in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
+        elif email_provider == "RESEND" and not (self.RESEND_API_KEY and self.RESEND_FROM_EMAIL):
+            problems.append("RESEND_API_KEY and RESEND_FROM_EMAIL are required when EMAIL_PROVIDER=RESEND")
+        elif email_provider not in ("SMTP", "RESEND") and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
+            problems.append("EMAIL_PROVIDER must be SMTP or RESEND in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
         if self.MEAL_DEMO_OPEN:
             problems.append("MEAL_DEMO_OPEN must be false in production")
         if not (self.ADMIN_REGISTRATION_SUPER_KEY or self.ADMIN_REGISTRATION_SUPER_KEY_HASH):

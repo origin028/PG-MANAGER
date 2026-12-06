@@ -699,3 +699,7 @@ def get_company(company_id: str) -> Optional[dict]:
 def update_company(company_id: str, patch: dict) -> dict:
     db().collection("companies").document(company_id).update(patch)
     return get_company(company_id)
+
+
+def mark_first_login_notified(resident_id: str) -> None:
+    db().collection("residents").document(resident_id).update({"first_login_notified": True})

@@ -15,6 +15,7 @@ from app.core.rate_limit import hit
 from app.core.security import create_access_token, create_refresh_token, decode_token
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user
+from app.firestore_db.notifications import notify_admin_first_login, notify_admin_new_signup, send_registration_received_email
 from app.integrations.email import get_email_provider, mask_email
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenResponse
 from app.schemas.common import APIResponse
@@ -62,6 +63,11 @@ def login(payload: LoginRequest):
     doc = repo.authenticate(payload.identifier, payload.password)
     if not doc:
         raise AuthenticationError("Incorrect email/phone or password.")
+    if doc.get("role_name") == "RESIDENT":
+        resident = repo.get_resident_by_user_id(doc["id"])
+        if resident and not resident.get("first_login_notified"):
+            notify_admin_first_login(resident)
+            repo.mark_first_login_notified(resident["id"])
     return APIResponse(success=True, message="Signed in.", data=_tokens(doc))
 
 
@@ -158,4 +164,6 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
                "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact")},
     )
     repo.clear_pending_registration(phone)
+    send_registration_received_email(resident)
+    notify_admin_new_signup(resident)
     return APIResponse(success=True, message="Registered. Pending owner approval.", data={"resident_id": resident["id"]})

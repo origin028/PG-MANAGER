@@ -1,0 +1,120 @@
+"""DATA_BACKEND=firestore: resident/admin email notifications for onboarding, self-registration,
+and first login. Every send here is best-effort -- a bounced or unconfigured email must never
+fail the underlying onboarding/approval/login request, so every call site wraps these in a plain
+except-and-log, not a propagated error (unlike the OTP email, which legitimately blocks its flow)."""
+from typing import Optional
+
+from app.core.logging import logger
+from app.firestore_db import repo
+from app.integrations.email import branded_email_html, get_email_provider
+
+
+def _pg_name(resident: dict) -> str:
+    return resident.get("property_name") or "your PG"
+
+
+def _admin_email(company_id: str) -> Optional[str]:
+    company = repo.get_company(company_id)
+    email = (company or {}).get("email")
+    return email.strip() if email else None
+
+
+def send_resident_welcome_email(resident: dict) -> None:
+    """Login is ready (phone number is both username and the first-time password) -- sent right
+    after onboard_resident or approve_resident links the login."""
+    email = resident.get("email")
+    if not email:
+        return
+    pg_name = _pg_name(resident)
+    try:
+        html = branded_email_html(
+            heading=f"Welcome to {pg_name}!",
+            lines=[
+                f"Hi {resident.get('full_name', 'there')}, your account at {pg_name} is ready.",
+                f"<b>Mobile number:</b> {resident.get('phone', '')}",
+                f"<b>Password:</b> {resident.get('phone', '')} (your mobile number -- change it after you sign in)",
+                "Use the Origin Living app to view your rent, raise complaints, check the food menu, and more.",
+            ],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            email, f"Welcome to {pg_name} -- your login is ready",
+            f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} (change it after you sign in).",
+            body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] resident welcome email failed for resident {resident.get('id')}: {exc}")
+
+
+def send_registration_received_email(resident: dict) -> None:
+    """Self-registration submitted -- confirms receipt, pending owner approval."""
+    email = resident.get("email")
+    if not email:
+        return
+    pg_name = _pg_name(resident)
+    try:
+        html = branded_email_html(
+            heading="Request received",
+            lines=[
+                f"Hi {resident.get('full_name', 'there')}, we've received your request to join {pg_name}.",
+                "The owner will review it shortly. You'll get another email the moment you're approved, with your login details.",
+            ],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            email, f"Your request to join {pg_name} is received",
+            f"We've received your request to join {pg_name}. The owner will review it shortly.",
+            body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] registration-received email failed for resident {resident.get('id')}: {exc}")
+
+
+def notify_admin_new_signup(resident: dict) -> None:
+    """A prospective resident just self-registered and is waiting for approval."""
+    admin_email = _admin_email(resident.get("company_id", ""))
+    if not admin_email:
+        return
+    pg_name = _pg_name(resident)
+    try:
+        html = branded_email_html(
+            heading="New resident request",
+            lines=[
+                f"<b>{resident.get('full_name', 'Someone')}</b> wants to join <b>{pg_name}</b>.",
+                f"<b>Phone:</b> {resident.get('phone', '')}",
+                f"<b>Email:</b> {resident.get('email') or '—'}",
+                "Open the app's Resident Approvals screen to review and approve or reject this request.",
+            ],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            admin_email, f"New resident request -- {resident.get('full_name', 'Someone')} at {pg_name}",
+            f"{resident.get('full_name', 'Someone')} wants to join {pg_name}. Phone: {resident.get('phone', '')}.",
+            body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] admin new-signup email failed for resident {resident.get('id')}: {exc}")
+
+
+def notify_admin_first_login(resident: dict) -> None:
+    """One-time: the resident has activated their account (first successful login)."""
+    admin_email = _admin_email(resident.get("company_id", ""))
+    if not admin_email:
+        return
+    pg_name = _pg_name(resident)
+    try:
+        html = branded_email_html(
+            heading="Resident activated",
+            lines=[
+                f"<b>{resident.get('full_name', 'A resident')}</b> has signed in to {pg_name} for the first time.",
+                f"<b>Room:</b> {resident.get('room_number') or 'Not assigned yet'}",
+            ],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            admin_email, f"{resident.get('full_name', 'A resident')} has activated their account",
+            f"{resident.get('full_name', 'A resident')} has signed in to {pg_name} for the first time.",
+            body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] admin first-login email failed for resident {resident.get('id')}: {exc}")

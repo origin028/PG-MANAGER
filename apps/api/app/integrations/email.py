@@ -5,6 +5,8 @@ import ssl
 from email.message import EmailMessage
 from typing import Dict, Optional
 
+import requests
+
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, EmailDeliveryError, InternalServerError
 from app.core.logging import logger
@@ -174,12 +176,104 @@ class SMTPEmailProvider(EmailProvider):
         return True
 
 
-def get_email_provider() -> EmailProvider:
-    """Returns the SMTP provider, or the in-memory mock outside production.
+class ResendEmailProvider(EmailProvider):
+    """HTTP-API delivery via resend.com. Used instead of SMTPEmailProvider when the host blocks
+    outbound SMTP ports (25/465/587) -- true of Render's free and standard web services, and most
+    PaaS hosts, since raw SMTP is a common spam vector. The API call itself is a normal HTTPS
+    request, so it isn't affected by that restriction."""
 
-    EMAIL_PROVIDER is "SMTP" or "MOCK". The mock is refused in production by
+    is_mock: bool = False
+
+    def __init__(self, api_key: Optional[str] = None, from_email: Optional[str] = None, from_name: Optional[str] = None):
+        self.api_key = api_key if api_key is not None else settings.RESEND_API_KEY
+        self.from_email = from_email if from_email is not None else settings.RESEND_FROM_EMAIL
+        self.from_name = from_name if from_name is not None else settings.RESEND_FROM_NAME
+
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        body_html: Optional[str] = None,
+    ) -> bool:
+        masked = mask_email(to_email)
+        if not self.api_key:
+            logger.error("[Resend] RESEND_API_KEY is not configured.")
+            raise EmailDeliveryError("Email delivery service is not configured.")
+
+        payload = {
+            "from": f"{self.from_name} <{self.from_email}>",
+            "to": [to_email.strip()],
+            "subject": subject,
+            "text": body_text,
+        }
+        if body_html:
+            payload["html"] = body_html
+
+        try:
+            resp = requests.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=payload, timeout=15,
+            )
+        except Exception as exc:
+            logger.error(f"[Resend] delivery to {masked} failed: {exc}")
+            raise EmailDeliveryError(f"Failed to send email. Resend delivery error: {exc}") from exc
+
+        if resp.status_code >= 400:
+            logger.error(f"[Resend] delivery to {masked} failed: {resp.status_code} {resp.text[:300]}")
+            raise EmailDeliveryError(f"Failed to send email. Resend returned {resp.status_code}.")
+
+        logger.info(f"[Resend] delivered to {masked} | Subject: '{subject}'")
+        return True
+
+
+def get_email_provider() -> EmailProvider:
+    """Returns the configured real provider, or the in-memory mock outside production.
+
+    EMAIL_PROVIDER is "SMTP", "RESEND", or "MOCK". The mock is refused in production by
     settings validation, so a missing configuration can never silently drop OTPs.
     """
-    if (settings.EMAIL_PROVIDER or "").strip().upper() == "SMTP":
+    provider = (settings.EMAIL_PROVIDER or "").strip().upper()
+    if provider == "SMTP":
         return SMTPEmailProvider()
+    if provider == "RESEND":
+        return ResendEmailProvider()
     return DevMockEmailProvider()
+
+
+def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Optional[tuple] = None) -> str:
+    """A clean, email-client-safe HTML template branded with the PG's name. `lines` are rendered
+    as paragraphs in order; `cta` is an optional (label, url) button."""
+    body_parts = "".join(f'<p style="margin:0 0 16px;color:#3a3a3a;font-size:15px;line-height:1.6;">{line}</p>' for line in lines)
+    cta_html = ""
+    if cta:
+        label, url = cta
+        cta_html = (
+            f'<p style="margin:28px 0 0;"><a href="{url}" '
+            f'style="background:#141414;color:#ffffff;text-decoration:none;padding:12px 24px;'
+            f'border-radius:8px;font-size:14px;font-weight:600;display:inline-block;">{label}</a></p>'
+        )
+    return f"""\
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#f4f1ec;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ec;padding:32px 0;">
+    <tr><td align="center">
+      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e8e4db;">
+        <tr><td style="background:#141414;padding:24px 32px;">
+          <p style="margin:0;color:#ffffff;font-size:18px;font-weight:700;letter-spacing:-0.2px;">{pg_name}</p>
+        </td></tr>
+        <tr><td style="padding:32px;">
+          <h1 style="margin:0 0 20px;color:#141414;font-size:21px;font-weight:700;">{heading}</h1>
+          {body_parts}
+          {cta_html}
+        </td></tr>
+        <tr><td style="padding:20px 32px;border-top:1px solid #efece5;">
+          <p style="margin:0;color:#9a9a9a;font-size:12px;">Sent by {pg_name} via Origin Living.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
