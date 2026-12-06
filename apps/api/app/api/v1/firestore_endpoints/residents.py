@@ -1,12 +1,13 @@
 """DATA_BACKEND=firestore: onboard -> pending-approvals -> approve/reject, the exact path the
 owner app's "Onboard a new resident" card and the Approve screen use. KYC document upload/verify
 and self-service OTP registration are out of scope for the demo path (see CHANGES_SUMMARY follow-up)."""
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError, TooManyRequestsError
+from app.core.exceptions import BadRequestError, ConflictError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
@@ -185,3 +186,84 @@ def set_resident_password(resident_id: str, payload: SetPasswordRequest, request
     _own_resident(resident_id, current_user)
     repo.link_resident_login(resident_id, payload.password)
     return APIResponse(success=True, message="Password set.", data={})
+
+
+@router.post("/{resident_id}/resend-invite", status_code=status.HTTP_200_OK, summary="Resend the welcome/invite email")
+def resend_invite(resident_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    doc = _own_resident(resident_id, current_user)
+    if not doc.get("email"):
+        raise BadRequestError("This resident has no email on file.")
+    sent = send_resident_welcome_email(doc)
+    if not sent:
+        raise EmailDeliveryError("Failed to send the invite email. Check the email provider configuration.")
+    return APIResponse(success=True, message="Invite email resent.", data={"invite_sent": True})
+
+
+class KycActionRequest(BaseModel):
+    notes: Optional[str] = None
+
+
+@router.post("/{resident_id}/kyc/verify", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
+def verify_resident_kyc(resident_id: str, payload: KycActionRequest = KycActionRequest(),
+                         current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_resident(resident_id, current_user)
+    patch = {"kyc_status": "VERIFIED", "verified_at": datetime.now(timezone.utc).isoformat()}
+    if payload.notes:
+        patch["kyc_notes"] = payload.notes.strip()
+    doc = repo.update_resident(resident_id, patch)
+    return APIResponse(success=True, message="KYC verified.", data=_detail(doc))
+
+
+@router.post("/{resident_id}/kyc/reject", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
+def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_resident(resident_id, current_user)
+    doc = repo.update_resident(resident_id, {
+        "kyc_status": "REJECTED",
+        "kyc_notes": (payload.notes or "").strip() or "KYC rejected by administrator.",
+        "verified_at": None,
+    })
+    return APIResponse(success=True, message="KYC rejected.", data=_detail(doc))
+
+
+class CheckoutRequest(BaseModel):
+    damage_charges: float = Field(default=0, ge=0)
+    force_checkout: bool = False
+
+
+@router.post("/{resident_id}/checkout", status_code=status.HTTP_200_OK)
+def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """No invoicing system exists in this deployment (Postgres-only, not ported), so "unpaid dues"
+    is the same PENDING_VERIFICATION-payments proxy the resident dashboard already uses. Refund
+    policy matches get_deposit/get_my_deposit: 50% of the held deposit is refundable, dues and
+    damage charges come out of that share first."""
+    doc = _own_resident(resident_id, current_user)
+    if doc.get("status") == "CHECKED_OUT":
+        raise BadRequestError("Resident has already been checked out.")
+    unpaid_dues = sum(p["amount"] for p in repo.list_payments_for_resident(resident_id) if p.get("status") == "PENDING_VERIFICATION")
+    held = float(doc.get("security_deposit") or 0)
+    refundable_share = held / 2
+    total_deductions = unpaid_dues + payload.damage_charges
+    net_payable_by_resident = max(0.0, total_deductions - refundable_share)
+    refund_amount = max(0.0, refundable_share - total_deductions)
+    if net_payable_by_resident > 0 and not payload.force_checkout:
+        raise ConflictError(
+            f"Resident has an outstanding balance of Rs {net_payable_by_resident:,.2f} exceeding the refundable "
+            f"deposit. Collect the outstanding dues, or check out anyway to record the balance as owed."
+        )
+    bed_id = doc.get("bed_id")
+    bed_number = doc.get("bed_number")
+    if bed_id:
+        repo.set_bed_status(bed_id, "AVAILABLE")
+    today = datetime.now(timezone.utc).date().isoformat()
+    repo.update_resident(resident_id, {
+        "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
+        "bed_id": None, "room_id": None, "bed_number": None, "room_number": None,
+    })
+    repo.set_resident_access(resident_id, False)
+    return APIResponse(success=True, message="Resident checked out and bed released.", data={
+        "resident_id": resident_id, "status": "CHECKED_OUT", "check_out_date": today, "actual_check_out_date": today,
+        "bed_released": bool(bed_id), "bed_id": bed_id, "bed_number": bed_number, "vacated_bed_id": bed_id,
+        "security_deposit": held, "damage_charges": payload.damage_charges, "unpaid_invoices_total": unpaid_dues,
+        "outstanding_dues": unpaid_dues, "deposit_refund_amount": refund_amount,
+        "net_payable_by_resident": net_payable_by_resident,
+    })

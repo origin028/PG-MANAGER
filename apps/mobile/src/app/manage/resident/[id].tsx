@@ -183,6 +183,9 @@ export default function ResidentDetail() {
       setNewPassword("");
     }, "Password set. Share it with them directly — no email is sent.");
 
+  const resendInvite = () =>
+    run(() => api(`/residents/${id}/resend-invite`, { method: "POST" }), `Invite email resent to ${d?.email}.`);
+
   const setAccess = (on: boolean) =>
     run(async () => {
       const res = await api<{ kyc_days_left?: number | null }>(`/residents/${id}/access`, {
@@ -392,7 +395,10 @@ export default function ResidentDetail() {
                     <Button title="Set password" onPress={setResidentPassword} loading={busy} disabled={newPassword.trim().length < 8} />
                   </>
                 ) : (
-                  <Button title="Set / reset password" variant="secondary" onPress={() => open("password")} />
+                  <View style={{ flexDirection: "row", gap: space(2) }}>
+                    <Button title="Set / reset password" variant="secondary" onPress={() => open("password")} style={{ flex: 1, paddingHorizontal: 0 }} />
+                    {d.email ? <Button title="Resend invite email" variant="secondary" onPress={resendInvite} loading={busy} style={{ flex: 1, paddingHorizontal: 0 }} /> : null}
+                  </View>
                 )}
               </Card>
             ) : null}
