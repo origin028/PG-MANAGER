@@ -72,6 +72,7 @@ def _own_resident(resident_id: str, current_user: FSUser) -> dict:
 
 
 @router.post("", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_201_CREATED)
+@router.post("/onboard", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_201_CREATED)
 def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = _own_property(str(payload.property_id), current_user)
     doc = repo.onboard_resident(
@@ -87,7 +88,7 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
             "room_id": str(payload.room_id) if payload.room_id else None, "bed_id": str(payload.bed_id) if payload.bed_id else None,
         },
     )
-    send_resident_welcome_email(doc)
+    doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident onboarded.", data=_detail(doc))
 
 
@@ -135,7 +136,7 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
         resident_id, room_id=str(payload.room_id), bed_id=str(payload.bed_id),
         monthly_rent=float(payload.monthly_rent or 0), rent_due_day=int(payload.rent_due_day or 5),
     )
-    send_resident_welcome_email(doc)
+    doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident approved.", data=_detail(doc))
 
 
@@ -145,6 +146,17 @@ def reject_resident_registration(resident_id: str, payload: ResidentRejectionAct
     _own_resident(resident_id, current_user)
     doc = repo.reject_resident(resident_id, payload.reason)
     return APIResponse(success=True, message="Resident rejected.", data=_detail(doc))
+
+
+@router.get("/{resident_id}/deposit", status_code=status.HTTP_200_OK)
+def get_deposit(resident_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    doc = _own_resident(resident_id, current_user)
+    held = float(doc.get("security_deposit") or 0)
+    refund = held / 2
+    return APIResponse(success=True, message="Deposit.", data={
+        "deposit_held": held, "refund_if_moving_out_today": refund, "retained_by_policy": held - refund,
+        "entries": [{"type": "deposit", "amount": held, "note": "Current balance", "at": doc.get("updated_at") or doc.get("created_at")}] if held else [],
+    })
 
 
 @router.post("/{resident_id}/deposit", status_code=status.HTTP_200_OK)

@@ -106,6 +106,39 @@ def get_homes_overview(current_user: FSUser = Depends(get_current_fs_user)):
     return APIResponse(success=True, message="Homes overview.", data=repo.homes_overview(current_user.company_id))
 
 
+@reports_router.get("/occupancy", status_code=status.HTTP_200_OK)
+def get_occupancy_report(property_id: str, current_user: FSUser = Depends(get_current_fs_user)):
+    prop = repo.get_property(property_id)
+    if not prop or prop.get("company_id") != current_user.company_id:
+        raise NotFoundError("Property not found.")
+    beds = repo.list_beds_by_property(property_id)
+    total = len(beds)
+    occupied = sum(1 for b in beds if b.get("status") == "OCCUPIED")
+    return APIResponse(success=True, message="Occupancy.", data={
+        "total_beds": total, "occupied_beds": occupied, "available_beds": total - occupied,
+        "occupancy_rate_percent": (occupied / total * 100) if total else 0,
+    })
+
+
+@reports_router.get("/financial", status_code=status.HTTP_200_OK)
+def get_financial_report(current_user: FSUser = Depends(get_current_fs_user)):
+    """Company-wide, not per-property -- matches manage/reports.tsx's useData("/reports/financial")
+    call, which carries no property_id. No expense tracking exists in this deployment yet (the
+    Expenses module is Postgres-only, not ported), so total_expenses/expense_count stay 0."""
+    paid = repo.list_payments_by_company(current_user.company_id, status="SUCCESS")
+    pending = repo.list_payments_by_company(current_user.company_id, status="PENDING_VERIFICATION")
+    gross = sum(p["amount"] for p in paid)
+    by_mode: dict[str, float] = {}
+    for p in paid:
+        mode = p.get("method") or "OTHER"
+        by_mode[mode] = by_mode.get(mode, 0) + p["amount"]
+    return APIResponse(success=True, message="Financial report.", data={
+        "gross_collections": gross, "total_expenses": 0, "net_operating_profit": gross,
+        "pending_rent": sum(p["amount"] for p in pending), "collections_by_mode": by_mode,
+        "payment_count": len(paid), "expense_count": 0,
+    })
+
+
 @notifications_router.get("/unread-count", status_code=status.HTTP_200_OK)
 def unread_count(current_user: FSUser = Depends(get_current_fs_user)):
     # Push/in-app notifications aren't ported yet for the Firestore demo path; always 0 for now.

@@ -1,11 +1,12 @@
 """DATA_BACKEND=firestore: rooms + their beds, created together (manage/room/new.tsx always sends
 auto_create_beds=true with a bed_count derived from the chosen sharing type)."""
 from collections import defaultdict
+from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -95,3 +96,62 @@ def get_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNE
     room = _own_room(room_id, current_user)
     beds = repo.list_beds_by_room(room_id)
     return APIResponse(success=True, message="Room.", data=_room_out(room, beds))
+
+
+class RoomUpdateRequest(BaseModel):
+    """Used for two unrelated edits from the same screen: room-field changes (room_number,
+    floor_number, room_type, base_monthly_rent, deposit_amount) and/or adding more beds
+    (add_beds) -- manage/room/[id].tsx calls this PATCH for either case, sometimes both fields
+    present, sometimes just add_beds alone."""
+    room_number: Optional[str] = None
+    floor_number: Optional[int] = None
+    room_type: Optional[str] = None
+    base_monthly_rent: Optional[float] = Field(default=None, gt=0)
+    deposit_amount: Optional[float] = Field(default=None, ge=0)
+    add_beds: Optional[int] = Field(default=None, ge=1, le=8)
+
+
+@router.patch("/{room_id}", status_code=status.HTTP_200_OK)
+def update_room(room_id: str, payload: RoomUpdateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    room = _own_room(room_id, current_user)
+    patch = {}
+    if payload.room_number is not None:
+        patch["room_number"] = payload.room_number.strip()
+    if payload.floor_number is not None:
+        patch["floor"] = payload.floor_number
+    if payload.room_type is not None:
+        patch["room_type"] = payload.room_type
+    if payload.base_monthly_rent is not None:
+        patch["base_rent"] = payload.base_monthly_rent
+    if payload.deposit_amount is not None:
+        patch["deposit_amount"] = payload.deposit_amount
+    if patch:
+        room = repo.update_room(room_id, patch)
+    if payload.add_beds:
+        existing = repo.list_beds_by_room(room_id)
+        start = len(existing)
+        rent = patch.get("base_rent", room.get("base_rent", 0))
+        for i in range(payload.add_beds):
+            idx = start + i
+            letter = BED_LETTERS[idx] if idx < len(BED_LETTERS) else str(idx + 1)
+            repo.create_bed(property_id=room["property_id"], room_id=room_id, room_number=room["room_number"],
+                             bed_number=letter, monthly_rent=rent)
+    beds = repo.list_beds_by_room(room_id)
+    return APIResponse(success=True, message="Room updated.", data=_room_out(room, beds))
+
+
+@router.delete("/{room_id}", status_code=status.HTTP_200_OK)
+def delete_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    room = _own_room(room_id, current_user)
+    beds = repo.list_beds_by_room(room_id)
+    if any(b.get("status") == "OCCUPIED" for b in beds):
+        raise BadRequestError("This room has an active resident. Move them out before deleting it.")
+    if repo.room_has_resident_history(room_id):
+        repo.archive_room(room_id)
+        for b in beds:
+            repo.deactivate_bed(b["id"])
+        return APIResponse(success=True, message="Room archived.", data={"archived": True})
+    for b in beds:
+        repo.delete_bed(b["id"])
+    repo.delete_room_hard(room_id)
+    return APIResponse(success=True, message="Room deleted.", data={"archived": False})

@@ -4,7 +4,7 @@ The rotating meal-pass QR is out of scope for the demo path (see CHANGES_SUMMARY
 meal-pass only reports whether the kitchen module is on."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError
@@ -101,3 +101,114 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
         category=payload.category, title=payload.title, description=payload.description, photo_path=payload.photo_path,
     )
     return APIResponse(success=True, message="Complaint sent.", data=c)
+
+
+@router.post("/complaints/upload-photo", status_code=status.HTTP_200_OK)
+async def upload_complaint_photo(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    """No object storage is configured in this deployment (same disclosed gap as food-menu
+    images) -- accepts the upload so the complaint flow doesn't 404, but the photo itself isn't
+    persisted anywhere yet; only an empty path is returned."""
+    _my_resident(current_user)
+    return APIResponse(success=True, message="Received.", data={"photo_path": ""})
+
+
+@router.get("/profile", status_code=status.HTTP_200_OK)
+def get_my_profile(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    prop = repo.get_property(r["property_id"]) or {}
+    return APIResponse(success=True, message="Profile.", data={
+        "full_name": r.get("full_name", ""), "phone": r.get("phone", ""), "email": r.get("email"),
+        "avatar_url": None, "status": r.get("status", "ACTIVE"), "occupation": r.get("occupation"),
+        "emergency_contact_name": r.get("emergency_contact_name"), "emergency_contact_phone": r.get("emergency_contact_phone"),
+        "stay_details": {
+            "property_name": r.get("property_name", ""), "property_address": prop.get("address_line1"),
+            "room_number": r.get("room_number"), "bed_number": r.get("bed_number"),
+            "check_in_date": r.get("check_in_date"), "monthly_rent": r.get("monthly_rent", 0),
+        },
+    })
+
+
+@router.get("/deposit", status_code=status.HTTP_200_OK)
+def get_my_deposit(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    held = float(r.get("security_deposit") or 0)
+    return APIResponse(success=True, message="Deposit.", data={
+        "deposit_held": held, "refund_percent": 50, "refund_on_exit": held / 2,
+    })
+
+
+@router.post("/exit-request", status_code=status.HTTP_200_OK)
+def request_exit(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    repo.update_resident(r["id"], {"status": "NOTICE_PERIOD"})
+    return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
+
+
+@router.get("/settings", status_code=status.HTTP_200_OK)
+def get_my_settings(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    return APIResponse(success=True, message="Settings.", data={"dark_mode": bool(r.get("dark_mode", False))})
+
+
+class SettingsUpdateRequest(BaseModel):
+    dark_mode: bool
+
+
+@router.patch("/settings", status_code=status.HTTP_200_OK)
+def update_my_settings(payload: SettingsUpdateRequest, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    repo.update_resident(r["id"], {"dark_mode": payload.dark_mode})
+    return APIResponse(success=True, message="Settings updated.", data={"dark_mode": payload.dark_mode})
+
+
+@router.get("/kyc", status_code=status.HTTP_200_OK)
+def get_my_kyc(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    return APIResponse(success=True, message="KYC.", data={
+        "full_name": r.get("full_name", ""), "phone": r.get("phone", ""), "email": r.get("email"),
+        "date_of_birth": r.get("date_of_birth") or "", "gender": r.get("gender") or "",
+        "occupation": r.get("occupation") or "", "emergency_contact_name": r.get("emergency_contact_name") or "",
+        "emergency_contact_phone": r.get("emergency_contact_phone") or "",
+        "house_flat_no": r.get("house_flat_no") or "", "street": r.get("street") or "",
+        "landmark": r.get("landmark") or "", "city": r.get("city") or "", "state": r.get("state") or "",
+        "pincode": r.get("pincode") or "", "kyc_status": r.get("kyc_status", "PENDING"),
+        "kyc_submitted": bool(r.get("kyc_submitted", False)), "kyc_notes": r.get("kyc_notes"),
+        "days_left": r.get("kyc_days_left"), "enabled": r.get("is_active", True),
+    })
+
+
+@router.post("/kyc", status_code=status.HTTP_200_OK)
+async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    """Multipart form (matches complete-kyc.tsx's FormData) -- ID document photos aren't stored in
+    this deployment (same disclosed gap as food-menu/complaint-photo uploads); the text fields are."""
+    r = _my_resident(current_user)
+    form = await request.form()
+    fields = {k: v for k, v in form.items() if isinstance(v, str)}
+    allowed = ("date_of_birth", "gender", "occupation", "emergency_contact_name", "emergency_contact_phone",
+               "house_flat_no", "street", "landmark", "city", "state", "pincode")
+    patch = {k: fields[k] for k in allowed if k in fields}
+    patch["kyc_submitted"] = True
+    repo.update_resident(r["id"], patch)
+    return APIResponse(success=True, message="Submitted for review.", data={})
+
+
+@router.get("/property-contacts", status_code=status.HTTP_200_OK)
+def get_property_contacts(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    r = _my_resident(current_user)
+    prop = repo.get_property(r["property_id"]) or {}
+    staff = [s for s in repo.list_staff(current_user.company_id) if s.get("property_id") == r["property_id"]]
+
+    def _contact(s: dict) -> dict:
+        role = (s.get("role") or "").upper()
+        return {"id": s["id"], "name": s.get("name", ""), "role": s.get("role", ""), "phone": s.get("phone", ""),
+                "availability_hours": None, "is_emergency": role in ("SECURITY", "CARETAKER", "NIGHT_CARETAKER")}
+
+    manager = next((s for s in staff if (s.get("role") or "").upper() in ("MANAGER", "PROPERTY_MANAGER")), None)
+    caretaker = next((s for s in staff if (s.get("role") or "").upper() in ("SECURITY", "CARETAKER", "NIGHT_CARETAKER")), None)
+    others = [s for s in staff if s is not manager and s is not caretaker]
+    return APIResponse(success=True, message="Contacts.", data={
+        "property_name": prop.get("name", ""), "property_phone": prop.get("contact_phone"),
+        "property_manager": _contact(manager) if manager else None,
+        "night_caretaker_security": _contact(caretaker) if caretaker else None,
+        "staff_contacts": [_contact(s) for s in others],
+    })

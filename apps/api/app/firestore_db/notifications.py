@@ -19,12 +19,14 @@ def _admin_email(company_id: str) -> Optional[str]:
     return email.strip() if email else None
 
 
-def send_resident_welcome_email(resident: dict) -> None:
+def send_resident_welcome_email(resident: dict) -> bool:
     """Login is ready (phone number is both username and the first-time password) -- sent right
-    after onboard_resident or approve_resident links the login."""
+    after onboard_resident or approve_resident links the login. Returns whether it actually sent,
+    so the caller can report an accurate invite_sent status back to the owner (matching the
+    Postgres path's data.invite_sent, which the add-resident screen reads to show sent/failed)."""
     email = resident.get("email")
     if not email:
-        return
+        return False
     pg_name = _pg_name(resident)
     try:
         html = branded_email_html(
@@ -42,8 +44,10 @@ def send_resident_welcome_email(resident: dict) -> None:
             f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} (change it after you sign in).",
             body_html=html,
         )
+        return True
     except Exception as exc:
         logger.error(f"[notifications] resident welcome email failed for resident {resident.get('id')}: {exc}")
+        return False
 
 
 def send_registration_received_email(resident: dict) -> None:

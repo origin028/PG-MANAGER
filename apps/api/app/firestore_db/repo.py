@@ -188,6 +188,35 @@ def set_bed_status(bed_id: str, status: str) -> None:
     db().collection("beds").document(bed_id).update({"status": status})
 
 
+def update_room(room_id: str, patch: dict) -> dict:
+    db().collection("rooms").document(room_id).update(patch)
+    return get_room(room_id)
+
+
+def archive_room(room_id: str) -> None:
+    """Soft-delete: used when the room has resident history, so past rent/resident records keep
+    a valid room_id to point at instead of a dangling reference."""
+    db().collection("rooms").document(room_id).update({"is_active": False})
+
+
+def delete_room_hard(room_id: str) -> None:
+    """Only safe when nobody has ever lived in the room (checked by the caller)."""
+    db().collection("rooms").document(room_id).delete()
+
+
+def room_has_resident_history(room_id: str) -> bool:
+    q = db().collection("residents").where("room_id", "==", room_id).limit(1)
+    return bool(list(q.stream()))
+
+
+def deactivate_bed(bed_id: str) -> None:
+    db().collection("beds").document(bed_id).update({"is_active": False})
+
+
+def delete_bed(bed_id: str) -> None:
+    db().collection("beds").document(bed_id).delete()
+
+
 def company_bed_capacity(company_id: str) -> dict:
     company = db().collection("companies").document(company_id).get().to_dict() or {}
     total_capacity = int(company.get("bed_limit") or 250)
@@ -390,6 +419,13 @@ def list_payments_for_resident(resident_id: str) -> list[dict]:
     q = db().collection("payments").where("resident_id", "==", resident_id)
     items = [_with_id(d) for d in q.stream()]
     return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)
+
+
+def list_payments_by_company(company_id: str, status: Optional[str] = None) -> list[dict]:
+    q = db().collection("payments").where("company_id", "==", company_id)
+    if status:
+        q = q.where("status", "==", status)
+    return [_with_id(d) for d in q.stream()]
 
 
 def admin_settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> dict:

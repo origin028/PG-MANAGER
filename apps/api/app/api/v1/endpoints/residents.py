@@ -162,6 +162,7 @@ def get_resident_profile_me(
 
 
 @router.post("", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_201_CREATED, summary="Manually Onboard Resident")
+@router.post("/onboard", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_201_CREATED, summary="Manually Onboard Resident")
 def onboard_resident(
     payload: AdminResidentOnboardRequest,
     current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
