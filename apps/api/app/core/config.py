@@ -113,6 +113,18 @@ class Settings(BaseSettings):
     # never be verified that way, so we send from Resend's shared/sandbox domain and set this as
     # Reply-To instead: residents' replies still land straight in the PG's real inbox.
     RESEND_REPLY_TO_EMAIL: str = ""
+    # Mailjet (https://mailjet.com) verifies a single sender *address* via a confirmation link --
+    # no DNS/domain ownership needed -- so a PG's own gmail.com address can be the real "From".
+    MAILJET_API_KEY: str = ""
+    MAILJET_SECRET_KEY: str = ""
+    MAILJET_FROM_EMAIL: str = ""
+    MAILJET_FROM_NAME: str = "Smart Group PGs"
+    MAILJET_REPLY_TO_EMAIL: str = ""
+    # Brevo (https://brevo.com, formerly Sendinblue) -- same single-sender-address model as Mailjet.
+    BREVO_API_KEY: str = ""
+    BREVO_FROM_EMAIL: str = ""
+    BREVO_FROM_NAME: str = "Smart Group PGs"
+    BREVO_REPLY_TO_EMAIL: str = ""
     # Explicit, deliberate opt-out of real email delivery in production — e.g. a rollout where
     # SMTP isn't set up yet. Must be set on purpose; leaving SMTP unconfigured by accident still
     # fails to boot. With this on, OTPService still refuses (at request time, not at boot) to
@@ -224,8 +236,12 @@ class Settings(BaseSettings):
             problems.append("SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM_EMAIL are required when EMAIL_PROVIDER=SMTP")
         elif email_provider == "RESEND" and not (self.RESEND_API_KEY and self.RESEND_FROM_EMAIL):
             problems.append("RESEND_API_KEY and RESEND_FROM_EMAIL are required when EMAIL_PROVIDER=RESEND")
-        elif email_provider not in ("SMTP", "RESEND") and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
-            problems.append("EMAIL_PROVIDER must be SMTP or RESEND in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
+        elif email_provider == "MAILJET" and not (self.MAILJET_API_KEY and self.MAILJET_SECRET_KEY and self.MAILJET_FROM_EMAIL):
+            problems.append("MAILJET_API_KEY, MAILJET_SECRET_KEY and MAILJET_FROM_EMAIL are required when EMAIL_PROVIDER=MAILJET")
+        elif email_provider == "BREVO" and not (self.BREVO_API_KEY and self.BREVO_FROM_EMAIL):
+            problems.append("BREVO_API_KEY and BREVO_FROM_EMAIL are required when EMAIL_PROVIDER=BREVO")
+        elif email_provider not in ("SMTP", "RESEND", "MAILJET", "BREVO") and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
+            problems.append("EMAIL_PROVIDER must be SMTP, RESEND, MAILJET, or BREVO in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
         if self.MEAL_DEMO_OPEN:
             problems.append("MEAL_DEMO_OPEN must be false in production")
         if not (self.ADMIN_REGISTRATION_SUPER_KEY or self.ADMIN_REGISTRATION_SUPER_KEY_HASH):

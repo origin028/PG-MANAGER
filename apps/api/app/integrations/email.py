@@ -242,6 +242,120 @@ class ResendEmailProvider(EmailProvider):
         return True
 
 
+class MailjetEmailProvider(EmailProvider):
+    """HTTP-API delivery via mailjet.com. Verifies a single sender *address* via a confirmation
+    link -- no DNS/domain ownership needed -- so a PG's own gmail.com address can be the real
+    "From", unlike Resend which needs a verified domain."""
+
+    is_mock: bool = False
+
+    def __init__(self, api_key: Optional[str] = None, secret_key: Optional[str] = None,
+                 from_email: Optional[str] = None, from_name: Optional[str] = None,
+                 reply_to: Optional[str] = None):
+        self.api_key = api_key if api_key is not None else settings.MAILJET_API_KEY
+        self.secret_key = secret_key if secret_key is not None else settings.MAILJET_SECRET_KEY
+        self.from_email = from_email if from_email is not None else settings.MAILJET_FROM_EMAIL
+        self.from_name = from_name if from_name is not None else settings.MAILJET_FROM_NAME
+        self.reply_to = reply_to if reply_to is not None else settings.MAILJET_REPLY_TO_EMAIL
+
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        body_html: Optional[str] = None,
+        reply_to: Optional[str] = None,
+    ) -> bool:
+        masked = mask_email(to_email)
+        if not self.api_key or not self.secret_key:
+            logger.error("[Mailjet] MAILJET_API_KEY/MAILJET_SECRET_KEY are not configured.")
+            raise EmailDeliveryError("Email delivery service is not configured.")
+
+        message = {
+            "From": {"Email": self.from_email, "Name": self.from_name},
+            "To": [{"Email": to_email.strip()}],
+            "Subject": subject,
+            "TextPart": body_text,
+        }
+        if body_html:
+            message["HTMLPart"] = body_html
+        effective_reply_to = reply_to if reply_to is not None else self.reply_to
+        if effective_reply_to:
+            message["ReplyTo"] = {"Email": effective_reply_to}
+
+        try:
+            resp = requests.post(
+                "https://api.mailjet.com/v3.1/send",
+                auth=(self.api_key, self.secret_key),
+                json={"Messages": [message]}, timeout=15,
+            )
+        except Exception as exc:
+            logger.error(f"[Mailjet] delivery to {masked} failed: {exc}")
+            raise EmailDeliveryError(f"Failed to send email. Mailjet delivery error: {exc}") from exc
+
+        if resp.status_code >= 400:
+            logger.error(f"[Mailjet] delivery to {masked} failed: {resp.status_code} {resp.text[:300]}")
+            raise EmailDeliveryError(f"Failed to send email. Mailjet returned {resp.status_code}.")
+
+        logger.info(f"[Mailjet] delivered to {masked} | Subject: '{subject}'")
+        return True
+
+
+class BrevoEmailProvider(EmailProvider):
+    """HTTP-API delivery via brevo.com (formerly Sendinblue). Free tier: 300 emails/day."""
+
+    is_mock: bool = False
+
+    def __init__(self, api_key: Optional[str] = None, from_email: Optional[str] = None,
+                 from_name: Optional[str] = None, reply_to: Optional[str] = None):
+        self.api_key = api_key if api_key is not None else settings.BREVO_API_KEY
+        self.from_email = from_email if from_email is not None else settings.BREVO_FROM_EMAIL
+        self.from_name = from_name if from_name is not None else settings.BREVO_FROM_NAME
+        self.reply_to = reply_to if reply_to is not None else settings.BREVO_REPLY_TO_EMAIL
+
+    def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        body_text: str,
+        body_html: Optional[str] = None,
+        reply_to: Optional[str] = None,
+    ) -> bool:
+        masked = mask_email(to_email)
+        if not self.api_key:
+            logger.error("[Brevo] BREVO_API_KEY is not configured.")
+            raise EmailDeliveryError("Email delivery service is not configured.")
+
+        payload = {
+            "sender": {"email": self.from_email, "name": self.from_name},
+            "to": [{"email": to_email.strip()}],
+            "subject": subject,
+            "textContent": body_text,
+        }
+        if body_html:
+            payload["htmlContent"] = body_html
+        effective_reply_to = reply_to if reply_to is not None else self.reply_to
+        if effective_reply_to:
+            payload["replyTo"] = {"email": effective_reply_to}
+
+        try:
+            resp = requests.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={"api-key": self.api_key, "Content-Type": "application/json"},
+                json=payload, timeout=15,
+            )
+        except Exception as exc:
+            logger.error(f"[Brevo] delivery to {masked} failed: {exc}")
+            raise EmailDeliveryError(f"Failed to send email. Brevo delivery error: {exc}") from exc
+
+        if resp.status_code >= 400:
+            logger.error(f"[Brevo] delivery to {masked} failed: {resp.status_code} {resp.text[:300]}")
+            raise EmailDeliveryError(f"Failed to send email. Brevo returned {resp.status_code}.")
+
+        logger.info(f"[Brevo] delivered to {masked} | Subject: '{subject}'")
+        return True
+
+
 def get_email_provider() -> EmailProvider:
     """Returns the configured real provider, or the in-memory mock outside production.
 
@@ -253,6 +367,10 @@ def get_email_provider() -> EmailProvider:
         return SMTPEmailProvider()
     if provider == "RESEND":
         return ResendEmailProvider()
+    if provider == "MAILJET":
+        return MailjetEmailProvider()
+    if provider == "BREVO":
+        return BrevoEmailProvider()
     return DevMockEmailProvider()
 
 
