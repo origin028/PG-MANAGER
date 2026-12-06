@@ -89,10 +89,15 @@ def create_company(*, name: str, code: str, email: str, phone: str, bed_limit: i
     return doc
 
 
-def create_property(*, company_id: str, name: str, code: str, city: str = "", property_type: str = "PG") -> dict:
+def create_property(*, company_id: str, name: str, code: str, city: str = "", property_type: str = "PG",
+                     address_line1: str = "", state: str = "", pincode: str = "",
+                     contact_phone: Optional[str] = None, contact_email: Optional[str] = None,
+                     total_floors: int = 1) -> dict:
     pid = new_id()
     doc = {"company_id": company_id, "name": name.strip(), "code": code, "city": city,
-           "property_type": property_type, "is_active": True, "created_at": now_iso()}
+           "property_type": property_type, "address_line1": address_line1, "state": state, "pincode": pincode,
+           "contact_phone": contact_phone, "contact_email": contact_email, "total_floors": total_floors,
+           "is_active": True, "created_at": now_iso()}
     db().collection("properties").document(pid).set(doc)
     doc["id"] = pid
     return doc
@@ -108,6 +113,16 @@ def get_property(property_id: str) -> Optional[dict]:
     return _with_id(snap) if snap.exists else None
 
 
+def update_property(property_id: str, patch: dict) -> dict:
+    db().collection("properties").document(property_id).update(patch)
+    return get_property(property_id)
+
+
+def deactivate_property(property_id: str) -> dict:
+    db().collection("properties").document(property_id).update({"is_active": False})
+    return get_property(property_id)
+
+
 def list_all_active_properties() -> list[dict]:
     """Unauthenticated "which home are you joining" picker: every active property, any company
     (there's only ever been one company seeded in this demo, so this is also company-scoped in practice)."""
@@ -119,13 +134,24 @@ def list_all_active_properties() -> list[dict]:
 # rooms / beds
 # ---------------------------------------------------------------------------
 
-def create_room(*, property_id: str, room_number: str, floor: int = 0, total_beds: int = 2, base_rent: float = 8000) -> dict:
+def create_room(*, property_id: str, room_number: str, floor: int = 0, room_type: str = "DOUBLE_SHARING",
+                 total_beds: int = 2, base_rent: float = 8000, deposit_amount: float = 0) -> dict:
     rid = new_id()
-    doc = {"property_id": property_id, "room_number": room_number, "floor": floor,
-           "total_beds": total_beds, "base_rent": base_rent, "is_active": True}
+    doc = {"property_id": property_id, "room_number": room_number, "floor": floor, "room_type": room_type,
+           "total_beds": total_beds, "base_rent": base_rent, "deposit_amount": deposit_amount, "is_active": True}
     db().collection("rooms").document(rid).set(doc)
     doc["id"] = rid
     return doc
+
+
+def list_rooms(property_id: str) -> list[dict]:
+    q = db().collection("rooms").where("property_id", "==", property_id).where("is_active", "==", True)
+    return [_with_id(d) for d in q.stream()]
+
+
+def get_room(room_id: str) -> Optional[dict]:
+    snap = db().collection("rooms").document(room_id).get()
+    return _with_id(snap) if snap.exists else None
 
 
 def create_bed(*, property_id: str, room_id: str, room_number: str, bed_number: str, monthly_rent: float) -> dict:
@@ -143,6 +169,16 @@ def list_available_beds(property_id: str) -> list[dict]:
     return [_with_id(d) for d in q.stream()]
 
 
+def list_beds_by_room(room_id: str) -> list[dict]:
+    q = db().collection("beds").where("room_id", "==", room_id).where("is_active", "==", True)
+    return [_with_id(d) for d in q.stream()]
+
+
+def list_beds_by_property(property_id: str) -> list[dict]:
+    q = db().collection("beds").where("property_id", "==", property_id).where("is_active", "==", True)
+    return [_with_id(d) for d in q.stream()]
+
+
 def get_bed(bed_id: str) -> Optional[dict]:
     snap = db().collection("beds").document(bed_id).get()
     return _with_id(snap) if snap.exists else None
@@ -150,6 +186,22 @@ def get_bed(bed_id: str) -> Optional[dict]:
 
 def set_bed_status(bed_id: str, status: str) -> None:
     db().collection("beds").document(bed_id).update({"status": status})
+
+
+def company_bed_capacity(company_id: str) -> dict:
+    company = db().collection("companies").document(company_id).get().to_dict() or {}
+    total_capacity = int(company.get("bed_limit") or 250)
+    props = list_properties(company_id)
+    used = 0
+    for p in props:
+        used += sum(1 for b in list_beds_by_property(p["id"]) if b.get("status") != "AVAILABLE")
+    remaining = max(total_capacity - used, 0)
+    pct = round((used / total_capacity) * 100, 1) if total_capacity else 0.0
+    return {
+        "total_capacity": total_capacity, "used_beds": used, "remaining_beds": remaining,
+        "usage_percentage": pct, "is_warning_threshold": pct >= 90, "is_capacity_reached": used >= total_capacity,
+        "company_id": company_id, "company_name": company.get("name"),
+    }
 
 
 # ---------------------------------------------------------------------------
