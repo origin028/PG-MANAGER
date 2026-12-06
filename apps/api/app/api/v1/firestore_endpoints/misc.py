@@ -1,5 +1,7 @@
 """DATA_BACKEND=firestore: the small cross-cutting endpoints every owner screen depends on
 (the PG picker, the home-screen overview, the unread-notifications badge), plus property CRUD."""
+import re
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, status
@@ -24,7 +26,7 @@ def get_bed_capacity(current_user: FSUser = Depends(get_current_fs_user)):
 
 class PropertyCreateRequest(BaseModel):
     name: str = Field(min_length=1)
-    code: str = Field(min_length=1)
+    code: str = ""  # auto-generated from the name below when blank -- the form has no Code field
     property_type: str = "CO_LIVING"
     address_line1: str = ""
     city: str = ""
@@ -63,8 +65,12 @@ def list_properties(current_user: FSUser = Depends(get_current_fs_user)):
 
 @properties_router.post("", status_code=status.HTTP_201_CREATED)
 def create_property(payload: PropertyCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    code = payload.code.strip().upper()
+    if not code:
+        cleaned_name = re.sub(r"[^A-Za-z0-9]", "", payload.name).upper()[:6] or "PROP"
+        code = f"{cleaned_name}_{uuid.uuid4().hex[:6].upper()}"
     prop = repo.create_property(
-        company_id=current_user.company_id, name=payload.name, code=payload.code.strip().upper(),
+        company_id=current_user.company_id, name=payload.name, code=code,
         property_type=payload.property_type, address_line1=payload.address_line1, city=payload.city,
         state=payload.state, pincode=payload.pincode, contact_phone=payload.contact_phone,
         contact_email=payload.contact_email, total_floors=payload.total_floors,
