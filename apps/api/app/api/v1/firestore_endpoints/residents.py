@@ -4,7 +4,7 @@ and self-service OTP registration are out of scope for the demo path (see CHANGE
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, ConflictError, EmailDeliveryError, NotFoundError, TooManyRequestsError
@@ -175,6 +175,19 @@ def record_deposit(resident_id: str, payload: DepositRequest, current_user: FSUs
     _own_resident(resident_id, current_user)
     repo.record_deposit(resident_id, payload.amount)
     return APIResponse(success=True, message="Deposit recorded.", data={})
+
+
+@router.get("/{resident_id}/kyc-document/{doc_type}")
+def get_resident_kyc_document(resident_id: str, doc_type: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Matches apps/mobile's kyc-doc.tsx, which fetches this with the owner's bearer token and
+    expects the raw image bytes back (not a JSON envelope)."""
+    import base64
+    _own_resident(resident_id, current_user)
+    normalized = doc_type.strip().lower().replace("-", "_").removesuffix("_file")
+    doc = repo.get_kyc_document(resident_id, normalized)
+    if not doc:
+        raise NotFoundError(f"KYC document '{doc_type}' is not on record for this resident.")
+    return Response(content=base64.b64decode(doc["data_b64"]), media_type=doc.get("content_type") or "image/jpeg")
 
 
 @router.post("/{resident_id}/access", status_code=status.HTTP_200_OK)

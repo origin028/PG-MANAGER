@@ -105,6 +105,30 @@ def clear_password_otp(email: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# KYC document photos
+# ---------------------------------------------------------------------------
+# No object storage is configured for this deployment (no billing account on the
+# GCP project the Firestore database lives in, and the owner has no card to add one) --
+# so a resident's ID photos are stored as base64 directly on a Firestore document instead
+# of in a bucket. MAX_KYC_DOC_BYTES keeps each one safely under Firestore's 1 MiB/doc limit
+# once base64's ~33% size overhead is added.
+MAX_KYC_DOC_BYTES = 700_000
+
+
+def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: bytes) -> None:
+    import base64
+    db().collection("kyc_documents").document(f"{resident_id}_{doc_type}").set({
+        "resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
+        "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso(),
+    })
+
+
+def get_kyc_document(resident_id: str, doc_type: str) -> Optional[dict]:
+    snap = db().collection("kyc_documents").document(f"{resident_id}_{doc_type}").get()
+    return snap.to_dict() if snap.exists else None
+
+
+# ---------------------------------------------------------------------------
 # companies / properties
 # ---------------------------------------------------------------------------
 

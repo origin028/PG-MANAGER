@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -180,8 +180,9 @@ def get_my_kyc(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
 
 @router.post("/kyc", status_code=status.HTTP_200_OK)
 async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
-    """Multipart form (matches complete-kyc.tsx's FormData) -- ID document photos aren't stored in
-    this deployment (same disclosed gap as food-menu/complaint-photo uploads); the text fields are."""
+    """Multipart form (matches complete-kyc.tsx's FormData). ID photos are stored as base64 on
+    their own Firestore doc (see repo.save_kyc_document) -- no object storage bucket is available
+    for this deployment, so this is the zero-infrastructure fallback."""
     r = _my_resident(current_user)
     form = await request.form()
     fields = {k: v for k, v in form.items() if isinstance(v, str)}
@@ -190,7 +191,25 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
     patch = {k: fields[k] for k in allowed if k in fields}
     patch["kyc_submitted"] = True
     patch["kyc_status"] = "SUBMITTED"
+
+    photos: list[tuple[str, str, bytes]] = []
+    for key, value in form.items():
+        if key.endswith("_file") and hasattr(value, "read"):
+            doc_type = key[: -len("_file")]
+            content = await value.read()
+            if not content:
+                continue
+            if len(content) > repo.MAX_KYC_DOC_BYTES:
+                raise BadRequestError(
+                    f"{doc_type.replace('_', ' ').title()} photo is too large "
+                    f"({len(content) // 1024} KB). Please retake it at a lower resolution and try again."
+                )
+            photos.append((doc_type, value.content_type or "image/jpeg", content))
+
     repo.update_resident(r["id"], patch)
+    for doc_type, content_type, content in photos:
+        repo.save_kyc_document(r["id"], doc_type, content_type, content)
+
     return APIResponse(success=True, message="Submitted for review.", data={})
 
 
