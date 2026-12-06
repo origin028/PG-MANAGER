@@ -2,6 +2,7 @@
 and first login. Every send here is best-effort -- a bounced or unconfigured email must never
 fail the underlying onboarding/approval/login request, so every call site wraps these in a plain
 except-and-log, not a propagated error (unlike the OTP email, which legitimately blocks its flow)."""
+import secrets
 from typing import Optional
 from urllib.parse import quote
 
@@ -11,8 +12,14 @@ from app.firestore_db import repo
 from app.integrations.email import branded_email_html, get_email_provider
 
 
-def _set_password_url(email: str) -> str:
-    return f"{settings.APP_URL.rstrip('/')}/set-password?email={quote(email)}"
+def _build_set_password_link(email: str) -> tuple[str, str]:
+    """Generates and stores the real one-time code the welcome email both states and links to,
+    so the resident lands on the "enter your new password" step directly from this one email --
+    no separate "email me a code" round trip, and no second email. Returns (url, otp)."""
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    repo.save_password_otp(email, otp, expires_minutes=settings.INVITE_CODE_HOURS * 60)
+    url = f"{settings.APP_URL.rstrip('/')}/set-password?email={quote(email)}&code={otp}"
+    return url, otp
 
 
 def _pg_name(resident: dict) -> str:
@@ -34,7 +41,7 @@ def send_resident_welcome_email(resident: dict) -> bool:
     if not email:
         return False
     pg_name = _pg_name(resident)
-    set_password_url = _set_password_url(email)
+    set_password_url, otp = _build_set_password_link(email)
     try:
         html = branded_email_html(
             heading=f"Welcome to {pg_name}!",
@@ -43,7 +50,8 @@ def send_resident_welcome_email(resident: dict) -> bool:
                 f"<b>Mobile number:</b> {resident.get('phone', '')}",
                 f"<b>Password:</b> {resident.get('phone', '')} (your mobile number -- change it after you sign in)",
                 "Use the Smart Group PGs app to view your rent, raise complaints, check the food menu, and more.",
-                "Tap the button below, enter the one-time code we'll email you, and set your own password.",
+                f"Tap the button below to set your own password. Your one-time code is <b>{otp}</b> "
+                f"(it's already filled in for you, valid for {settings.INVITE_CODE_HOURS} hours).",
             ],
             pg_name=pg_name,
             cta=("Set your password", set_password_url),
@@ -51,7 +59,7 @@ def send_resident_welcome_email(resident: dict) -> bool:
         get_email_provider().send_email(
             email, f"Welcome to {pg_name} -- your login is ready",
             f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} "
-            f"(change it after you sign in). Set your password here: {set_password_url}",
+            f"(change it after you sign in). Set your password here: {set_password_url} (code: {otp}).",
             body_html=html,
         )
         return True

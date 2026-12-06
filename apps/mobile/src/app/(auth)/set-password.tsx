@@ -12,10 +12,12 @@ import { IS_ADMIN_APP } from "@/lib/variant";
  * and anyone who forgot their password. Email -> 6-digit code -> new password.
  */
 export default function SetPassword() {
-  const params = useLocalSearchParams<{ email?: string }>();
+  const params = useLocalSearchParams<{ email?: string; code?: string }>();
   const [email, setEmail] = useState(params.email ?? "");
-  const [step, setStep] = useState<"email" | "code" | "done">("email");
-  const [code, setCode] = useState("");
+  // The welcome-email link already carries a real code, so it opens straight on this step --
+  // no extra "email me a code" tap and no second email.
+  const [step, setStep] = useState<"email" | "code" | "done">(params.email && params.code ? "code" : "email");
+  const [code, setCode] = useState(params.code ?? "");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [wait, setWait] = useState(0);

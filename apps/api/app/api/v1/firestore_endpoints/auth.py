@@ -112,6 +112,61 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
     return APIResponse(success=True, message="Password changed.", data={})
 
 
+class PasswordOtpRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetWithOtp(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=4, max_length=10)
+    new_password: str = Field(min_length=8)
+
+
+@router.post("/change-password/request-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def request_password_change_otp(payload: PasswordOtpRequest):
+    """First-time 'set your password' and 'forgot password' both land here. Answers the same way
+    whether or not the email has an account, so this screen can't be used to find out who lives
+    in the PG -- matching the Postgres path's request_password_change_otp."""
+    norm_email = payload.email.strip().lower()
+    wait = hit(f"fs-pwd-otp-request:{norm_email}", 1, 60)
+    if wait:
+        raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
+    user = repo.get_user_by_email(norm_email)
+    if user and user.get("is_active"):
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        repo.save_password_otp(norm_email, otp, expires_minutes=15)
+        get_email_provider().send_email(
+            norm_email, "Your Smart Group PGs verification code",
+            f"Your verification code is {otp}. It expires in 15 minutes.",
+        )
+    return APIResponse(success=True, message="If that email has an account, a code was sent.",
+                        data={"email": norm_email, "email_masked": mask_email(norm_email)})
+
+
+@router.post("/change-password/reset-with-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def reset_password_with_otp(payload: PasswordResetWithOtp):
+    norm_email = payload.email.strip().lower()
+    wait = hit(f"fs-pwd-otp-verify:{norm_email}", 5, 900)
+    if wait:
+        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
+    record = repo.get_password_otp(norm_email)
+    if not record or not secrets.compare_digest(str(record.get("otp") or ""), payload.otp):
+        raise AuthenticationError("Incorrect or expired code.")
+    try:
+        expires = datetime.fromisoformat(record["expires_at"]) if record.get("expires_at") else None
+    except ValueError:
+        expires = None
+    if not expires or datetime.now(timezone.utc) > expires:
+        repo.clear_password_otp(norm_email)
+        raise AuthenticationError("Incorrect or expired code.")
+    user = repo.get_user_by_email(norm_email)
+    if not user:
+        raise AuthenticationError("Incorrect or expired code.")
+    repo.set_user_password(user["id"], payload.new_password)
+    repo.clear_password_otp(norm_email)
+    return APIResponse(success=True, message="Password updated.", data={})
+
+
 @router.get("/resident/properties", status_code=status.HTTP_200_OK)
 def resident_join_properties():
     """Unauthenticated: which homes a prospective resident can pick on the Join screen."""

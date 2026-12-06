@@ -3,7 +3,7 @@ of document reads for its screen (no joins): residents, payments and beds carry 
 of the fields their list screens show (room number, resident name, ...).
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.core.security import get_password_hash, verify_password
@@ -74,6 +74,34 @@ def authenticate(identifier: str, password: str) -> Optional[dict]:
 
 def set_user_password(user_id: str, password: str) -> None:
     db().collection("users").document(user_id).update({"password_hash": get_password_hash(password)})
+
+
+def get_user_by_email(email: str) -> Optional[dict]:
+    idx = db().collection("login_index").document(email.strip().lower()).get()
+    if not idx.exists:
+        return None
+    return get_user(idx.to_dict()["user_id"])
+
+
+def save_password_otp(email: str, otp: str, expires_minutes: int) -> None:
+    """One PASSWORD_CHANGE-purpose code per email -- backs both the welcome-email invite link
+    (long expiry) and the ad-hoc forgot-password screen (short expiry); a new one overwrites
+    any unused prior code for that email, same as the Postgres path's OTPVerification table."""
+    norm = email.strip().lower()
+    now = datetime.now(timezone.utc)
+    db().collection("password_otps").document(norm).set({
+        "otp": otp, "created_at": now.isoformat(),
+        "expires_at": (now + timedelta(minutes=expires_minutes)).isoformat(),
+    })
+
+
+def get_password_otp(email: str) -> Optional[dict]:
+    snap = db().collection("password_otps").document(email.strip().lower()).get()
+    return snap.to_dict() if snap.exists else None
+
+
+def clear_password_otp(email: str) -> None:
+    db().collection("password_otps").document(email.strip().lower()).delete()
 
 
 # ---------------------------------------------------------------------------
