@@ -519,3 +519,183 @@ def seed_recent_scans(property_id: str, entries: list[dict]) -> None:
     for e in entries:
         served[e["meal"]] = served.get(e["meal"], 0) + 1
     _meal_day_ref(property_id, day).set({"served": served, "recent": entries})
+
+
+# ---------------------------------------------------------------------------
+# complaints
+# ---------------------------------------------------------------------------
+
+def create_complaint(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
+                      room_number: str, category: str, title: str, description: str,
+                      priority: str = "MEDIUM", photo_path: Optional[str] = None) -> dict:
+    cid = new_id()
+    doc = {
+        "company_id": company_id, "property_id": property_id, "resident_id": resident_id,
+        "resident_name": resident_name, "room_number": room_number, "category": category,
+        "title": title, "description": description, "priority": priority, "status": "OPEN",
+        "assigned_staff_id": None, "assigned_staff_name": None, "resolution_notes": None,
+        "photo_path": photo_path, "created_at": now_iso(),
+    }
+    db().collection("complaints").document(cid).set(doc)
+    doc["id"] = cid
+    return doc
+
+
+def list_complaints(company_id: str) -> list[dict]:
+    q = db().collection("complaints").where("company_id", "==", company_id)
+    out = [_with_id(d) for d in q.stream()]
+    out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+    return out
+
+
+def list_complaints_for_resident(resident_id: str) -> list[dict]:
+    q = db().collection("complaints").where("resident_id", "==", resident_id)
+    out = [_with_id(d) for d in q.stream()]
+    out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+    return out
+
+
+def get_complaint(complaint_id: str) -> Optional[dict]:
+    snap = db().collection("complaints").document(complaint_id).get()
+    return _with_id(snap) if snap.exists else None
+
+
+def assign_complaint(complaint_id: str, *, staff_id: str, staff_name: str) -> dict:
+    ref = db().collection("complaints").document(complaint_id)
+    ref.update({"assigned_staff_id": staff_id, "assigned_staff_name": staff_name, "status": "ASSIGNED"})
+    return _with_id(ref.get())
+
+
+def resolve_complaint(complaint_id: str, *, resolution_notes: str, status: str = "RESOLVED") -> dict:
+    ref = db().collection("complaints").document(complaint_id)
+    ref.update({"status": status, "resolution_notes": resolution_notes, "resolved_at": now_iso()})
+    return _with_id(ref.get())
+
+
+# ---------------------------------------------------------------------------
+# staff
+# ---------------------------------------------------------------------------
+
+def create_staff(*, company_id: str, property_id: Optional[str], name: str, role: str, phone: str,
+                  salary: float = 0, joining_date: Optional[str] = None) -> dict:
+    sid = new_id()
+    doc = {"company_id": company_id, "property_id": property_id, "name": name.strip(), "role": role,
+           "phone": phone, "salary": salary, "joining_date": joining_date, "is_active": True,
+           "created_at": now_iso()}
+    db().collection("staff").document(sid).set(doc)
+    doc["id"] = sid
+    return doc
+
+
+def list_staff(company_id: str) -> list[dict]:
+    q = db().collection("staff").where("company_id", "==", company_id)
+    return [_with_id(d) for d in q.stream()]
+
+
+def get_staff(staff_id: str) -> Optional[dict]:
+    snap = db().collection("staff").document(staff_id).get()
+    return _with_id(snap) if snap.exists else None
+
+
+def update_staff(staff_id: str, patch: dict) -> dict:
+    db().collection("staff").document(staff_id).update(patch)
+    return get_staff(staff_id)
+
+
+def deactivate_staff(staff_id: str) -> None:
+    db().collection("staff").document(staff_id).update({"is_active": False})
+
+
+# ---------------------------------------------------------------------------
+# announcements
+# ---------------------------------------------------------------------------
+
+def create_announcement(*, company_id: str, title: str, content: str, property_id: Optional[str] = None) -> dict:
+    aid = new_id()
+    doc = {"company_id": company_id, "property_id": property_id, "title": title, "content": content,
+           "is_active": True, "created_at": now_iso(), "updated_at": now_iso()}
+    db().collection("announcements").document(aid).set(doc)
+    doc["id"] = aid
+    return doc
+
+
+def list_announcements(company_id: str) -> list[dict]:
+    q = db().collection("announcements").where("company_id", "==", company_id)
+    out = [_with_id(d) for d in q.stream()]
+    out.sort(key=lambda a: a.get("created_at") or "", reverse=True)
+    return out
+
+
+def list_announcements_for_property(property_id: str) -> list[dict]:
+    """Residents see announcements aimed at their own property plus company-wide ones (property_id None)."""
+    prop = get_property(property_id)
+    if not prop:
+        return []
+    q = db().collection("announcements").where("company_id", "==", prop["company_id"]).where("is_active", "==", True)
+    out = [_with_id(d) for d in q.stream() if d.to_dict().get("property_id") in (None, property_id)]
+    out.sort(key=lambda a: a.get("created_at") or "", reverse=True)
+    return out
+
+
+def get_announcement(announcement_id: str) -> Optional[dict]:
+    snap = db().collection("announcements").document(announcement_id).get()
+    return _with_id(snap) if snap.exists else None
+
+
+def update_announcement(announcement_id: str, patch: dict) -> dict:
+    patch = {**patch, "updated_at": now_iso()}
+    db().collection("announcements").document(announcement_id).update(patch)
+    return get_announcement(announcement_id)
+
+
+def delete_announcement(announcement_id: str) -> None:
+    db().collection("announcements").document(announcement_id).delete()
+
+
+# ---------------------------------------------------------------------------
+# food menus
+# ---------------------------------------------------------------------------
+
+def create_food_menu(*, property_id: str, day_of_week: str, meal_type: str, dishes: list[str],
+                      start_time: Optional[str] = None, end_time: Optional[str] = None) -> dict:
+    mid = new_id()
+    doc = {"property_id": property_id, "day_of_week": day_of_week, "meal_type": meal_type,
+           "dishes": dishes, "start_time": start_time, "end_time": end_time, "is_active": True,
+           "has_image": False, "created_at": now_iso(), "updated_at": now_iso()}
+    db().collection("food_menus").document(mid).set(doc)
+    doc["id"] = mid
+    return doc
+
+
+def list_food_menu(property_id: str) -> list[dict]:
+    q = db().collection("food_menus").where("property_id", "==", property_id)
+    return [_with_id(d) for d in q.stream()]
+
+
+def get_food_menu_item(menu_id: str) -> Optional[dict]:
+    snap = db().collection("food_menus").document(menu_id).get()
+    return _with_id(snap) if snap.exists else None
+
+
+def update_food_menu_item(menu_id: str, patch: dict) -> dict:
+    patch = {**patch, "updated_at": now_iso()}
+    db().collection("food_menus").document(menu_id).update(patch)
+    return get_food_menu_item(menu_id)
+
+
+def delete_food_menu_item(menu_id: str) -> None:
+    db().collection("food_menus").document(menu_id).delete()
+
+
+# ---------------------------------------------------------------------------
+# company settings
+# ---------------------------------------------------------------------------
+
+def get_company(company_id: str) -> Optional[dict]:
+    snap = db().collection("companies").document(company_id).get()
+    return _with_id(snap) if snap.exists else None
+
+
+def update_company(company_id: str, patch: dict) -> dict:
+    db().collection("companies").document(company_id).update(patch)
+    return get_company(company_id)

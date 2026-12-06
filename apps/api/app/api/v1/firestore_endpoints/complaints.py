@@ -1,0 +1,51 @@
+"""DATA_BACKEND=firestore: owner-side complaints list, assign, resolve. Residents create/view their
+own complaints via /resident/complaints in resident_mobile.py."""
+from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel, Field
+
+from app.core.exceptions import NotFoundError
+from app.firestore_db import repo
+from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.schemas.common import APIResponse
+
+router = APIRouter()
+OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
+
+
+class AssignRequest(BaseModel):
+    assigned_staff_id: str
+
+
+class ResolveRequest(BaseModel):
+    resolution_notes: str = Field(min_length=3, max_length=1000)
+    status: str = "RESOLVED"
+
+
+def _own_complaint(complaint_id: str, current_user: FSUser) -> dict:
+    c = repo.get_complaint(complaint_id)
+    if not c or c.get("company_id") != current_user.company_id:
+        raise NotFoundError("Complaint not found.")
+    return c
+
+
+@router.get("", status_code=status.HTTP_200_OK)
+def list_complaints(page_size: int = 100, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    items = repo.list_complaints(current_user.company_id)[:page_size]
+    return APIResponse(success=True, message=f"{len(items)} complaints.", data=items)
+
+
+@router.post("/{complaint_id}/assign", status_code=status.HTTP_200_OK)
+def assign_complaint(complaint_id: str, payload: AssignRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_complaint(complaint_id, current_user)
+    staff = repo.get_staff(payload.assigned_staff_id)
+    if not staff or staff.get("company_id") != current_user.company_id:
+        raise NotFoundError("Staff member not found.")
+    c = repo.assign_complaint(complaint_id, staff_id=staff["id"], staff_name=staff["name"])
+    return APIResponse(success=True, message="Complaint assigned.", data=c)
+
+
+@router.post("/{complaint_id}/resolve", status_code=status.HTTP_200_OK)
+def resolve_complaint(complaint_id: str, payload: ResolveRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_complaint(complaint_id, current_user)
+    c = repo.resolve_complaint(complaint_id, resolution_notes=payload.resolution_notes, status=payload.status)
+    return APIResponse(success=True, message="Complaint resolved.", data=c)

@@ -3,44 +3,51 @@ from fastapi import APIRouter
 from app.core.config import settings
 
 from app.api.v1.endpoints import (
-    attendance,
-    complaints,
     expenses,
-    food_menus,
     health,
     invoices,
     leads,
     notices,
     public,
-    announcements,
     audit_logs,
     receipts,
-    settings as settings_ep,
-    staff,
     users,
 )
 
 FIRESTORE = settings.DATA_BACKEND.strip().lower() == "firestore"
 
 if FIRESTORE:
-    # No-cost demo path: auth, residents, payments, kitchen, beds, properties, reports and
-    # notifications are served from Firestore. Everything else below still expects Postgres and
-    # is left mounted for later (see app/firestore_db/__init__.py and CHANGES_SUMMARY follow-up).
-    from app.api.v1.firestore_endpoints import auth, beds, kitchen, misc, payments, resident_mobile, residents
+    # No-cost demo path: auth, residents, payments, kitchen, beds, properties, rooms, reports,
+    # notifications, complaints, staff, announcements, food menus, settings and attendance are
+    # served from Firestore. Leads, notices, expenses, invoices, receipts, audit logs and detailed
+    # user management still expect Postgres and are left mounted for later (see
+    # app/firestore_db/__init__.py and CHANGES_SUMMARY follow-up).
+    from app.api.v1.firestore_endpoints import (
+        attendance, auth, beds, complaints, food_menus, kitchen, misc, payments,
+        resident_mobile, residents, settings_ep, staff,
+    )
+    from app.api.v1.firestore_endpoints import announcements as announcements_module
     from app.api.v1.firestore_endpoints import rooms as rooms_module
 
     properties_router, reports_router, notifications_router = misc.properties_router, misc.reports_router, misc.notifications_router
     deposits_router = None  # the firestore residents router already serves /residents/{id}/deposit
     rooms_router, company_router = rooms_module.router, misc.company_router
+    announcements_router = announcements_module.router
 else:
-    from app.api.v1.endpoints import auth, beds, deposits, kitchen, notifications, payments, properties, reports, resident_mobile, residents
+    from app.api.v1.endpoints import (
+        attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,
+        payments, properties, reports, resident_mobile, residents, staff,
+    )
+    from app.api.v1.endpoints import announcements as announcements_module
     from app.api.v1.endpoints import company as company_module
     from app.api.v1.endpoints import rooms as rooms_module
+    from app.api.v1.endpoints import settings as settings_ep
 
     properties_router, reports_router, notifications_router, deposits_router = (
         properties.router, reports.router, notifications.router, deposits.router,
     )
     rooms_router, company_router = rooms_module.router, company_module.router
+    announcements_router = announcements_module.router
 
 v1_router = APIRouter()
 
@@ -61,8 +68,8 @@ v1_router.include_router(payments.router, prefix="/payments", tags=["Payments & 
 v1_router.include_router(receipts.router, prefix="/receipts", tags=["Receipts & Invoicing"])
 v1_router.include_router(complaints.router, prefix="/complaints", tags=["Complaints & Maintenance"])
 v1_router.include_router(expenses.router, prefix="/expenses", tags=["Expenses"])
-v1_router.include_router(announcements.router, prefix="/announcements", tags=["Announcements"])
-v1_router.include_router(announcements.router, prefix="/announcement", tags=["Announcements"])
+v1_router.include_router(announcements_router, prefix="/announcements", tags=["Announcements"])
+v1_router.include_router(announcements_router, prefix="/announcement", tags=["Announcements"])
 v1_router.include_router(kitchen.router, prefix="/kitchen", tags=["Kitchen & Meal Passes"])
 v1_router.include_router(food_menus.router, prefix="/food-menus", tags=["Food Menu"])
 v1_router.include_router(staff.router, prefix="/staff", tags=["Staff"])

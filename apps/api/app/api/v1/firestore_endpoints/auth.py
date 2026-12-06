@@ -90,6 +90,22 @@ def get_current_user_profile(current_user: FSUser = Depends(get_current_fs_user)
     return APIResponse(success=True, message="Current user.", data=_profile(doc))
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+@router.post("/change-password", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depends(get_current_fs_user)):
+    from app.core.security import verify_password
+
+    doc = repo.get_user(current_user.id)
+    if not doc or not verify_password(payload.current_password, doc["password_hash"]):
+        raise AuthenticationError("Current password is incorrect.")
+    repo.set_user_password(current_user.id, payload.new_password)
+    return APIResponse(success=True, message="Password changed.", data={})
+
+
 @router.get("/resident/properties", status_code=status.HTTP_200_OK)
 def resident_join_properties():
     """Unauthenticated: which homes a prospective resident can pick on the Join screen."""
