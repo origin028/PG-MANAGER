@@ -72,6 +72,22 @@ def authenticate(identifier: str, password: str) -> Optional[dict]:
     return user
 
 
+def sync_login_identifiers(user_id: str, *, email: Optional[str], phone: Optional[str]) -> None:
+    """Keep a login's email/phone (and the sign-in index) in step with its resident record."""
+    user = get_user(user_id)
+    if not user:
+        return
+    email = (email or "").strip().lower() or None
+    phone = (phone or "").strip() or None
+    for old, new in ((user.get("email"), email), (user.get("phone"), phone)):
+        if old and old != new:
+            idx = db().collection("login_index").document(old).get()
+            if idx.exists and (idx.to_dict() or {}).get("user_id") == user_id:
+                idx.reference.delete()
+    db().collection("users").document(user_id).update({"email": email, "phone": phone})
+    _index_user(user_id, {"email": email, "phone": phone, "username": user.get("username")})
+
+
 def set_user_password(user_id: str, password: str) -> None:
     db().collection("users").document(user_id).update({"password_hash": get_password_hash(password)})
 
@@ -121,6 +137,12 @@ def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: 
         "resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
         "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso(),
     })
+
+
+def list_kyc_document_types(resident_id: str) -> list[str]:
+    """Which ID photos exist, reading only the doc_type field (not the base64 image data)."""
+    q = db().collection("kyc_documents").where("resident_id", "==", resident_id).select(["doc_type"])
+    return sorted({snap.get("doc_type") for snap in q.stream() if snap.get("doc_type")})
 
 
 def get_kyc_document(resident_id: str, doc_type: str) -> Optional[dict]:
@@ -480,6 +502,10 @@ def list_payments_by_company(company_id: str, status: Optional[str] = None) -> l
     return [_with_id(d) for d in q.stream()]
 
 
+def update_payment(payment_id: str, patch: dict) -> None:
+    db().collection("payments").document(payment_id).update(patch)
+
+
 def admin_settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> dict:
     patch = {"status": "SUCCESS", "bank_reference": bank_reference, "notes": notes, "paid_at": now_iso()}
     db().collection("payments").document(payment_id).update(patch)
@@ -506,6 +532,10 @@ def homes_overview(company_id: str) -> dict:
     per-property document sets a single PG actually has, so this stays well inside the free tier."""
     props = list_properties(company_id)
     month_start = datetime.now(timezone.utc).strftime("%Y-%m")
+    open_by_property: dict[str, int] = {}
+    for c in list_complaints(company_id):
+        if c.get("status") in ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS"):
+            open_by_property[c.get("property_id")] = open_by_property.get(c.get("property_id"), 0) + 1
     homes = []
     for p in props:
         residents = list_residents(p["id"])
@@ -516,13 +546,16 @@ def homes_overview(company_id: str) -> dict:
         payments = list_payments(p["id"])
         collected = sum(pay["amount"] for pay in payments if pay.get("status") == "SUCCESS" and (pay.get("paid_at") or "") >= month_start)
         pending_amt = sum(pay["amount"] for pay in payments if pay.get("status") == "PENDING_VERIFICATION")
+        room_ids = {b["room_id"] for b in beds}
+        rooms_in_use = {b["room_id"] for b in occupied_beds}
         homes.append({
             "id": p["id"], "name": p["name"], "code": p["code"], "city": p.get("city"), "property_type": p.get("property_type"),
-            "rooms": len({b["room_id"] for b in beds}), "empty_rooms": 0, "beds": len(beds), "occupied_beds": len(occupied_beds),
+            "rooms": len(room_ids), "empty_rooms": len(room_ids - rooms_in_use), "beds": len(beds), "occupied_beds": len(occupied_beds),
             "free_beds": max(0, len(beds) - len(occupied_beds)),
             "occupancy_percent": round(len(occupied_beds) / len(beds) * 100, 1) if beds else None,
-            "residents": len(active), "on_notice": 0, "collected_this_month": collected, "rent_due": pending_amt,
-            "open_complaints": 0, "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
+            "residents": len(active), "on_notice": len([r for r in active if r.get("status") == "NOTICE_PERIOD"]),
+            "collected_this_month": collected, "rent_due": pending_amt,
+            "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
             "upi_to_confirm": len([pay for pay in payments if pay.get("status") == "PENDING_VERIFICATION"]),
         })
     total = lambda k: sum((h[k] or 0) for h in homes)  # noqa: E731
@@ -533,8 +566,8 @@ def homes_overview(company_id: str) -> dict:
             "homes": len(homes), "rooms": total("rooms"), "empty_rooms": total("empty_rooms"), "beds": t_beds,
             "occupied_beds": t_occ, "free_beds": max(0, t_beds - t_occ),
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
-            "on_notice": 0, "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
-            "open_complaints": 0, "signups_waiting": total("signups_waiting"), "kyc_to_verify": 0,
+            "on_notice": total("on_notice"), "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
+            "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"), "kyc_to_verify": 0,
             "access_paused": 0, "upi_to_confirm": total("upi_to_confirm"),
         },
         "capacity": None,

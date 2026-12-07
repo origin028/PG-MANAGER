@@ -4,7 +4,7 @@
       Creates a signing key pair. Keep the PRIVATE key in a password manager (never in git or on the
       server). Put the PUBLIC key in the server setting LICENSE_PUBLIC_KEY.
 
-  LICENSE_PRIVATE_KEY=... python scripts/license_keys.py issue --beds 250 --to "Origin Living" [--months 12]
+  LICENSE_PRIVATE_KEY=... python scripts/license_keys.py issue --beds 250 --to "Smart Group Living" [--months 12]
       Prints a licence key that allows up to 250 beds (all PGs together), optionally expiring.
 
   python scripts/license_keys.py check <key> --public <public key>

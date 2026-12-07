@@ -59,6 +59,28 @@ async function refresh(): Promise<boolean> {
   return true;
 }
 
+/** Seconds until this JWT expires (Infinity if it can't be read). */
+function secondsLeft(jwt: string): number {
+  try {
+    const part = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), "=")));
+    return typeof exp === "number" ? exp - Date.now() / 1000 : Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
+/** Swap an about-to-expire access token for a fresh one before using it, so requests never go
+ * out with a stale token (each of those is a 401 the browser logs in red, even though we recover). */
+export async function freshAccess(): Promise<string | null> {
+  const t = await store.get();
+  if (!t) return null;
+  if (secondsLeft(t.access) > 45) return t.access;
+  refreshing ??= refresh().finally(() => (refreshing = null));
+  if (!(await refreshing)) return null;
+  return (await store.get())?.access ?? null;
+}
+
 /** Set by the app shell: called when the server says this resident's app access is off. */
 export const onPortalOff: { current: null | (() => void) } = { current: null };
 
@@ -75,8 +97,8 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
     const headers = new Headers(rest.headers);
     if (json !== undefined) headers.set("Content-Type", "application/json");
     if (auth) {
-      const t = await store.get();
-      if (t) headers.set("Authorization", `Bearer ${t.access}`);
+      const access = await freshAccess();
+      if (access) headers.set("Authorization", `Bearer ${access}`);
     }
     return fetch(`${API_URL}/api/v1${path}`, { ...rest, headers, body: json !== undefined ? JSON.stringify(json) : rest.body });
   };

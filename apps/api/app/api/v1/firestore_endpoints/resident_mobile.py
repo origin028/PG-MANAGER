@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.firestore_db import repo
+from app.firestore_db import ops, repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
 
@@ -33,12 +33,14 @@ def _my_resident(user: FSUser) -> dict:
 @router.get("/dashboard", status_code=status.HTTP_200_OK)
 def get_dashboard(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
     r = _my_resident(current_user)
-    due = sum(p["amount"] for p in repo.list_payments_for_resident(r["id"]) if p.get("status") == "PENDING_VERIFICATION")
+    bills = ops.resident_open_bills(r, repo.list_payments_for_resident(r["id"]))
+    due = round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0) for b in bills if b["status"] != "PAID"), 2)
+    rent = next((b for b in bills if b["invoice_type"] == "RENT"), None)
     return APIResponse(success=True, message="Dashboard.", data={
         "resident_info": {"full_name": r.get("full_name")},
         "stay_details": {"property_name": r.get("property_name"), "room_number": r.get("room_number"),
                           "bed_number": r.get("bed_number"), "monthly_rent": r.get("monthly_rent", 0)},
-        "rent_summary": {"outstanding_dues": due, "rent_due_date": None, "current_rent_amount": r.get("monthly_rent", 0)},
+        "rent_summary": {"outstanding_dues": due, "rent_due_date": rent["due_date"] if rent and rent["status"] != "PAID" else None, "current_rent_amount": r.get("monthly_rent", 0)},
     })
 
 
@@ -50,6 +52,7 @@ def get_food_menu(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
         if not item.get("is_active", True):
             continue
         by_day.setdefault(item["day_of_week"], []).append({
+            "id": item["id"], "has_image": bool(item.get("has_image")),
             "meal_type": item["meal_type"], "dishes": item.get("dishes", []),
             "start_time": item.get("start_time"), "end_time": item.get("end_time"),
         })
@@ -79,22 +82,20 @@ def get_my_invoices(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))
     identified as "{resident_id}:{billing_month}" so /payments/upi/initiate can parse it back
     without a lookup table. Matches pay.tsx's Invoice shape and its "INV-YYYYMM..." regex."""
     r = _my_resident(current_user)
-    rent = float(r.get("monthly_rent") or 0)
-    if rent <= 0 or r.get("status") != "ACTIVE":
-        return APIResponse(success=True, message="Invoices.", data=[])
-    billing_month = datetime.now(timezone.utc).strftime("%Y-%m")
-    same_month = [p for p in repo.list_payments_for_resident(r["id"]) if p.get("billing_month") == billing_month]
-    paid = sum(p["amount"] for p in same_month if p.get("status") == "SUCCESS")
-    pending = any(p.get("status") == "PENDING_VERIFICATION" for p in same_month)
-    outstanding = max(0.0, rent - paid)
-    status_label = "PAID" if outstanding <= 0 else "PENDING_VERIFICATION" if pending else "UNPAID"
-    due_day = min(max(int(r.get("rent_due_day") or 5), 1), 28)
-    return APIResponse(success=True, message="Invoices.", data=[{
-        "id": f"{r['id']}:{billing_month}", "invoice_number": f"INV-{billing_month.replace('-', '')}-{r['id'][:6].upper()}",
-        "billing_month": billing_month, "amount": rent, "outstanding_balance": outstanding,
-        "due_date": f"{billing_month}-{due_day:02d}", "status": status_label,
-        "can_pay": outstanding > 0 and not pending,
-    }])
+    payments = repo.list_payments_for_resident(r["id"])
+    waiting = {(p.get("charge_id") or p.get("billing_month")) for p in payments if p.get("status") == "PENDING_VERIFICATION"}
+    out = []
+    for bill in ops.resident_open_bills(r, payments):
+        outstanding = max(0.0, round(float(bill["amount"]) - float(bill.get("paid_amount") or 0), 2))
+        key = bill["id"] if bill["id"].startswith("chg_") else bill["billing_month"]
+        pending = key in waiting
+        label = "PAID" if outstanding <= 0 else "PENDING_VERIFICATION" if pending else "UNPAID"
+        out.append({
+            "id": bill["id"], "invoice_number": bill["invoice_number"], "invoice_type": bill["invoice_type"],
+            "billing_month": bill["billing_month"], "amount": bill["amount"], "outstanding_balance": outstanding,
+            "due_date": bill["due_date"], "status": label, "can_pay": outstanding > 0 and not pending,
+        })
+    return APIResponse(success=True, message="Invoices.", data=out)
 
 
 @router.get("/payments", status_code=status.HTTP_200_OK)
@@ -105,7 +106,9 @@ def get_my_payments(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))
         "payment_mode": p.get("method"), "created_at": p.get("created_at"), "paid_at": p.get("paid_at"),
         "billing_month": p.get("billing_month"),
         "invoice_number": f"INV-{(p.get('billing_month') or '').replace('-', '')}-{r['id'][:6].upper()}" if p.get("billing_month") else None,
-        "transaction_reference": p.get("bank_reference"), "receipt_number": p.get("bank_reference"),
+        "transaction_reference": p.get("bank_reference"),
+        "receipt_id": p["id"] if p["status"] == "SUCCESS" else None,
+        "receipt_number": f"RCPT-{p['id'][:8].upper()}" if p["status"] == "SUCCESS" else None,
     } for p in repo.list_payments_for_resident(r["id"])]
     return APIResponse(success=True, message="Payments.", data=items)
 
@@ -125,6 +128,9 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
         resident_id=r["id"], resident_name=r.get("full_name", ""), room_number=r.get("room_number", ""),
         category=payload.category, title=payload.title, description=payload.description, photo_path=payload.photo_path,
     )
+    ops.notify_owners(c["company_id"], title=f"New complaint: {payload.title}",
+                      body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) reported: {payload.title}.",
+                      kind="COMPLAINT", link="/manage/complaints")
     return APIResponse(success=True, message="Complaint sent.", data=c)
 
 
@@ -233,6 +239,9 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
     repo.update_resident(r["id"], patch)
     for doc_type, content_type, content in photos:
         repo.save_kyc_document(r["id"], doc_type, content_type, content)
+    ops.notify_owners(r["company_id"], title=f"KYC to check: {r.get('full_name')}",
+                      body=f"{r.get('full_name')} uploaded their ID documents. Review and verify them.",
+                      kind="KYC_SUBMITTED", link=f"/manage/resident/{r['id']}")
 
     return APIResponse(success=True, message="Submitted for review.", data={})
 

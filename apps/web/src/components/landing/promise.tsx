@@ -1,29 +1,35 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { animate, useInView, useMotionValue, useTransform, motion } from "motion/react";
+import { animate, motion, useInView, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 
-/** The deposit promise, with the number counting up when it comes into view. */
+/** The deposit promise. The number counts up when it scrolls into view (instant for reduced motion). */
 export function DepositPromise() {
   const ref = useRef<HTMLDivElement>(null);
-  const inView = useInView(ref, { once: true, amount: 0.5 });
+  const reduce = useReducedMotion();
+  const inView = useInView(ref, { once: true, amount: 0.4 });
   const n = useMotionValue(0);
   const text = useTransform(n, (v) => `${Math.round(v)}%`);
 
   useEffect(() => {
     if (!inView) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const c = animate(n, 50, { duration: reduce ? 0 : 1.6, ease: [0.16, 1, 0.3, 1] });
+    const c = animate(n, 50, { duration: reduce ? 0 : 1.8, ease: [0.16, 1, 0.3, 1] });
     return () => c.stop();
-  }, [inView, n]);
+  }, [inView, n, reduce]);
 
   return (
-    <section className="px-3 py-3 md:px-6">
-      <div ref={ref} className="mx-auto max-w-7xl rounded-[44px] bg-bg-2 px-4 py-28 text-center md:py-40">
-        <motion.p className="text-[34vw] leading-[0.8] font-semibold tracking-[-0.07em] tabular-nums md:text-[300px]">{text}</motion.p>
-        <p className="mx-auto mt-10 max-w-[22ch] text-3xl leading-tight font-semibold tracking-[-0.03em] md:text-5xl">
-          of your deposit comes back. Always.
-        </p>
-        <p className="mx-auto mt-6 max-w-[40ch] text-lg text-ink-2">However long you stay. No conditions, no fine print.</p>
+    <section className="px-3 py-3 md:px-5">
+      <div ref={ref} className="relative mx-auto max-w-[1400px] overflow-hidden rounded-[40px] bg-leaf px-6 py-24 text-paper md:px-16 md:py-32">
+        <div className="relative grid items-end gap-10 md:grid-cols-[auto_1fr] md:gap-16">
+          <motion.p className="text-[38vw] leading-[0.8] font-semibold tracking-[-0.07em] tabular-nums md:text-[260px]" aria-label="50%">
+            {text}
+          </motion.p>
+          <div className="max-w-md pb-2 md:pb-6">
+            <p className="text-3xl leading-tight font-semibold tracking-[-0.03em] md:text-5xl">of your deposit comes back.</p>
+            <p className="mt-5 text-lg leading-relaxed text-paper/85">
+              When you move out, half your security deposit is refunded, however long you stayed. Only unpaid dues are adjusted.
+            </p>
+          </div>
+        </div>
       </div>
     </section>
   );

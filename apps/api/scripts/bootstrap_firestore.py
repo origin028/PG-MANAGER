@@ -21,9 +21,9 @@ def main() -> None:
         print(f"Owner already exists: {OWNER_EMAIL}")
         return
 
-    company = repo.create_company(name="Origin Living", code="ORIGIN", email=OWNER_EMAIL, phone="9999999999")
-    prop = repo.create_property(company_id=company["id"], name="Origin Living PG", code="ORIGIN-1", city="Bengaluru")
-    owner = repo.create_user(company_id=company["id"], role_name="SUPER_ADMIN", full_name="Origin",
+    company = repo.create_company(name="Smart Group Living", code="ORIGIN", email=OWNER_EMAIL, phone="9999999999")
+    prop = repo.create_property(company_id=company["id"], name="Smart Group Living PG", code="ORIGIN-1", city="Bengaluru")
+    owner = repo.create_user(company_id=company["id"], role_name="SUPER_ADMIN", full_name="Admin",
                               email=OWNER_EMAIL, phone="9999999999", password=OWNER_PASSWORD,
                               property_ids=[prop["id"]])
 

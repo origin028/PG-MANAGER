@@ -45,9 +45,9 @@ TIMES = {"BREAKFAST": ("07:30 AM", "09:30 AM"), "LUNCH": ("12:30 PM", "02:30 PM"
 
 HOMES = [
     # name, code, type, area, pincode, rooms: (floor, number, beds per room, rent per bed), share of beds filled
-    ("Origin Girls Residency", "OGR", "WOMEN_ONLY", "Koramangala", "560034", [(1, f"10{i}", 3, 8500) for i in range(1, 6)] + [(2, f"20{i}", 2, 10500) for i in range(1, 5)], 0.78),
-    ("Origin HSR Co-living", "OHSR", "CO_LIVING", "HSR Layout", "560102", [(1, f"1{i:02d}", 2, 9500) for i in range(1, 7)] + [(2, f"2{i:02d}", 1, 14500) for i in range(1, 5)], 0.69),
-    ("Origin Indiranagar", "OIND", "CO_LIVING", "Indiranagar", "560038", [(1, f"1{i:02d}", 2, 11000) for i in range(1, 6)], 0.5),
+    ("Smart Group Girls Residency", "OGR", "WOMEN_ONLY", "Koramangala", "560034", [(1, f"10{i}", 3, 8500) for i in range(1, 6)] + [(2, f"20{i}", 2, 10500) for i in range(1, 5)], 0.78),
+    ("Smart Group HSR Co-living", "OHSR", "CO_LIVING", "HSR Layout", "560102", [(1, f"1{i:02d}", 2, 9500) for i in range(1, 7)] + [(2, f"2{i:02d}", 1, 14500) for i in range(1, 5)], 0.69),
+    ("Smart Group Indiranagar", "OIND", "CO_LIVING", "Indiranagar", "560038", [(1, f"1{i:02d}", 2, 11000) for i in range(1, 6)], 0.5),
 ]
 FIRST = ["Aarav", "Ishita", "Rahul", "Sneha", "Vikram", "Diya", "Karan", "Neha", "Arjun", "Pooja", "Rohit", "Kavya", "Sameer", "Tanvi",
          "Nikhil", "Riya", "Aditya", "Meghna", "Varun", "Anjali", "Siddharth", "Nisha", "Harsh", "Shruti", "Yash", "Aditi", "Manav", "Simran"]

@@ -3,13 +3,14 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AppFooter, Button } from "@/components/ui";
+import { Brand } from "@/components/brand";
+import { Reveal } from "@/components/motion";
+import { Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoEntry } from "@/demo/demo-entry"; // DEMO-MODE
 import { useWide } from "@/lib/layout";
-import { color, radius, space, type } from "@/lib/theme";
+import { brandBlack, color, radius, space, type } from "@/lib/theme";
 
-const SMART_GROUP_PGS_LOGO = require("../../../assets/images/smart_group_pgs_logo.jpg");
 
 type GalleryPhoto = {
   source: ImageSource;
@@ -34,19 +35,6 @@ const GALLERY_GAP = 10;
 const SCROLL_SPEED_PX_PER_SEC = 36;
 const REPEATED_GALLERY_PHOTOS = [...PG_GALLERY_PHOTOS, ...PG_GALLERY_PHOTOS, ...PG_GALLERY_PHOTOS];
 
-function Brand() {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
-      <Image
-        source={SMART_GROUP_PGS_LOGO}
-        style={{ width: 52, height: 52, borderRadius: 12, borderWidth: 1, borderColor: color.line }}
-        contentFit="contain"
-        accessibilityLabel="Smart Group PGs logo"
-      />
-      <Text style={[type.label, { fontSize: 18, color: color.ink }]}>Smart Group PGs</Text>
-    </View>
-  );
-}
 
 function PgPropertyGallery({ height }: { height: number }) {
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
@@ -189,9 +177,7 @@ function PgPropertyGallery({ height }: { height: number }) {
             marginRight: GALLERY_GAP,
             borderRadius: radius.md + 4,
             overflow: "hidden",
-            backgroundColor: color.card,
-            borderWidth: 1,
-            borderColor: color.line,
+            backgroundColor: "#22231f",
           }}
         >
           <Image
@@ -221,23 +207,23 @@ export default function Welcome() {
   const [galleryHeight, setGalleryHeight] = useState(176);
 
   if (wide) {
-    // Desktop: photo gallery on the left, sign-in choices on the right.
+    // Desktop: the real property gallery runs through a full-height ink panel on the left;
+    // the two ways in sit on the right.
     return (
       <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
-        <View style={{ flex: 1.1, padding: space(6), justifyContent: "center" }}>
-          <View style={{ borderRadius: radius.lg + 12, overflow: "hidden", backgroundColor: color.cream, paddingVertical: space(6) }}>
-            <PgPropertyGallery height={300} />
+        <View style={{ flex: 1.15, padding: space(4) }}>
+          <View style={{ flex: 1, borderRadius: radius.lg + 8, overflow: "hidden", backgroundColor: brandBlack, justifyContent: "center" }}>
+            <PgPropertyGallery height={420} />
           </View>
         </View>
         <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: space(16) }}>
-          <View style={{ maxWidth: 440, width: "100%", gap: space(8) }}>
-            <Brand />
-            <View>
-              <Text style={{ fontSize: 64, lineHeight: 64, fontWeight: "700", letterSpacing: -2.6, color: color.ink }}>Live well.{"\n"}Pay once.</Text>
-              <Text style={[type.body, { color: color.ink3, marginTop: space(4), fontSize: 18, lineHeight: 26 }]}>Your rent, meals, complaints and room, all in one app.</Text>
-            </View>
-            <Actions />
-            <AppFooter />
+          <View style={{ maxWidth: 440, width: "100%", gap: space(9) }}>
+            <Reveal index={0}><Brand size={34} /></Reveal>
+            <Reveal index={1}>
+              <Text style={{ fontSize: 68, lineHeight: 68, fontWeight: "700", letterSpacing: -3, color: color.ink }}>Live well.{"\n"}Pay once.</Text>
+              <Text style={[type.body, { color: color.ink3, marginTop: space(5), fontSize: 18, lineHeight: 27 }]}>Your rent, meals, complaints and room, all in one app.</Text>
+            </Reveal>
+            <Reveal index={2}><Actions /></Reveal>
           </View>
         </View>
       </View>
@@ -245,25 +231,24 @@ export default function Welcome() {
   }
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: color.bg }}>
-      <View style={{ flex: 1, padding: space(5), gap: space(4) }}>
-        <Brand />
+      <View style={{ flex: 1, padding: space(5), gap: space(5) }}>
+        <Reveal index={0}><Brand size={28} /></Reveal>
         <View
-          style={{ flex: 1, minHeight: 140, justifyContent: "center", borderRadius: radius.lg + 8, overflow: "hidden", backgroundColor: color.cream }}
+          style={{ flex: 1, minHeight: 140, justifyContent: "center", borderRadius: radius.lg + 8, overflow: "hidden", backgroundColor: brandBlack }}
           onLayout={(e) => {
-            const h = Math.round(e.nativeEvent.layout.height - 16);
+            const h = Math.round(e.nativeEvent.layout.height - 24);
             if (h >= 124 && Math.abs(h - galleryHeight) > 4) {
-              setGalleryHeight(Math.min(260, h));
+              setGalleryHeight(Math.min(300, h));
             }
           }}
         >
           <PgPropertyGallery height={galleryHeight} />
         </View>
-        <View>
+        <Reveal index={1}>
           <Text style={[type.hero, { color: color.ink }]}>Live well.{"\n"}Pay once.</Text>
           <Text style={[type.body, { color: color.ink3, marginTop: space(2) }]}>Your rent, meals, complaints and room, in one app.</Text>
-        </View>
-        <Actions />
-        <AppFooter />
+        </Reveal>
+        <Reveal index={2}><Actions /></Reveal>
       </View>
     </SafeAreaView>
   );

@@ -166,7 +166,7 @@ function mutate(method: string, path: string, body: any) {
     return { receipt_number: `RCPT-DEMO-${Date.now().toString().slice(-6)}`, remaining_balance: 0 };
   }
   if (base === "/payments/upi/initiate") {
-    return { payment_id: newId(), upi_uri: "upi://pay?pa=demo@upi&pn=Origin%20Living&am=0", payee_vpa: "demo@upi", payee_name: "Origin Living", status: "PENDING" };
+    return { payment_id: newId(), upi_uri: "upi://pay?pa=demo@upi&pn=Smart%20Group%20PGs&am=0", payee_vpa: "demo@upi", payee_name: "Smart Group PGs", status: "PENDING" };
   }
   if (base === "/kitchen/scan") return { ok: true, status: "SERVED", resident_name: "Demo Resident", meal: "Lunch", message: "Meal served" };
   if (base === "/residents/onboard") return { ...create("/residents", { ...body, status: "ACTIVE" }), invite_sent: true };

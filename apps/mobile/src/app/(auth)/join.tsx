@@ -7,6 +7,8 @@ import { Body, Button, ErrorBox, Field, Screen, Segmented, Title } from "@/compo
 import { api } from "@/lib/api";
 import { color, space, type } from "@/lib/theme";
 
+const PHOTO = require("../../../assets/images/pg_property_01.jpg"); // building exterior
+
 type Home = { id: string; name: string; city?: string };
 
 const STEPS = ["About you", "Address", "Documents", "Verify"] as const;
@@ -67,7 +69,7 @@ export default function Join() {
 
   if (done) {
     return (
-      <Screen narrow>
+      <Screen narrow photo={PHOTO}>
         <View style={{ alignItems: "center", marginTop: space(20), gap: space(3) }}>
           <Clock size={56} color={color.ink} weight="light" />
           <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>You're in the queue</Text>
@@ -81,7 +83,7 @@ export default function Join() {
   }
 
   return (
-    <Screen narrow>
+    <Screen narrow photo={PHOTO}>
       <Pressable onPress={() => (step > 0 && step < 3 ? setStep(step - 1) : router.back())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>

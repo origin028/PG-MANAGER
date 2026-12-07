@@ -1,11 +1,15 @@
-/** Origin Living mark: a simple geometric "doorway" (single geometric shape, not an illustration). */
-export function Logo({ className = "" }: { className?: string }) {
+import Image from "next/image";
+import mark from "@/assets/logo-mark.png";
+
+/** Smart Group PGs lockup: the real logo mark (house + leaves) next to the name, set in the page type. */
+export function Logo({ className = "", size = "md" }: { className?: string; size?: "md" | "lg" }) {
+  const h = size === "lg" ? 52 : 24;
   return (
     <span className={`inline-flex items-center gap-2.5 ${className}`}>
-      <span aria-hidden className="relative grid size-7 place-items-end overflow-hidden rounded-[9px] bg-black">
-        <span className="mx-auto h-4 w-3 rounded-t-full bg-[#faf7f0]" />
+      <Image src={mark} alt="" aria-hidden height={h} width={Math.round((h * mark.width) / mark.height)} loading="eager" />
+      <span className={`${size === "lg" ? "text-4xl md:text-6xl tracking-[-0.045em]" : "text-[16px] tracking-[-0.02em]"} font-semibold whitespace-nowrap`}>
+        Smart Group <span className="text-leaf">PGs</span>
       </span>
-      <span className="text-[17px] font-semibold tracking-tight">Origin Living</span>
     </span>
   );
 }

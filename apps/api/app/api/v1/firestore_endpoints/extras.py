@@ -1,0 +1,346 @@
+"""DATA_BACKEND=firestore: the routes that used to 404 (or run Postgres code and 500) in this mode --
+owner billing ("Who owes", New bill), the Finance screen, the Alerts inbox and push-token
+registration, Leads, the website's "Book a visit" form and receipt PDFs. Data lives in
+app/firestore_db/ops.py."""
+import re
+from datetime import date
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
+from app.core.rate_limit import rate_limit
+from app.firestore_db import ops, repo
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.notifications import send_resident_welcome_email
+from app.schemas.common import APIResponse
+
+OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
+invoices_router = APIRouter()
+leads_router = APIRouter()
+public_router = APIRouter()
+receipts_router = APIRouter()
+
+
+def _own_property(property_id: str, current_user: FSUser) -> dict:
+    prop = repo.get_property(property_id)
+    if not prop or prop.get("company_id") != current_user.company_id:
+        raise NotFoundError("Property not found.")
+    return prop
+
+
+# ---------------------------------------------------------------------------
+# billing
+# ---------------------------------------------------------------------------
+
+class BillCreate(BaseModel):
+    property_id: str
+    resident_id: str
+    invoice_type: str = "RENT"
+    amount: float = Field(gt=0)
+    due_date: date
+    billing_month: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@invoices_router.get("", status_code=status.HTTP_200_OK)
+def list_invoices(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_property(property_id, current_user)
+    items = ops.property_invoices(property_id)
+    return APIResponse(success=True, message=f"{len(items)} bills.", data=items)
+
+
+@invoices_router.post("", status_code=status.HTTP_201_CREATED)
+def create_invoice(payload: BillCreate, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_property(payload.property_id, current_user)
+    resident = repo.get_resident(payload.resident_id)
+    if not resident or resident.get("property_id") != payload.property_id:
+        raise NotFoundError("Resident not found in this PG.")
+    kind = (payload.invoice_type or "RENT").strip().upper()
+    month = payload.billing_month or payload.due_date.isoformat()[:7]
+    if kind == "RENT" and month == ops.this_month():
+        raise BadRequestError("This month's rent is already billed automatically from their monthly rent. "
+                              "Pick another type (e.g. Electricity) for an extra charge.")
+    bill = ops.create_charge(company_id=current_user.company_id, resident=resident, invoice_type=kind,
+                             amount=payload.amount, due_date=payload.due_date.isoformat(), billing_month=month,
+                             notes=(payload.notes or "").strip() or None)
+    return APIResponse(success=True, message="Bill created.", data=bill)
+
+
+# ---------------------------------------------------------------------------
+# finance
+# ---------------------------------------------------------------------------
+
+def finance(month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), property_id: Optional[str] = Query(None),
+            months: int = Query(6, ge=3, le=12), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    if property_id:
+        _own_property(property_id, current_user)
+    data = ops.finance_report(current_user.company_id, property_id, month or ops.this_month(), months)
+    return APIResponse(success=True, message="Monthly finance.", data=data)
+
+
+# ---------------------------------------------------------------------------
+# alerts + push tokens
+# ---------------------------------------------------------------------------
+
+def _is_owner(u: FSUser) -> bool:
+    return u.role_name in OWNER_ROLES
+
+
+class DeviceTokenIn(BaseModel):
+    device_token: str = Field(min_length=1, max_length=255)
+    platform: str = Field(default="android", min_length=1, max_length=50)
+    device_name: Optional[str] = Field(default=None, max_length=100)
+
+
+def register_device_token(payload: DeviceTokenIn, current_user: FSUser = Depends(get_current_fs_user)):
+    data = ops.save_device_token(current_user.id, payload.device_token, payload.platform, payload.device_name)
+    return APIResponse(success=True, message="Device registered.", data=data)
+
+
+def list_notifications(unread_only: bool = Query(False), limit: int = Query(50, ge=1, le=100),
+                       current_user: FSUser = Depends(get_current_fs_user)):
+    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only)
+    return APIResponse(success=True, message=f"{len(items)} notifications.", data=items)
+
+
+def unread_count(current_user: FSUser = Depends(get_current_fs_user)):
+    n = ops.unread_count(current_user.company_id, current_user.id, _is_owner(current_user))
+    return APIResponse(success=True, message="Unread count.", data={"unread_count": n})
+
+
+def read_all(current_user: FSUser = Depends(get_current_fs_user)):
+    n = ops.mark_all_read(current_user.company_id, current_user.id, _is_owner(current_user))
+    return APIResponse(success=True, message=f"Marked {n} as read.", data={"updated": n})
+
+
+def read_one(notification_id: str, current_user: FSUser = Depends(get_current_fs_user)):
+    if not ops.mark_read(notification_id, current_user.company_id):
+        raise NotFoundError("Notification not found.")
+    return APIResponse(success=True, message="Marked as read.", data={"id": notification_id})
+
+
+def install_notifications(router: APIRouter) -> None:
+    """Replaces the placeholder unread-count on the shared notifications router."""
+    router.routes[:] = [r for r in router.routes if getattr(r, "path", "") != "/unread-count"]
+    router.add_api_route("/device-token", register_device_token, methods=["POST"])
+    router.add_api_route("", list_notifications, methods=["GET"])
+    router.add_api_route("/unread-count", unread_count, methods=["GET"])
+    router.add_api_route("/read-all", read_all, methods=["POST"])
+    router.add_api_route("/{notification_id}/read", read_one, methods=["PATCH"])
+
+
+# ---------------------------------------------------------------------------
+# leads
+# ---------------------------------------------------------------------------
+
+LEAD_STATUSES = {"NEW", "CONTACTED", "VISIT_SCHEDULED", "BOOKED", "LOST", "CONVERTED"}
+
+
+class LeadIn(BaseModel):
+    property_id: str
+    name: str = Field(min_length=1, max_length=150)
+    phone: str = Field(min_length=5, max_length=30)
+    email: Optional[str] = None
+    source: Optional[str] = "WALK_IN"
+    requirement: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class LeadPatch(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    status: Optional[str] = None
+    requirement: Optional[str] = None
+    notes: Optional[str] = None
+    visit_date: Optional[str] = None
+    follow_up_date: Optional[str] = None
+
+
+class LeadConvertIn(BaseModel):
+    room_id: Optional[str] = None
+    bed_id: Optional[str] = None
+    monthly_rent: Optional[float] = None
+    security_deposit: Optional[float] = None
+
+
+def _own_lead(lead_id: str, current_user: FSUser) -> dict:
+    lead = ops.get_lead(lead_id)
+    if not lead or lead.get("company_id") != current_user.company_id:
+        raise NotFoundError("Lead not found.")
+    return lead
+
+
+@leads_router.get("", status_code=status.HTTP_200_OK)
+def list_leads(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    items = [x for x in ops.list_leads(current_user.company_id) if not property_id or x["property_id"] == property_id]
+    return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
+
+
+@leads_router.post("", status_code=status.HTTP_201_CREATED)
+def create_lead(payload: LeadIn, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    prop = _own_property(payload.property_id, current_user)
+    lead = ops.create_lead(company_id=current_user.company_id, property_id=prop["id"], property_name=prop.get("name"),
+                           name=payload.name.strip(), phone=payload.phone.strip(), email=payload.email,
+                           source=(payload.source or "WALK_IN").upper(), requirement=payload.requirement, notes=payload.notes)
+    return APIResponse(success=True, message="Lead added.", data=lead)
+
+
+@leads_router.get("/{lead_id}", status_code=status.HTTP_200_OK)
+def get_lead(lead_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    return APIResponse(success=True, message="Lead.", data=_own_lead(lead_id, current_user))
+
+
+@leads_router.patch("/{lead_id}", status_code=status.HTTP_200_OK)
+def update_lead(lead_id: str, payload: LeadPatch, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_lead(lead_id, current_user)
+    patch = payload.model_dump(exclude_none=True)
+    if "status" in patch:
+        patch["status"] = patch["status"].upper()
+        if patch["status"] not in LEAD_STATUSES:
+            raise BadRequestError("Unknown lead status.")
+    return APIResponse(success=True, message="Lead updated.", data=ops.update_lead(lead_id, patch))
+
+
+@leads_router.delete("/{lead_id}", status_code=status.HTTP_200_OK)
+def delete_lead(lead_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _own_lead(lead_id, current_user)
+    ops.delete_lead(lead_id)
+    return APIResponse(success=True, message="Lead deleted.", data={"id": lead_id})
+
+
+@leads_router.post("/{lead_id}/convert", status_code=status.HTTP_200_OK)
+def convert_lead(lead_id: str, payload: LeadConvertIn, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    lead = _own_lead(lead_id, current_user)
+    if lead.get("status") in ("BOOKED", "CONVERTED") and lead.get("resident_id"):
+        raise BadRequestError("This lead is already a resident.")
+    prop = _own_property(lead["property_id"], current_user)
+    if payload.bed_id:
+        bed = repo.get_bed(payload.bed_id)
+        if not bed or bed.get("property_id") != prop["id"] or bed.get("status") != "AVAILABLE":
+            raise BadRequestError("That bed is no longer free. Pick another.")
+    doc = repo.onboard_resident(
+        company_id=current_user.company_id, property_id=prop["id"], property_name=prop.get("name", ""),
+        full_name=lead["name"], phone=re.sub(r"\D", "", lead["phone"])[-10:], email=lead.get("email"),
+        extra={"monthly_rent": payload.monthly_rent or 0, "security_deposit": payload.security_deposit or 0,
+               "check_in_date": date.today().isoformat(), "room_id": payload.room_id, "bed_id": payload.bed_id},
+    )
+    invite = send_resident_welcome_email(doc) if doc.get("email") else False
+    ops.update_lead(lead_id, {"status": "BOOKED", "resident_id": doc["id"]})
+    fresh = repo.get_resident(doc["id"]) or doc
+    return APIResponse(success=True, message="Resident created.", data={
+        "lead_id": lead_id, "resident_id": doc["id"], "user_id": fresh.get("user_id"), "status": "BOOKED",
+        "message": f"{lead['name']} is now a resident.", "invite_sent": invite,
+    })
+
+
+# ---------------------------------------------------------------------------
+# website "Book a visit"
+# ---------------------------------------------------------------------------
+
+class EnquiryIn(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    phone: str = Field(min_length=10, max_length=15)
+    property_id: str
+    message: Optional[str] = Field(default=None, max_length=500)
+    website: Optional[str] = Field(default=None, max_length=200)  # honeypot: humans leave it empty
+
+    @field_validator("phone")
+    @classmethod
+    def indian_mobile(cls, v: str) -> str:
+        digits = re.sub(r"\D", "", v)[-10:]
+        if not re.fullmatch(r"[6-9]\d{9}", digits):
+            raise ValueError("Enter a valid 10-digit mobile number.")
+        return digits
+
+
+@public_router.post("/enquiries", status_code=status.HTTP_201_CREATED,
+                    dependencies=[Depends(rate_limit("public-enquiry", 5, 3600))])
+def create_enquiry(payload: EnquiryIn):
+    if payload.website:
+        return APIResponse(success=True, message="Thanks. We will call you shortly.", data=None)
+    prop = repo.get_property(payload.property_id)
+    if not prop or prop.get("is_active") is False:
+        raise NotFoundError("Home not found.")
+    ops.create_lead(company_id=prop["company_id"], property_id=prop["id"], property_name=prop.get("name"),
+                    name=payload.name.strip(), phone=payload.phone, source="WEBSITE",
+                    requirement=(payload.message or "").strip() or None)
+    ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name.strip()}",
+                      body=f"{payload.name.strip()} ({payload.phone}) wants to visit {prop.get('name')}.",
+                      kind="LEAD", link="/manage/leads")
+    return APIResponse(success=True, message="Thanks. We will call you shortly.", data=None)
+
+
+# ---------------------------------------------------------------------------
+# receipts (one per settled payment; the receipt id is the payment id)
+# ---------------------------------------------------------------------------
+
+@receipts_router.get("/{receipt_id}/pdf", status_code=status.HTTP_200_OK)
+def receipt_pdf(receipt_id: str, current_user: FSUser = Depends(get_current_fs_user)):
+    from app.services.pdf_service import build_receipt_pdf
+
+    p = repo.get_payment(receipt_id)
+    if not p or p.get("status") != "SUCCESS" or p.get("company_id") != current_user.company_id:
+        raise NotFoundError("Receipt not found.")
+    if current_user.role_name == "RESIDENT":
+        me = repo.get_resident_by_user_id(current_user.id)
+        if not me or me["id"] != p.get("resident_id"):
+            raise PermissionDeniedError("You can only download your own receipts.")
+    elif current_user.role_name not in OWNER_ROLES:
+        raise PermissionDeniedError("Not allowed.")
+    prop = repo.get_property(p["property_id"]) or {}
+    number = f"RCPT-{receipt_id[:8].upper()}"
+    pdf = build_receipt_pdf(
+        receipt_number=number, amount=float(p["amount"]), payment_mode=p.get("method") or "OTHER",
+        payment_number=receipt_id[:8].upper(),
+        invoice_number=f"INV-{(p.get('billing_month') or '').replace('-', '')}-{(p.get('resident_id') or '')[:6].upper()}",
+        resident_name=p.get("resident_name") or "Resident", property_name=prop.get("name") or "PG",
+        issued_at=(p.get("paid_at") or p.get("created_at") or "")[:19].replace("T", " ") + " UTC",
+        transaction_ref=p.get("bank_reference"), billing_month=p.get("billing_month"),
+    )
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="receipt_{number}.pdf"'})
+
+
+# ---------------------------------------------------------------------------
+# CSV exports (Reports screen)
+# ---------------------------------------------------------------------------
+
+def _csv(rows: list[list], filename: str) -> Response:
+    import csv
+    import io
+
+    out = io.StringIO()
+    csv.writer(out).writerows(rows)
+    return Response(content=out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def export_payments(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    props = [_own_property(property_id, current_user)] if property_id else repo.list_properties(current_user.company_id)
+    rows = [["Payment Number", "Property", "Resident Name", "Room", "Amount (INR)", "Payment Mode", "Status",
+             "Month", "Paid Date", "Receipt Number", "Reference"]]
+    for prop in props:
+        for p in repo.list_payments(prop["id"], limit=5000):
+            ok = p.get("status") == "SUCCESS"
+            rows.append([p["id"][:8].upper(), prop.get("name", ""), p.get("resident_name") or "", p.get("room_number") or "",
+                         f"{float(p['amount']):.2f}", p.get("method") or "", p.get("status") or "", p.get("billing_month") or "",
+                         (p.get("paid_at") or "")[:19].replace("T", " "), f"RCPT-{p['id'][:8].upper()}" if ok else "",
+                         p.get("bank_reference") or ""])
+    return _csv(rows, "payments_report.csv")
+
+
+def export_occupancy(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    prop = _own_property(property_id, current_user)
+    by_bed = {r["bed_id"]: r for r in repo.list_residents(property_id, limit=2000)
+              if r.get("bed_id") and r.get("status") in ops.LIVE_STATUSES}
+    rows = [["Property", "Room Number", "Bed Number", "Bed Status", "Resident Name", "Resident Phone", "Check-in Date"]]
+    beds = sorted(repo.list_beds_by_property(property_id), key=lambda b: (str(b.get("room_number")), str(b.get("bed_number"))))
+    for b in beds:
+        r = by_bed.get(b["id"])
+        rows.append([prop.get("name", ""), b.get("room_number") or "", b.get("bed_number") or "",
+                     "OCCUPIED" if r else "AVAILABLE", (r or {}).get("full_name", ""), (r or {}).get("phone", ""),
+                     ((r or {}).get("check_in_date") or "")[:10]])
+    return _csv(rows, f"occupancy_{prop.get('code') or 'property'}.csv")

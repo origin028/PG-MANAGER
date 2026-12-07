@@ -91,7 +91,7 @@ def seed_demo_data(db: Session) -> None:
     if not prop:
         prop = Property(
             company_id=company.id,
-            name="Origin Grand PG",
+            name="Smart Group Grand PG",
             code="OG-01",
             property_type="MENS",
             address_line1="124, 1st Cross, Koramangala 5th Block",

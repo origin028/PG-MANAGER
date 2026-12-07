@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
-import { API_URL, tokenStore } from "./api";
+import { API_URL, freshAccess } from "./api";
 import { DEMO } from "@/demo"; // DEMO-MODE
 
 /**
@@ -11,8 +11,8 @@ import { DEMO } from "@/demo"; // DEMO-MODE
  */
 export async function downloadProtected(path: string, filename: string, mimeType: string) {
   if (DEMO) throw new Error("Downloads are not available in the demo."); // DEMO-MODE
-  const t = await tokenStore.get();
-  const headers: Record<string, string> = t ? { Authorization: `Bearer ${t.access}` } : {};
+  const access = await freshAccess();
+  const headers: Record<string, string> = access ? { Authorization: `Bearer ${access}` } : {};
   const url = `${API_URL}/api/v1${path}`;
   if (Platform.OS === "web") {
     const res = await fetch(url, { headers });

@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
+from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -40,17 +41,29 @@ def _staff_out(d: dict) -> dict:
     return {"id": d["id"], "name": d["name"], "username": d["username"], "phone": d["phone"], "is_active": d["is_active"]}
 
 
+def _own_pid(property_id: str, current_user: FSUser) -> str:
+    prop = repo.get_property(property_id)
+    if not prop or prop.get("company_id") != current_user.company_id:
+        raise NotFoundError("Property not found.")
+    return property_id
+
+
 @router.get("/settings", status_code=status.HTTP_200_OK)
-def get_kitchen_settings(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    s = repo.get_kitchen_settings(property_id)
+def get_kitchen_settings(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Without property_id (the owner's Kitchen screen) this is company-wide, like the Postgres
+    path: on if the kitchen is on in any of the owner's PGs."""
+    pids = [_own_pid(property_id, current_user)] if property_id else [p["id"] for p in repo.list_properties(current_user.company_id)]
+    enabled = any(repo.get_kitchen_settings(pid).get("enabled", False) for pid in pids)
     staff = repo.list_kitchen_staff(current_user.company_id)
     return APIResponse(success=True, message="Kitchen settings.",
-                        data={"enabled": s.get("enabled", False), "staff": [_staff_out(d) for d in staff]})
+                        data={"enabled": enabled, "staff": [_staff_out(d) for d in staff]})
 
 
 @router.put("/settings", status_code=status.HTTP_200_OK)
-def set_kitchen_settings(payload: KitchenToggle, property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    repo.set_kitchen_settings(property_id, payload.enabled)
+def set_kitchen_settings(payload: KitchenToggle, property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    pids = [_own_pid(property_id, current_user)] if property_id else [p["id"] for p in repo.list_properties(current_user.company_id)]
+    for pid in pids:
+        repo.set_kitchen_settings(pid, payload.enabled)
     return APIResponse(success=True, message="Kitchen settings updated.", data={})
 
 

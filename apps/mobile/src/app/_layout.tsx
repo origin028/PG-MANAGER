@@ -12,6 +12,9 @@ import { SessionProvider, useSession } from "@/lib/session";
 import { color } from "@/lib/theme";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
 import { IS_ADMIN_APP } from "@/lib/variant";
+import { installWebFx, WEB } from "@/lib/fx";
+
+installWebFx();
 
 /** Sends people to the right place: signed-out -> welcome, resident -> resident tabs, owner -> owner tabs. */
 function Gate() {
@@ -57,7 +60,7 @@ function Gate() {
     );
   }
   const stack = (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: "fade" }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: WEB ? "transparent" : color.bg }, animation: "fade" }}>
       <Stack.Screen name="new-complaint" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       <Stack.Screen name="approve/[id]" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
       <Stack.Screen name="meal-pass" options={{ presentation: "modal", animation: "slide_from_bottom" }} />

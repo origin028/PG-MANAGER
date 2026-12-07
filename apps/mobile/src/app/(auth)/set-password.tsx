@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import { color, space, type } from "@/lib/theme";
 import { IS_ADMIN_APP } from "@/lib/variant";
 
+const PHOTO = require("../../../assets/images/pg_property_10.jpg"); // elevator lobby
+
 /**
  * One screen for both: a new resident setting their first password (code from the welcome email)
  * and anyone who forgot their password. Email -> 6-digit code -> new password.
@@ -55,7 +57,7 @@ export default function SetPassword() {
   }
 
   return (
-    <Screen narrow>
+    <Screen narrow photo={PHOTO}>
       <Pressable onPress={() => (step === "code" ? setStep("email") : router.back())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>

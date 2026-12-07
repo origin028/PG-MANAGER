@@ -1,4 +1,3 @@
-import { Image } from "expo-image";
 import { router, usePathname } from "expo-router";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -6,9 +5,11 @@ import {
   Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
   Megaphone, QrCode, SignOut, User, Users, Wallet,
 } from "phosphor-react-native";
+import { Brand } from "@/components/brand";
 import { confirmAction } from "@/components/kit";
 import { useSession, type Role } from "@/lib/session";
 import { color, radius, space, type } from "@/lib/theme";
+import { fx } from "@/lib/fx";
 
 type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean };
 const OWNER: { group?: string; items: Item[] }[] = [
@@ -58,32 +59,18 @@ function isActive(path: string, it: Item) {
   return exact || (it.match ?? []).some((m) => path === m || path.startsWith(`${m}/`));
 }
 
-const ADMIN_LOGO = require("../../assets/images/smart_group_admin_logo.jpg");
-const RESIDENT_LOGO = require("../../assets/images/smart_group_pgs_logo.jpg");
-
 /** Desktop sidebar + content area. Used only on wide browser windows. */
 export function WebShell({ mode, children }: { mode: Role; children: ReactNode }) {
   const path = usePathname();
   const { me, signOut } = useSession();
   const nav = mode === "owner" ? OWNER : mode === "kitchen" ? KITCHEN : RESIDENT;
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
-  const brandLogo = mode === "owner" ? ADMIN_LOGO : RESIDENT_LOGO;
-  const brandTitle = mode === "owner" ? "Smart Group Admin" : "Smart Group PGs";
 
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
-      <View style={{ width: 264, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5), paddingHorizontal: space(6), paddingTop: space(7), paddingBottom: space(6) }}>
-          <Image
-            source={brandLogo}
-            style={{ width: 42, height: 42, borderRadius: 10, borderWidth: 1, borderColor: color.line }}
-            contentFit="contain"
-            accessibilityLabel={brandTitle}
-          />
-          <View style={{ flex: 1 }}>
-            <Text style={[type.label, { fontSize: 15, color: color.ink }]} numberOfLines={1}>{brandTitle}</Text>
-            <Text style={[type.small, { color: color.ink3 }]}>{role}</Text>
-          </View>
+    <View style={{ flex: 1, flexDirection: "row", backgroundColor: "transparent", padding: space(3), gap: space(3) }}>
+      <View {...fx("glass")} style={{ width: 256, backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line, overflow: "hidden" }}>
+        <View style={{ paddingHorizontal: space(5), paddingTop: space(7), paddingBottom: space(6) }}>
+          <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={17} sub={role} />
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space(3), paddingBottom: space(6) }}>
           {nav.map((g, gi) => (
@@ -93,10 +80,11 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
                 const on = !it.disabled && isActive(path, it);
                 const Icon = it.icon;
                 return (
-                  <Pressable key={it.href} disabled={it.disabled} onPress={() => router.push(it.href as never)} accessibilityRole="link"
-                    style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 42, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.ink : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
-                    <Icon size={20} color={it.disabled ? color.ink3 : on ? color.bg : color.ink} weight={on ? "fill" : "regular"} />
-                    <Text style={[type.label, { color: it.disabled ? color.ink3 : on ? color.bg : color.ink, fontWeight: on ? "600" : "500", flex: 1 }]}>{it.label}</Text>
+                  <Pressable {...fx("press")} key={it.href} disabled={it.disabled} onPress={() => router.push(it.href as never)} accessibilityRole="link"
+                    style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 42, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.accentSoft : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
+                    {on ? <View style={{ position: "absolute", left: -space(3), top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: color.accent }} /> : null}
+                    <Icon size={20} color={it.disabled ? color.ink3 : on ? color.accent : color.ink2} weight={on ? "fill" : "regular"} />
+                    <Text style={[type.label, { color: it.disabled ? color.ink3 : on ? color.ink : color.ink2, fontWeight: on ? "700" : "500", flex: 1 }]}>{it.label}</Text>
                     {it.disabled ? (
                       <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
                         <Text style={[type.small, { color: color.ink3, fontSize: 10, fontWeight: "700" }]}>Soon</Text>
@@ -121,7 +109,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
           </Pressable>
         </View>
       </View>
-      <View style={{ flex: 1 }}>{children}</View>
+      <View style={{ flex: 1, borderRadius: radius.lg, overflow: "hidden" }}>{children}</View>
     </View>
   );
 }

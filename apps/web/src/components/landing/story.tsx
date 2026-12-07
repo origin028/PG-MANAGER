@@ -1,20 +1,20 @@
 "use client";
 import Image from "next/image";
-import { Reveal } from "@/components/ui/reveal";
 import { useEffect, useRef, useState } from "react";
-import { IMG } from "@/lib/photos";
+import { Reveal } from "@/components/ui/reveal";
+import { PHOTO } from "@/lib/photos";
 
 const chapters = [
-  { time: "7:00", title: "Wake up in a bright, clean room.", img: IMG.roomHotel, alt: "A neat, bright bedroom" },
-  { time: "8:30", title: "Breakfast is already on.", img: IMG.thali, alt: "A home-style Indian thali" },
-  { time: "18:00", title: "Study with friends downstairs.", img: IMG.studying, alt: "Residents studying together" },
-  { time: "21:00", title: "Your fingerprint opens the door.", img: IMG.lock, alt: "A secure door lock" },
-  { time: "23:00", title: "Sleep easy.", img: IMG.roomGrey, alt: "A calm bedroom at night" },
+  { time: "7:00", title: "Wake up in a clean, bright room.", photo: PHOTO.twinRoom },
+  { time: "8:30", title: "Breakfast is already on the table.", photo: PHOTO.dining },
+  { time: "19:00", title: "Unwind in the lounge downstairs.", photo: PHOTO.lounge },
+  { time: "22:00", title: "Your fingerprint opens the door.", photo: PHOTO.foyer },
+  { time: "23:00", title: "Sleep easy.", photo: PHOTO.bedroom },
 ];
 
 /**
- * Scroll story. Desktop: the photo stays pinned while chapters scroll past, crossfading
- * to each chapter's photo. Mobile: each chapter carries its own photo inline.
+ * A day here, told in scroll. Desktop: the photo pins on the left and crossfades as each line
+ * reaches the middle of the screen. Phones: every line carries its own photo.
  */
 export function Story() {
   const [active, setActive] = useState(0);
@@ -32,42 +32,50 @@ export function Story() {
   }, []);
 
   return (
-    <section id="story" className="relative mt-28 scroll-mt-10 md:mt-40">
-      <div className="mx-auto max-w-6xl px-4">
-        <Reveal className=""><h2 className="max-w-[14ch] text-5xl leading-[0.95] font-semibold tracking-[-0.05em] md:text-7xl">A day at Origin.</h2></Reveal>
+    <section id="day" className="relative py-28 md:py-36">
+      <div className="mx-auto max-w-7xl px-5 md:px-8">
+        <Reveal>
+          <h2 className="max-w-[14ch] text-5xl leading-[0.95] font-semibold tracking-[-0.05em] md:text-7xl">A day at Smart Group.</h2>
+        </Reveal>
       </div>
-      <div className="mx-auto mt-12 grid max-w-6xl gap-10 px-4 md:grid-cols-2 md:gap-16">
-        <div className="sticky top-24 hidden h-[78vh] overflow-hidden rounded-[32px] bg-bg-2 md:block">
+      <div className="mx-auto mt-14 grid max-w-7xl gap-10 px-5 md:grid-cols-2 md:gap-16 md:px-8">
+        <div className="sticky top-[12vh] hidden h-[76vh] overflow-hidden rounded-[28px] bg-bg-2 md:block">
+          <div className="relative h-full w-full">
           {chapters.map((c, i) => (
             <Image
               key={c.time}
-              src={c.img(1100, 1400)}
-              alt={c.alt}
+              src={c.photo.src}
+              alt={c.photo.alt}
               fill
+              placeholder="blur"
               sizes="50vw"
               className={`object-cover transition-[opacity,transform] duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${i === active ? "scale-100 opacity-100" : "scale-[1.06] opacity-0"}`}
             />
           ))}
-          <div className="glass absolute bottom-5 left-5 rounded-full px-4 py-2 font-mono text-sm tabular-nums">{chapters[active].time}</div>
+          </div>
+          <div className="glass absolute bottom-5 left-5 rounded-full px-4 py-2 font-mono text-sm tabular-nums" aria-hidden>
+            {chapters[active].time}
+          </div>
         </div>
-        <div>
+        <ol>
           {chapters.map((c, i) => (
-            <div
-              key={c.title}
-              ref={(el) => { refs.current[i] = el; }}
-              data-i={i}
-              className="flex flex-col justify-center py-6 md:min-h-[78vh] md:py-0"
-            >
-              <div className="relative mb-6 aspect-[4/5] overflow-hidden rounded-[28px] md:hidden">
-                <Image src={c.img(800, 1000)} alt={c.alt} fill sizes="100vw" className="object-cover" />
+            <li key={c.time}>
+              <div
+                ref={(el) => { refs.current[i] = el; }}
+                data-i={i}
+                className="flex flex-col justify-center py-6 md:min-h-[62vh] md:py-0"
+              >
+                <div className="relative mb-6 aspect-[4/3] overflow-hidden rounded-[28px] bg-bg-2 md:hidden">
+                  <Image src={c.photo.src} alt={c.photo.alt} fill placeholder="blur" sizes="100vw" className="object-cover" />
+                </div>
+                <p className="font-mono text-sm text-ink-3 tabular-nums">{c.time}</p>
+                <p className={`mt-3 text-4xl leading-[1.04] font-semibold tracking-[-0.04em] transition-[color,transform] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] md:text-6xl ${i === active ? "text-ink md:translate-x-0" : "md:-translate-x-2 md:text-ink/20"}`}>
+                  {c.title}
+                </p>
               </div>
-              <p className="font-mono text-sm text-ink-3 tabular-nums">{c.time}</p>
-              <p className={`mt-3 text-4xl leading-[1.02] font-semibold tracking-[-0.04em] transition-colors duration-500 md:text-6xl ${i === active ? "text-black" : "md:text-black/20"}`}>
-                {c.title}
-              </p>
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
       </div>
     </section>
   );

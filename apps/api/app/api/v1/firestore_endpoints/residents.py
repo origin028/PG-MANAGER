@@ -42,6 +42,9 @@ class ResidentPatchRequest(BaseModel):
     email: Optional[str] = None
     monthly_rent: Optional[float] = None
     security_deposit: Optional[float] = None
+    # "Assign bed" / "Move bed": the handler validates the bed and frees the old one.
+    room_id: Optional[str] = None
+    bed_id: Optional[str] = None
 
 
 def _detail(doc: dict) -> ResidentDetailRead:
@@ -134,13 +137,32 @@ def list_pending_resident_approvals(property_id: str = Query(...), current_user:
 @router.get("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
 def get_resident_detail(resident_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     doc = _own_resident(resident_id, current_user)
-    return APIResponse(success=True, message="Resident.", data=_detail(doc))
+    detail = _detail(doc)
+    detail.kyc_documents = repo.list_kyc_document_types(resident_id)
+    return APIResponse(success=True, message="Resident.", data=detail)
 
 
 @router.patch("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
 def update_resident_details(resident_id: str, payload: ResidentPatchRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_resident(resident_id, current_user)
-    doc = repo.update_resident(resident_id, payload.model_dump(exclude_none=True))
+    current = _own_resident(resident_id, current_user)
+    patch = payload.model_dump(exclude_none=True)
+    for k in ("room_id", "bed_id"):
+        if k in patch:
+            patch[k] = str(patch[k])
+    new_bed = patch.get("bed_id")
+    if new_bed and new_bed != current.get("bed_id"):
+        bed = repo.get_bed(new_bed)
+        if not bed or bed.get("property_id") != current["property_id"] or bed.get("status") != "AVAILABLE":
+            raise BadRequestError("That bed is no longer free. Pick another.")
+        patch.update(room_id=bed["room_id"], room_number=bed.get("room_number"), bed_number=bed.get("bed_number"))
+        if current.get("bed_id"):
+            repo.set_bed_status(current["bed_id"], "AVAILABLE")
+        repo.set_bed_status(new_bed, "OCCUPIED")
+    if "email" in patch:
+        patch["email"] = patch["email"].strip().lower() or None
+    doc = repo.update_resident(resident_id, patch)
+    if current.get("user_id") and ("email" in patch or "phone" in patch):
+        repo.sync_login_identifiers(current["user_id"], email=doc.get("email"), phone=doc.get("phone"))
     return APIResponse(success=True, message="Resident updated.", data=_detail(doc))
 
 
@@ -267,7 +289,11 @@ def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: 
     doc = _own_resident(resident_id, current_user)
     if doc.get("status") == "CHECKED_OUT":
         raise BadRequestError("Resident has already been checked out.")
-    unpaid_dues = sum(p["amount"] for p in repo.list_payments_for_resident(resident_id) if p.get("status") == "PENDING_VERIFICATION")
+    from app.firestore_db import ops
+
+    unpaid_dues = round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0)
+                            for b in ops.resident_open_bills(doc, repo.list_payments_for_resident(resident_id))
+                            if b["status"] != "PAID"), 2)
     held = float(doc.get("security_deposit") or 0)
     refundable_share = held / 2
     total_deductions = unpaid_dues + payload.damage_charges

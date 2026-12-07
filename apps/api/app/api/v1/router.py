@@ -33,7 +33,14 @@ if FIRESTORE:
     deposits_router = None  # the firestore residents router already serves /residents/{id}/deposit
     rooms_router, company_router = rooms_module.router, misc.company_router
     announcements_router = announcements_module.router
-    invoices_router = misc.invoices_router  # Postgres-only invoices.router would 500 in this mode
+    from app.api.v1.firestore_endpoints import extras
+
+    invoices_router = extras.invoices_router
+    leads_router, public_router, receipts_router = extras.leads_router, extras.public_router, extras.receipts_router
+    reports_router.add_api_route("/finance", extras.finance, methods=["GET"])
+    reports_router.add_api_route("/payments/export", extras.export_payments, methods=["GET"])
+    reports_router.add_api_route("/occupancy/export", extras.export_occupancy, methods=["GET"])
+    extras.install_notifications(notifications_router)
 else:
     from app.api.v1.endpoints import (
         attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,
@@ -50,11 +57,12 @@ else:
     rooms_router, company_router = rooms_module.router, company_module.router
     announcements_router = announcements_module.router
     invoices_router = invoices.router
+    leads_router, public_router, receipts_router = leads.router, public.router, receipts.router
 
 v1_router = APIRouter()
 
 v1_router.include_router(health.router, tags=["Health"])
-v1_router.include_router(public.router, prefix="/public", tags=["Public website"])
+v1_router.include_router(public_router, prefix="/public", tags=["Public website"])
 v1_router.include_router(company_router, prefix="/company", tags=["Company & Bed Capacity"])
 v1_router.include_router(auth.router, prefix="/auth", tags=["Authentication & Session"])
 v1_router.include_router(resident_mobile.router, prefix="/resident", tags=["Resident Mobile App"])
@@ -67,7 +75,7 @@ if deposits_router is not None:
     v1_router.include_router(deposits_router, prefix="/residents", tags=["Security Deposit"])
 v1_router.include_router(invoices_router, prefix="/invoices", tags=["Invoices & Billing"])
 v1_router.include_router(payments.router, prefix="/payments", tags=["Payments & Ledger"])
-v1_router.include_router(receipts.router, prefix="/receipts", tags=["Receipts & Invoicing"])
+v1_router.include_router(receipts_router, prefix="/receipts", tags=["Receipts & Invoicing"])
 v1_router.include_router(complaints.router, prefix="/complaints", tags=["Complaints & Maintenance"])
 v1_router.include_router(expenses.router, prefix="/expenses", tags=["Expenses"])
 v1_router.include_router(announcements_router, prefix="/announcements", tags=["Announcements"])
@@ -75,7 +83,7 @@ v1_router.include_router(announcements_router, prefix="/announcement", tags=["An
 v1_router.include_router(kitchen.router, prefix="/kitchen", tags=["Kitchen & Meal Passes"])
 v1_router.include_router(food_menus.router, prefix="/food-menus", tags=["Food Menu"])
 v1_router.include_router(staff.router, prefix="/staff", tags=["Staff"])
-v1_router.include_router(leads.router, prefix="/leads", tags=["Leads & CRM"])
+v1_router.include_router(leads_router, prefix="/leads", tags=["Leads & CRM"])
 v1_router.include_router(notices.router, prefix="/notices", tags=["Notices & Broadcasts"])
 v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])
 v1_router.include_router(reports_router, prefix="/reports", tags=["Reports & Analytics"])

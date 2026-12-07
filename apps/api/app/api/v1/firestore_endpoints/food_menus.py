@@ -1,13 +1,14 @@
 """DATA_BACKEND=firestore: owner's weekly food menu editor (MenuEditor component). Photo upload
-per meal is out of scope for the demo path -- has_image always false."""
+per meal is stored inline on a Firestore document (base64, under the 1 MiB doc limit), the same
+way KYC photos are -- no Cloud Storage bucket, so it stays on the free Spark plan."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -76,3 +77,43 @@ def delete_food_menu_item(menu_id: str, current_user: FSUser = Depends(require_f
     _own_menu_item(menu_id, current_user)
     repo.delete_food_menu_item(menu_id)
     return APIResponse(success=True, message="Menu item deleted.", data={})
+
+
+@router.post("/{menu_id}/image", status_code=status.HTTP_200_OK)
+async def upload_menu_image(menu_id: str, photo: UploadFile = File(...),
+                            current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES, "KITCHEN"))):
+    import base64
+
+    _own_menu_item(menu_id, current_user)
+    content = await photo.read()
+    kind = (photo.content_type or "").lower()
+    if not content or not (content[:3] == b"\xff\xd8\xff" or content[:8] == b"\x89PNG\r\n\x1a\n"):
+        raise BadRequestError("Pick a JPG or PNG photo.")
+    if len(content) > repo.MAX_KYC_DOC_BYTES:
+        raise BadRequestError(f"That photo is too large ({len(content) // 1024} KB). Use one under 700 KB.")
+    from app.firestore_db.client import db
+
+    db().collection("meal_photos").document(menu_id).set({
+        "content_type": kind if kind in ("image/jpeg", "image/png") else "image/jpeg",
+        "data_b64": base64.b64encode(content).decode("ascii"), "uploaded_at": repo.now_iso(),
+    })
+    repo.update_food_menu_item(menu_id, {"has_image": True})
+    return APIResponse(success=True, message="Photo added.", data={"has_image": True})
+
+
+@router.get("/{menu_id}/image", status_code=status.HTTP_200_OK)
+def get_menu_image(menu_id: str, current_user: FSUser = Depends(get_current_fs_user)):
+    import base64
+
+    from app.firestore_db.client import db
+
+    item = repo.get_food_menu_item(menu_id)
+    prop = repo.get_property(item["property_id"]) if item else None
+    if not item or not prop or prop.get("company_id") != current_user.company_id:
+        raise NotFoundError("No photo for this meal.")
+    snap = db().collection("meal_photos").document(menu_id).get()
+    if not snap.exists:
+        raise NotFoundError("No photo for this meal.")
+    d = snap.to_dict()
+    return Response(content=base64.b64decode(d["data_b64"]), media_type=d.get("content_type") or "image/jpeg",
+                    headers={"Cache-Control": "private, max-age=3600"})

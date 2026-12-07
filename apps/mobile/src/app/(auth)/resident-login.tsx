@@ -1,16 +1,17 @@
-import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { ArrowLeft } from "phosphor-react-native";
+import { Brand } from "@/components/brand";
+import { Reveal } from "@/components/motion";
 import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoHint } from "@/demo/demo-entry"; // DEMO-MODE
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 
-const RESIDENT_LOGO = require("../../../assets/images/smart_group_pgs_logo.jpg");
+const PHOTO = require("../../../assets/images/pg_property_02.jpg"); // twin-sharing room
 
 /** Resident sign-in: mobile number -> 6-digit code sent to the registered email -> in. */
 export default function ResidentLogin() {
@@ -34,7 +35,13 @@ export default function ResidentLogin() {
       const d = await api<{ email_masked?: string }>("/auth/resident/login/otp/request", { method: "POST", json: { phone: digits }, auth: false });
       setSentTo(d.email_masked ?? "your email");
       setStep("otp");
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      // Servers without code sign-in (404) still accept the password: switch instead of dead-ending.
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        setStep("password");
+        setError("Sign-in by code is not available right now. Use your password instead.");
+      } else setError((e as Error).message);
+    } finally { setBusy(false); }
   }
 
   async function passwordLogin() {
@@ -54,19 +61,13 @@ export default function ResidentLogin() {
   }
 
   return (
-    <Screen narrow>
-      <Pressable onPress={() => (step === "otp" ? setStep("phone") : router.back())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+    <Screen narrow photo={PHOTO}>
+      <Pressable onPress={() => (step === "otp" ? setStep("phone") : router.back())} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5), marginTop: space(5) }}>
-        <Image
-          source={RESIDENT_LOGO}
-          style={{ width: 46, height: 46, borderRadius: 11, borderWidth: 1, borderColor: color.line }}
-          contentFit="contain"
-          accessibilityLabel="Smart Group PGs logo"
-        />
-        <Text style={[type.label, { fontSize: 16, color: color.ink }]}>Smart Group PGs</Text>
-      </View>
+      <Reveal index={0} style={{ marginTop: space(6) }}>
+        <Brand suffix="PGs" size={30} />
+      </Reveal>
       {step === "phone" ? (
         <>
           <Title sub="We'll send a 6-digit code to the email on your account.">Welcome back</Title>

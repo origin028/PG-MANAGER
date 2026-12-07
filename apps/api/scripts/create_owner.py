@@ -2,7 +2,7 @@
 
 Run once per deployment (e.g. in the Render shell) after `alembic upgrade head`:
 
-    python scripts/create_owner.py --company "Origin Living" --email owner@example.com \
+    python scripts/create_owner.py --company "Smart Group Living" --email owner@example.com \
         --phone 98XXXXXXXX --name "Owner Name" [--beds 250]
 
 The password is read from the OWNER_PASSWORD environment variable, or asked for interactively.

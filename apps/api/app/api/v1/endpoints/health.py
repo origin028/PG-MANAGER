@@ -10,11 +10,28 @@ from app.integrations.email import get_email_provider
 from app.schemas.common import APIResponse
 
 router = APIRouter()
+FIRESTORE = settings.DATA_BACKEND.strip().lower() == "firestore"
+
+
+def _firestore_health() -> dict:
+    # No Firestore read here on purpose: uptime pings would otherwise burn the free daily quota.
+    return {"status": "online", "database": "firestore", "schema_ready": True, "version": settings.VERSION,
+            "timestamp": datetime.now(timezone.utc).isoformat()}
+
+
+def _db():
+    """Postgres session only when Postgres is the data store (Firestore mode has no DATABASE_URL)."""
+    if FIRESTORE:
+        yield None
+    else:
+        yield from get_db()
 
 
 @router.get("/health", status_code=status.HTTP_200_OK)
-def health_check(db: Session = Depends(get_db)):
+def health_check(db: Session = Depends(_db)):
     """Health check endpoint evaluating PostgreSQL connectivity, schema readiness, and application status."""
+    if FIRESTORE:
+        return APIResponse(success=True, message="System health status.", data=_firestore_health())
     db_status = "healthy"
     alembic_rev = None
     users_table_exists = False
@@ -63,8 +80,10 @@ def liveness_check():
 
 
 @router.get("/health/ready", status_code=status.HTTP_200_OK)
-def readiness_check(db: Session = Depends(get_db)):
+def readiness_check(db: Session = Depends(_db)):
     """Readiness probe evaluating database connection pool availability for serving traffic."""
+    if FIRESTORE:
+        return {"status": "ready", "environment": settings.ENVIRONMENT, "timestamp": datetime.now(timezone.utc).isoformat()}
     try:
         db.execute(sa.text("SELECT 1"))
     except Exception as e:

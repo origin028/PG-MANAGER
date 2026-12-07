@@ -18,7 +18,8 @@ export default function RoomDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const room = useData<RoomD>(`/rooms/${id}`);
   const beds = useData<BedS[]>(`/beds/rooms/${id}/beds`);
-  const res = useData<{ items: Res[] }>(`/residents?status=ACTIVE&page_size=100`);
+  const pid = room.data?.property_id;
+  const res = useData<{ items: Res[] }>(pid ? `/residents?status=ACTIVE&page_size=100&property_id=${pid}` : null);
   const [panel, setPanel] = useState<null | "edit" | "add">(null);
   const [f, setF] = useState({ room_number: "", floor_number: "", room_type: "", rent: "", deposit: "" });
   const [addCount, setAddCount] = useState("1");

@@ -3,6 +3,7 @@
 are out of scope for the demo path: residents sign in with a password instead (also supported
 by /login below), which the join/approve flow already sets at approval time."""
 import secrets
+from typing import Optional
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -226,3 +227,66 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
     send_registration_received_email(resident)
     notify_admin_new_signup(resident)
     return APIResponse(success=True, message="Registered. Pending owner approval.", data={"resident_id": resident["id"]})
+
+
+class ResidentOtpRequest(BaseModel):
+    phone: str = Field(min_length=10, max_length=15)
+
+
+class ResidentOtpVerify(BaseModel):
+    phone: str = Field(min_length=10, max_length=15)
+    otp: str = Field(min_length=4, max_length=10)
+
+
+def _resident_user_by_phone(phone: str) -> Optional[dict]:
+    """The resident's login plus the email to send codes to. The owner can edit a resident's email
+    on the resident record after the login was made, so fall back to that address."""
+    user = repo.get_user_by_email(phone)  # login_index is keyed by email, phone and username alike
+    if not user or not user.get("is_active") or user.get("role_name") != "RESIDENT":
+        return None
+    if not user.get("email"):
+        resident = repo.get_resident_by_user_id(user["id"]) or {}
+        user = {**user, "email": resident.get("email")}
+    return user if user.get("email") else None
+
+
+@router.post("/resident/login/otp/request", status_code=status.HTTP_200_OK)
+def request_resident_login_otp(payload: ResidentOtpRequest):
+    """Resident sign-in without a password: a 6-digit code goes to the email on their account.
+    Answers the same way for unknown numbers, so it can't be used to find out who lives here."""
+    phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    wait = hit(f"fs-login-otp-request:{phone}", 1, 60)
+    if wait:
+        raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
+    user = _resident_user_by_phone(phone)
+    masked = None
+    if user:
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        repo.save_password_otp(f"login-{phone}", otp, expires_minutes=10)
+        get_email_provider().send_email(user["email"], "Your Smart Group PGs sign-in code",
+                                        f"Your sign-in code is {otp}. It expires in 10 minutes.")
+        masked = mask_email(user["email"])
+    return APIResponse(success=True, message="If that number has an account, a code was sent.",
+                        data={"email_masked": masked or "the email on your account"})
+
+
+@router.post("/resident/login/otp/verify", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
+def verify_resident_login_otp(payload: ResidentOtpVerify):
+    phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    wait = hit(f"fs-login-otp-verify:{phone}", 5, 900)
+    if wait:
+        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
+    key = f"login-{phone}"
+    record = repo.get_password_otp(key)
+    try:
+        expires = datetime.fromisoformat(record["expires_at"]) if record and record.get("expires_at") else None
+    except ValueError:
+        expires = None
+    if not record or not expires or datetime.now(timezone.utc) > expires \
+            or not secrets.compare_digest(str(record.get("otp") or ""), payload.otp.strip()):
+        raise AuthenticationError("Incorrect or expired code.")
+    user = _resident_user_by_phone(phone)
+    if not user:
+        raise AuthenticationError("Incorrect or expired code.")
+    repo.clear_password_otp(key)
+    return APIResponse(success=True, message="Signed in.", data=_tokens(user))

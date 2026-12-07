@@ -23,7 +23,7 @@ module.exports = {
     },
     android: {
       adaptiveIcon: {
-        backgroundColor: "#E6F4FE",
+        backgroundColor: "#FDFDFB",
         foregroundImage: "./assets/android-icon-foreground.png",
         backgroundImage: "./assets/android-icon-background.png",
         monochromeImage: "./assets/android-icon-monochrome.png",
@@ -55,10 +55,10 @@ module.exports = {
       "expo-font",
       ["expo-camera", { cameraPermission: "Scan resident meal passes and take photos of documents." }],
       "expo-sharing",
-      ["expo-notifications", { color: "#000000" }],
+      ["expo-notifications", { color: "#2f6b47" }],
     ],
     scheme: isAdmin ? "smartgroupadmin" : "originliving",
-    backgroundColor: "#fbf8f1",
+    backgroundColor: "#f5f5f1",
     extra: {
       router: { asyncRoutes: { web: true } },
       eas: { projectId: "cc633c91-cf8f-4fe1-bbd3-f5432117bdda" },

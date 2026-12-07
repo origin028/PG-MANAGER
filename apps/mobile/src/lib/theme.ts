@@ -1,12 +1,19 @@
-/** Smart Group PGs mobile design tokens: bright cream + pure black, same as the website. */
+import { setWebTheme } from "./fx";
+/**
+ * Smart Group PGs design tokens, shared with the website: neutral off-white + near-black ink,
+ * with ONE brand accent (the leaf green from the logo) for primary actions and the active state.
+ */
 const LIGHT = {
-  bg: "#fbf8f1",
-  card: "#ffffff",
-  cream: "#f2ede2",
-  ink: "#000000",
-  ink2: "#3d3a35",
-  ink3: "#7a756c",
-  line: "#e9e3d6",
+  bg: "#f5f5f1",
+  card: "#fdfdfb",
+  cream: "#ebebe5",
+  ink: "#121310",
+  ink2: "#3f413b",
+  ink3: "#62655d",
+  line: "#e0e0d8",
+  accent: "#2f6b47",
+  accentSoft: "#e3ede5",
+  onAccent: "#fdfdfb",
   ok: "#1f7a4d",
   okBg: "#e6f3ec",
   warn: "#9a5b00",
@@ -23,6 +30,9 @@ const DARK = {
   ink2: "#d8d3c8",
   ink3: "#938c7e",
   line: "#33302a",
+  accent: "#5fae7f",
+  accentSoft: "#1d3326",
+  onAccent: "#0f1a13",
   ok: "#3fae76",
   okBg: "#1b3328",
   warn: "#d59a3c",
@@ -38,6 +48,7 @@ export const color: typeof LIGHT = { ...LIGHT };
 
 export function setThemeMode(mode: "light" | "dark") {
   Object.assign(color, mode === "dark" ? DARK : LIGHT);
+  setWebTheme(mode);
 }
 
 /** Fixed regardless of theme — for the handful of branded "always-black" hero cards (rent
@@ -45,24 +56,24 @@ export function setThemeMode(mode: "light" | "dark") {
  * black-with-white-text in both themes, not invert like color.ink/color.bg do: their text
  * was written assuming a guaranteed-black background, so making the card itself theme-
  * reactive (as it used to be, via color.ink) silently broke contrast in dark mode. */
-export const brandBlack = "#000000";
-export const onBrandBlack = "#ffffff";
+export const brandBlack = "#121310";
+export const onBrandBlack = "#fdfdfb";
 
-/** Soft accent pairs [background, foreground] for icon tiles and highlights. Used sparingly next to the black/cream brand. */
+/** Soft accent pairs [background, foreground] for icon tiles and highlights. Used sparingly next to the ink/off-white brand; green is the brand leaf. */
 export const tint = {
-  green: ["#e3f4ea", "#1f7a4d"],
+  green: ["#e3ede5", "#2f6b47"],
   amber: ["#fcefd9", "#9a5b00"],
   rose: ["#fbe5e3", "#b3261e"],
   blue: ["#e4edfb", "#2457a6"],
   violet: ["#eee8fb", "#5b3fa8"],
   teal: ["#dff3f1", "#16756b"],
-  sand: ["#f2ede2", "#3d3a35"],
+  sand: ["#ebebe5", "#3f413b"],
 } as const;
 export type Tint = keyof typeof tint;
 
 /** Soft card shadow (iOS/web) + elevation (Android). */
 export const shadow = {
-  shadowColor: "#2b2418",
+  shadowColor: "#121310",
   shadowOpacity: 0.07,
   shadowRadius: 14,
   shadowOffset: { width: 0, height: 4 },

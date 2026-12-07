@@ -18,10 +18,15 @@ import {
   type TextInputProps,
   type ViewStyle,
 } from "react-native";
+import { Image, type ImageSource } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CONTENT_MAX, useWide } from "@/lib/layout";
 import { Springy } from "@/components/motion";
 import { brandBlack, color, radius, shadow, space, type } from "@/lib/theme";
+import { fx, WEB } from "@/lib/fx";
+
+/** On web the ambient backdrop shows through screens; phones keep the solid page colour. */
+const pageBg = () => (WEB ? "transparent" : color.bg);
 
 export const tap = () => {
   if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -35,6 +40,7 @@ export function Screen({
   padded = true,
   narrow = false,
   overlay,
+  photo,
 }: {
   children: ReactNode;
   onRefresh?: () => void;
@@ -45,15 +51,39 @@ export function Screen({
   narrow?: boolean;
   /** Floating things drawn above the scroll content (e.g. a "+" button). */
   overlay?: ReactNode;
+  /** Sign-in style screens: on desktop, a real property photo fills the left half beside the form. */
+  photo?: ImageSource;
 }) {
   const wide = useWide();
+  if (wide && photo) {
+    return (
+      <View style={{ flex: 1, flexDirection: "row", backgroundColor: pageBg() }}>
+        <View style={{ flex: 1.05, padding: space(4) }}>
+          <View {...fx("page")} style={{ flex: 1, borderRadius: radius.lg + 6, overflow: "hidden", backgroundColor: color.cream }}>
+            <View {...fx("parallax")} style={{ position: "absolute", top: "-8%", bottom: "-8%", left: 0, right: 0 }}>
+              <Image source={photo} style={{ flex: 1 }} contentFit="cover" transition={400} accessible={false} />
+            </View>
+            <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "45%", ...(WEB ? { backgroundImage: "linear-gradient(to top, rgba(18,19,16,.55), transparent)" } as object : null) }} />
+            <View {...fx("glass")} style={{ position: "absolute", left: space(6), bottom: space(6), right: space(6), maxWidth: 360, borderRadius: radius.md, padding: space(4), borderWidth: 1, borderColor: "rgba(255,255,255,.35)" }}>
+              <Text style={[type.label, { color: color.ink }]}>Smart Group PGs</Text>
+              <Text style={[type.small, { color: color.ink2, marginTop: 2 }]}>Real rooms, real residents. Everything for running your PGs in one place.</Text>
+            </View>
+          </View>
+        </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: space(14), paddingVertical: space(12) }} keyboardShouldPersistTaps="handled">
+          <View {...fx("page")} style={{ width: "100%", maxWidth: 440, alignSelf: "center" }}>{children}</View>
+        </ScrollView>
+        {overlay}
+      </View>
+    );
+  }
   const body = padded
     ? wide
       ? { width: "100%" as const, maxWidth: narrow ? 520 : CONTENT_MAX, alignSelf: "center" as const, paddingHorizontal: space(10), paddingTop: narrow ? space(16) : space(6), paddingBottom: space(16) }
       : { paddingHorizontal: space(5), paddingBottom: space(10) }
     : undefined;
   return (
-    <SafeAreaView style={[{ flex: 1, backgroundColor: color.bg }]} edges={["top"]}>
+    <SafeAreaView style={[{ flex: 1, backgroundColor: pageBg() }]} edges={["top"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         {scroll ? (
           <ScrollView
@@ -62,31 +92,16 @@ export function Screen({
             showsVerticalScrollIndicator={false}
             refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.ink} /> : undefined}
           >
-            {children}
+            <View {...fx("page")}>{children}</View>
           </ScrollView>
         ) : (
           <View style={[{ flex: 1 }, body]}>
             {children}
           </View>
         )}
-        {/* A fixed sibling below the scroll area, not the last line of scrollable content --
-         * at the bottom of a long screen it used to sit right at the scroll container's own
-         * edge, so it only became fully visible once you scrolled all the way down; most
-         * people never did, and reported it as "only half visible". This way it's always on screen. */}
-        <AppFooter />
       </KeyboardAvoidingView>
       {overlay}
     </SafeAreaView>
-  );
-}
-
-/** Software-vendor credit, distinct from the PG's own branding -- shown on every screen that
- * uses `Screen`, plus manually on the handful of screens that don't (welcome, kitchen home). */
-export function AppFooter() {
-  return (
-    <View style={{ paddingVertical: space(2), alignItems: "center" }}>
-      <Text style={[type.small, { color: color.ink3 }]}>Deployed by Origin</Text>
-    </View>
   );
 }
 
@@ -110,9 +125,11 @@ export function Body({ children, muted, style }: { children: ReactNode; muted?: 
 export function Card({ children, style, onPress, tone = "white" }: { children: ReactNode; style?: ViewStyle; onPress?: () => void; tone?: "white" | "cream" | "black" }) {
   const bg = tone === "black" ? brandBlack : tone === "cream" ? color.cream : color.card;
   const lift = tone === "white" ? shadow : null;
-  if (!onPress) return <View style={[s.card, lift, { backgroundColor: bg }, style]}>{children}</View>;
+  const edge = WEB && tone !== "black" ? { borderWidth: 1, borderColor: color.line } : null;
+  const fxs = tone === "black" ? "spot glow" : tone === "white" ? "glass spot ring" : "spot";
+  if (!onPress) return <View {...fx(fxs)} style={[s.card, lift, edge, { backgroundColor: bg }, style]}>{children}</View>;
   return (
-    <Springy onPress={() => { tap(); onPress(); }} scaleTo={0.975} style={[s.card, lift, { backgroundColor: bg }, style]}>
+    <Springy fx={`${fxs} lift`} onPress={() => { tap(); onPress(); }} scaleTo={0.975} style={[s.card, lift, edge, { backgroundColor: bg }, style]}>
       {children}
     </Springy>
   );
@@ -136,7 +153,7 @@ export function Button({
   style?: ViewStyle;
 }) {
   const v = {
-    primary: { bg: color.ink, fg: color.bg, border: color.ink },
+    primary: { bg: color.accent, fg: color.onAccent, border: color.accent },
     secondary: { bg: color.card, fg: color.ink, border: color.line },
     ghost: { bg: "transparent", fg: color.ink, border: "transparent" },
     danger: { bg: color.card, fg: color.bad, border: color.line },
@@ -144,6 +161,7 @@ export function Button({
   const off = disabled || loading;
   return (
     <Springy
+      fx={variant === "primary" ? "sheen" : "press"}
       disabled={off}
       onPress={() => { tap(); onPress(); }}
       style={[s.btn, { backgroundColor: v.bg, borderColor: v.border, opacity: off ? 0.5 : 1 }, style]}
@@ -158,13 +176,22 @@ export function Button({
   );
 }
 
-export function Field({ label, error, hint, ...p }: TextInputProps & { label: string; error?: string | null; hint?: string }) {
+export function Field({ label, error, hint, onFocus, onBlur, ...p }: TextInputProps & { label: string; error?: string | null; hint?: string }) {
+  const [focused, setFocused] = useState(false);
   return (
     <View style={{ marginBottom: space(4) }}>
       <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>{label}</Text>
       <TextInput
         placeholderTextColor={color.ink3}
-        style={[s.input, { borderColor: color.line, backgroundColor: color.card, color: color.ink }, error ? { borderColor: color.bad } : null, p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null]}
+        onFocus={(e) => { setFocused(true); onFocus?.(e); }}
+        onBlur={(e) => { setFocused(false); onBlur?.(e); }}
+        style={[
+          s.input,
+          { borderColor: color.line, backgroundColor: color.card, color: color.ink },
+          focused ? { borderColor: color.accent, borderWidth: 1.5, ...(Platform.OS === "web" ? { outlineStyle: "none", boxShadow: `0 0 0 4px ${color.accentSoft}` } as object : null) } : null,
+          error ? { borderColor: color.bad } : null,
+          p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null,
+        ]}
         {...p}
       />
       {error ? <Text style={[type.small, { color: color.bad, marginTop: space(1.5) }]}>{error}</Text> : hint ? <Text style={[type.small, { color: color.ink3, marginTop: space(1.5) }]}>{hint}</Text> : null}
@@ -209,7 +236,7 @@ export function Row({ label, value }: { label: string; value: ReactNode }) {
 
 export function Empty({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
-    <View style={{ alignItems: "center", paddingVertical: space(12), paddingHorizontal: space(5), gap: space(2), backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line }}>
+    <View {...fx("glass spot")} style={{ alignItems: "center", paddingVertical: space(12), paddingHorizontal: space(5), gap: space(2), backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line }}>
       {icon ? (
         <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: color.cream, alignItems: "center", justifyContent: "center", marginBottom: space(1) }}>
           {icon}
@@ -242,7 +269,7 @@ export function Skeleton({ h = 20, w = "100%", r = radius.sm, style }: { h?: num
     loop.start();
     return () => loop.stop();
   }, [o]);
-  return <Animated.View style={[{ height: h, width: w, borderRadius: r, backgroundColor: color.cream, opacity: o }, style]} />;
+  return <Animated.View {...fx("shimmer")} style={[{ height: h, width: w, borderRadius: r, backgroundColor: color.cream, opacity: o }, style]} />;
 }
 
 export function LoadingCards({ n = 3 }: { n?: number }) {
@@ -259,7 +286,7 @@ export function Segmented<T extends string>({ value, options, onChange }: { valu
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} style={[s.chip, { borderColor: color.line, backgroundColor: color.card }, on && { backgroundColor: color.ink, borderColor: color.ink }]}>
+          <Pressable {...fx("press")} key={o.value} onPress={() => { tap(); onChange(o.value); }} style={[s.chip, { borderColor: color.line, backgroundColor: color.card }, on && { backgroundColor: color.ink, borderColor: color.ink }]}>
             <Text style={[type.label, { color: on ? color.bg : color.ink }]}>{o.label}</Text>
           </Pressable>
         );

@@ -94,6 +94,11 @@ def send_registration_received_email(resident: dict) -> None:
 
 def notify_admin_new_signup(resident: dict) -> None:
     """A prospective resident just self-registered and is waiting for approval."""
+    from app.firestore_db import ops
+
+    ops.notify_owners(resident.get("company_id", ""), title=f"New sign-up at {_pg_name(resident)}",
+                      body=f"{resident.get('full_name', 'Someone')} ({resident.get('phone', '')}) wants to join. Review and approve.",
+                      kind="NEW_SIGNUP", link="/manage/approvals")
     admin_email = _admin_email(resident.get("company_id", ""))
     if not admin_email:
         return

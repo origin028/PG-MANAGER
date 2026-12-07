@@ -9,6 +9,7 @@ import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, StyleS
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CheckCircle, Plus, WarningCircle, X } from "phosphor-react-native";
 import { color, radius, shadow, space, tint, type, type Tint } from "@/lib/theme";
+import { fx } from "@/lib/fx";
 
 const ND = Platform.OS !== "web"; // native driver isn't available on web
 
@@ -60,7 +61,9 @@ export function CountUp({ value, format = (n) => String(Math.round(n)), style, m
 }
 
 /** Pressable that springs down when touched and back when released. */
-export function Springy({ children, onPress, onLongPress, style, scaleTo = 0.96, disabled, accessibilityLabel, accessibilityRole = "button" }: {
+export function Springy({ children, onPress, onLongPress, style, scaleTo = 0.96, disabled, accessibilityLabel, accessibilityRole = "button", fx: effects }: {
+  /** Web-only hover effects for the visible surface, see lib/fx.ts. */
+  fx?: string;
   children: ReactNode; onPress?: () => void; onLongPress?: () => void; style?: StyleProp<ViewStyle>; scaleTo?: number; disabled?: boolean;
   accessibilityLabel?: string; accessibilityRole?: "button" | "link" | "tab";
 }) {
@@ -72,7 +75,7 @@ export function Springy({ children, onPress, onLongPress, style, scaleTo = 0.96,
   return (
     <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled} onPressIn={() => to(scaleTo)} onPressOut={() => to(1)}
       accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: !!disabled }} style={outer}>
-      <Animated.View style={[inner, flex != null ? { flexGrow: 1 } : null, { transform: [{ scale: s }] }]}>{children}</Animated.View>
+      <Animated.View {...(effects ? fx(effects) : {})} style={[inner, flex != null ? { flexGrow: 1 } : null, { transform: [{ scale: s }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }

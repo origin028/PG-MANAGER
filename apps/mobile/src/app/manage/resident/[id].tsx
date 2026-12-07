@@ -45,6 +45,8 @@ type Detail = {
   portal_reason?: string | null;
   kyc_days_left?: number | null;
   kyc_submitted?: boolean;
+  /** ID photos actually on file; older servers omit it and we probe every type instead. */
+  kyc_documents?: string[] | null;
 };
 
 type Deposit = {
@@ -348,9 +350,9 @@ export default function ResidentDetail() {
                 }
               />
               <Divider />
-              <Row label="ID proof type" value={d.id_proof_type ? nice(d.id_proof_type) : "Aadhaar Card"} />
+              <Row label="ID proof type" value={d.id_proof_type ? nice(d.id_proof_type) : "—"} />
               <Divider />
-              <Row label="ID proof number" value={d.id_proof_number_masked || "On file"} />
+              <Row label="ID proof number" value={d.id_proof_number_masked || "—"} />
             </Card>
 
             <H2>Security deposit</H2>
@@ -414,9 +416,9 @@ export default function ResidentDetail() {
                 </View>
               </View>
               <Divider />
-              <Row label="Document type" value={d.id_proof_type ? nice(d.id_proof_type) : "Aadhaar Card"} />
+              <Row label="Document type" value={d.id_proof_type ? nice(d.id_proof_type) : "—"} />
               <Divider />
-              <Row label="Document number" value={d.id_proof_number_masked || "XXXX-XXXX-3408"} />
+              <Row label="Document number" value={d.id_proof_number_masked || "—"} />
               {d.verified_at ? (
                 <>
                   <Divider />
@@ -431,10 +433,17 @@ export default function ResidentDetail() {
               </Body>
             ) : null}
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space(3) }}>
-              {DOCS.map(([doc, label]) => <KycDoc key={doc} residentId={d.id} doc={doc} label={label} onMissing={onMissing} />)}
-            </ScrollView>
-            {missingDocs === DOCS.length ? <Body muted style={{ marginTop: space(2) }}>No document photos uploaded yet.</Body> : null}
+            {(() => {
+              const docs = d.kyc_documents ? DOCS.filter(([doc]) => d.kyc_documents!.includes(doc)) : DOCS;
+              return (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space(3) }}>
+                    {docs.map(([doc, label]) => <KycDoc key={doc} residentId={d.id} doc={doc} label={label} onMissing={onMissing} />)}
+                  </ScrollView>
+                  {docs.length === 0 || missingDocs >= docs.length ? <Body muted style={{ marginTop: space(2) }}>No document photos uploaded yet.</Body> : null}
+                </>
+              );
+            })()}
 
             {d.kyc_status !== "VERIFIED" ? (
               <View style={{ gap: space(2), marginTop: space(3) }}>

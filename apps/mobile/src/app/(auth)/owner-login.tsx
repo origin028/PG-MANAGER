@@ -1,8 +1,9 @@
-import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text } from "react-native";
 import { ArrowLeft } from "phosphor-react-native";
+import { Brand } from "@/components/brand";
+import { Reveal } from "@/components/motion";
 import { Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -10,7 +11,7 @@ import { DemoHint } from "@/demo/demo-entry"; // DEMO-MODE
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 
-const ADMIN_LOGO = require("../../../assets/images/smart_group_admin_logo.jpg");
+const PHOTO = require("../../../assets/images/pg_property_06.jpg"); // reception lobby
 
 export default function OwnerLogin() {
   const { signInWithTokens } = useSession();
@@ -31,20 +32,14 @@ export default function OwnerLogin() {
   }
 
   return (
-    <Screen narrow>
-      <Pressable onPress={() => router.back()} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+    <Screen narrow photo={PHOTO}>
+      <Pressable onPress={() => router.back()} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2.5), marginTop: space(5) }}>
-        <Image
-          source={ADMIN_LOGO}
-          style={{ width: 46, height: 46, borderRadius: 11, borderWidth: 1, borderColor: color.line }}
-          contentFit="contain"
-          accessibilityLabel="Smart Group Admin logo"
-        />
-        <Text style={[type.label, { fontSize: 16, color: color.ink }]}>Smart Group Admin</Text>
-      </View>
-      <Title sub="Owners and kitchen staff sign in here.">Staff login</Title>
+      <Reveal index={0} style={{ marginTop: space(6) }}>
+        <Brand suffix="Admin" size={30} />
+      </Reveal>
+      <Reveal index={1}><Title sub="Owners and kitchen staff sign in here.">Staff login</Title></Reveal>
       {DEMO && <DemoHint login="admin" password="admin" onUse={() => { setEmail("admin"); setPassword("admin"); }} />}{/* DEMO-MODE */}
       <Field label="Email or mobile" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" />
       <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" textContentType="password" onSubmitEditing={submit} />

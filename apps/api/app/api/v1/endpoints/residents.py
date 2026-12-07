@@ -111,6 +111,10 @@ def _build_resident_detail(resident: Resident, db: Session) -> ResidentDetailRea
     detail.kyc_due_at = resident.kyc_due_at if resident.kyc_status != "VERIFIED" else None
     detail.kyc_days_left = portal_service.days_left(resident)
     detail.kyc_submitted = portal_service.kyc_submitted(resident)
+    detail.kyc_documents = [
+        kind for kind in ("aadhaar_front", "aadhaar_back", "pan_card", "passport", "resident_selfie")
+        if getattr(resident, f"{kind}_path", None)
+    ]
     return detail
 
 router = APIRouter()

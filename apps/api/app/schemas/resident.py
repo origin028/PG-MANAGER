@@ -109,6 +109,9 @@ class ResidentDetailRead(BaseModel):
     kyc_due_at: Optional[datetime] = None
     kyc_days_left: Optional[int] = None
     kyc_submitted: bool = False  # set when the owner adds a resident: was the "set your password" email sent?
+    # Which ID photos are actually on file (e.g. ["aadhaar_front", "aadhaar_back"]), so the owner
+    # screen fetches only those instead of probing all five and logging 404s for the rest.
+    kyc_documents: Optional[list[str]] = None
     id: uuid.UUID
     user_id: Optional[uuid.UUID] = None
     full_name: Optional[str] = None
