@@ -118,10 +118,15 @@ def list_pending_resident_approvals(property_id: str = Query(...), current_user:
     _own_property(property_id, current_user)
     items = repo.list_pending_approvals(property_id)
     out = [{
-        "id": d["id"], "full_name": d.get("full_name"), "phone": d.get("phone"), "email": d.get("email"),
+        # "resident_id" (not "id") -- the owner app's Approvals card uses this to open
+        # /approve/[id]; leaving it unset pushed an id-less route the router couldn't match,
+        # so every tap landed on "Unmatched Route" and broke navigation from there on.
+        "resident_id": d["id"], "full_name": d.get("full_name"), "phone": d.get("phone"), "email": d.get("email"),
         "property_id": d.get("property_id"), "property_name": d.get("property_name"),
         "occupation": d.get("occupation"), "date_of_birth": d.get("date_of_birth"),
-        "emergency_contact": d.get("emergency_contact_name"),
+        "emergency_contact": d.get("emergency_contact_name"), "registered_at": d.get("created_at"),
+        "house_flat_no": d.get("house_flat_no"), "street": d.get("street"), "landmark": d.get("landmark"),
+        "city": d.get("city"), "state": d.get("state"),
     } for d in items]
     return APIResponse(success=True, message=f"{len(out)} pending.", data=out)
 

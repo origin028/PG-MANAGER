@@ -1,13 +1,17 @@
-"""DATA_BACKEND=firestore: the owner's "pending to settle" list and "mark as paid" action.
-UPI auto-detection, Razorpay, receipts/CSV export and the resident-side pay screen are out of
-scope for the demo path (see CHANGES_SUMMARY follow-up) — the owner can still record and settle
-payments directly, which is what "mark the payment as done" needs."""
+"""DATA_BACKEND=firestore: the owner's "pending to settle" list and "mark as paid" action, plus
+the resident app's UPI pay flow (initiate a payment, come back from the UPI app, owner settles).
+Bank-side auto-verification, Razorpay and receipts/CSV export are out of scope for the demo path
+(see CHANGES_SUMMARY follow-up) — the owner confirms receipt by eye and settles manually, which
+is what "mark the payment as done" needs."""
+import re
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import NotFoundError
+from app.core.config import settings
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse, PaginatedData
@@ -25,6 +29,19 @@ class ManualPaymentRequest(BaseModel):
     resident_id: str
     amount: float = Field(gt=0)
     notes: Optional[str] = None
+
+
+class UpiInitiateRequest(BaseModel):
+    invoice_id: str
+    idempotency_key: Optional[str] = None
+
+
+def _parse_invoice_id(invoice_id: str) -> tuple[str, str]:
+    """Reverses the "{resident_id}:{billing_month}" id /resident/invoices hands out."""
+    resident_id, _, billing_month = invoice_id.partition(":")
+    if not resident_id or not re.fullmatch(r"\d{4}-\d{2}", billing_month):
+        raise BadRequestError("Invalid invoice.")
+    return resident_id, billing_month
 
 
 def _out(p: dict) -> dict:
@@ -86,6 +103,44 @@ def record_manual_payment(payload: ManualPaymentRequest, current_user: FSUser = 
         amount=payload.amount, notes=payload.notes,
     )
     return APIResponse(success=True, message="Payment recorded as paid.", data=_out(p))
+
+
+@router.post("/upi/initiate", status_code=status.HTTP_201_CREATED)
+def initiate_upi_rent_payment(payload: UpiInitiateRequest, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    resident = repo.get_resident_by_user_id(current_user.id)
+    if not resident:
+        raise NotFoundError("Resident profile not found for this account.")
+    resident_id, billing_month = _parse_invoice_id(payload.invoice_id)
+    if resident_id != resident["id"]:
+        raise NotFoundError("Invoice not found.")
+    amount = float(resident.get("monthly_rent") or 0)
+    if amount <= 0:
+        raise BadRequestError("No rent is due.")
+    # Re-show an already-initiated payment for this month instead of creating a duplicate on a
+    # repeat tap (e.g. the resident backs out of their UPI app and taps "Pay" again).
+    existing = [p for p in repo.list_payments_for_resident(resident["id"])
+                if p.get("billing_month") == billing_month and p.get("status") in ("PENDING_VERIFICATION", "SUCCESS")]
+    p = existing[0] if existing else repo.create_payment(
+        company_id=resident["company_id"], property_id=resident["property_id"], resident_id=resident["id"],
+        resident_name=resident.get("full_name"), room_number=resident.get("room_number"),
+        amount=amount, method="UPI", status="PENDING_VERIFICATION", billing_month=billing_month,
+    )
+    vpa = (settings.UPI_MERCHANT_VPA or settings.UPI_PAYEE_VPA).strip()
+    name = (settings.UPI_MERCHANT_NAME or settings.UPI_PAYEE_NAME).strip()
+    note = f"Rent {billing_month}"
+    upi_uri = f"upi://pay?pa={quote(vpa)}&pn={quote(name)}&am={p['amount']:.2f}&cu=INR&tn={quote(note)}"
+    return APIResponse(success=True, message="UPI payment initiated.", data={
+        "payment_id": p["id"], "amount": p["amount"], "payee_vpa": vpa, "payee_name": name, "upi_uri": upi_uri,
+    })
+
+
+@router.post("/upi/{payment_id}/return", status_code=status.HTTP_200_OK)
+def return_from_upi_app(payment_id: str, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    resident = repo.get_resident_by_user_id(current_user.id)
+    p = repo.get_payment(payment_id)
+    if not p or not resident or p.get("resident_id") != resident["id"]:
+        raise NotFoundError("Payment not found.")
+    return APIResponse(success=True, message="Recorded.", data=_out(p))
 
 
 @router.post("/upi/{payment_id}/admin-settle", status_code=status.HTTP_200_OK)

@@ -2,6 +2,7 @@
 (owner-onboarded, or self-registered and approved) sees a working dashboard, not a broken one.
 The rotating meal-pass QR is out of scope for the demo path (see CHANGES_SUMMARY follow-up) --
 meal-pass only reports whether the kitchen module is on."""
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request, status
@@ -73,15 +74,38 @@ def get_portal_status(current_user: FSUser = Depends(require_fs_roles("RESIDENT"
 
 @router.get("/invoices", status_code=status.HTTP_200_OK)
 def get_my_invoices(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
-    return APIResponse(success=True, message="Invoices.", data=[])
+    """Synthesizes this month's rent invoice from the resident's monthly_rent -- there's no
+    separate invoices collection in this demo path, so the "invoice" is just this month's rent,
+    identified as "{resident_id}:{billing_month}" so /payments/upi/initiate can parse it back
+    without a lookup table. Matches pay.tsx's Invoice shape and its "INV-YYYYMM..." regex."""
+    r = _my_resident(current_user)
+    rent = float(r.get("monthly_rent") or 0)
+    if rent <= 0 or r.get("status") != "ACTIVE":
+        return APIResponse(success=True, message="Invoices.", data=[])
+    billing_month = datetime.now(timezone.utc).strftime("%Y-%m")
+    same_month = [p for p in repo.list_payments_for_resident(r["id"]) if p.get("billing_month") == billing_month]
+    paid = sum(p["amount"] for p in same_month if p.get("status") == "SUCCESS")
+    pending = any(p.get("status") == "PENDING_VERIFICATION" for p in same_month)
+    outstanding = max(0.0, rent - paid)
+    status_label = "PAID" if outstanding <= 0 else "PENDING_VERIFICATION" if pending else "UNPAID"
+    due_day = min(max(int(r.get("rent_due_day") or 5), 1), 28)
+    return APIResponse(success=True, message="Invoices.", data=[{
+        "id": f"{r['id']}:{billing_month}", "invoice_number": f"INV-{billing_month.replace('-', '')}-{r['id'][:6].upper()}",
+        "billing_month": billing_month, "amount": rent, "outstanding_balance": outstanding,
+        "due_date": f"{billing_month}-{due_day:02d}", "status": status_label,
+        "can_pay": outstanding > 0 and not pending,
+    }])
 
 
 @router.get("/payments", status_code=status.HTTP_200_OK)
 def get_my_payments(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
     r = _my_resident(current_user)
     items = [{
-        "id": p["id"], "amount": p["amount"], "status": p["status"], "method": p.get("method"),
-        "created_at": p.get("created_at"), "paid_at": p.get("paid_at"), "billing_month": p.get("billing_month"),
+        "id": p["id"], "payment_number": p["id"][:8].upper(), "amount": p["amount"], "status": p["status"],
+        "payment_mode": p.get("method"), "created_at": p.get("created_at"), "paid_at": p.get("paid_at"),
+        "billing_month": p.get("billing_month"),
+        "invoice_number": f"INV-{(p.get('billing_month') or '').replace('-', '')}-{r['id'][:6].upper()}" if p.get("billing_month") else None,
+        "transaction_reference": p.get("bank_reference"), "receipt_number": p.get("bank_reference"),
     } for p in repo.list_payments_for_resident(r["id"])]
     return APIResponse(success=True, message="Payments.", data=items)
 

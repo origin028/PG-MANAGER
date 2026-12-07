@@ -1,7 +1,7 @@
 import { Image, type ImageSource } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
-import { AccessibilityInfo, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { AccessibilityInfo, Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppFooter, Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -54,6 +54,7 @@ function PgPropertyGallery({ height }: { height: number }) {
   const interactingRef = useRef(false);
   const initializedRef = useRef(false);
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastWriteRef = useRef(0);
   const [focused, setFocused] = useState(true);
   const [reduceMotion, setReduceMotion] = useState(false);
 
@@ -107,7 +108,14 @@ function PgPropertyGallery({ height }: { height: number }) {
           if (next >= cycleWidth * 2) next -= cycleWidth;
           else if (next < cycleWidth) next += cycleWidth;
           offsetRef.current = next;
-          scrollRef.current.scrollTo({ x: next, animated: false });
+          // The time math above still runs every frame (cheap), but on web the actual
+          // scrollTo DOM write forces a layout/paint -- at this crawl speed (36px/sec) nothing
+          // looks different writing it 20x/sec instead of 60x/sec, and it's 3x less main-thread
+          // work on the very first screen every visitor loads, before they've even signed in.
+          if (Platform.OS !== "web" || now - lastWriteRef.current >= 50) {
+            lastWriteRef.current = now;
+            scrollRef.current.scrollTo({ x: next, animated: false });
+          }
         }
       } else {
         lastTime = now;

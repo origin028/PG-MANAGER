@@ -132,7 +132,11 @@ def request_password_change_otp(payload: PasswordOtpRequest):
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     user = repo.get_user_by_email(norm_email)
-    if user and user.get("is_active"):
+    # Owner/manager/staff/kitchen accounts are provisioned directly in the database and must
+    # never be reachable through this self-service flow -- only residents sign themselves up,
+    # so only residents may set/reset a password this way. Staying silent (same generic
+    # response either way) keeps this screen from revealing who has which kind of account.
+    if user and user.get("is_active") and user.get("role_name") == "RESIDENT":
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(norm_email, otp, expires_minutes=15)
         get_email_provider().send_email(
@@ -160,7 +164,7 @@ def reset_password_with_otp(payload: PasswordResetWithOtp):
         repo.clear_password_otp(norm_email)
         raise AuthenticationError("Incorrect or expired code.")
     user = repo.get_user_by_email(norm_email)
-    if not user:
+    if not user or user.get("role_name") != "RESIDENT":
         raise AuthenticationError("Incorrect or expired code.")
     repo.set_user_password(user["id"], payload.new_password)
     repo.clear_password_otp(norm_email)

@@ -63,14 +63,17 @@ export function Screen({
             refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.ink} /> : undefined}
           >
             {children}
-            <AppFooter />
           </ScrollView>
         ) : (
           <View style={[{ flex: 1 }, body]}>
             {children}
-            <AppFooter />
           </View>
         )}
+        {/* A fixed sibling below the scroll area, not the last line of scrollable content --
+         * at the bottom of a long screen it used to sit right at the scroll container's own
+         * edge, so it only became fully visible once you scrolled all the way down; most
+         * people never did, and reported it as "only half visible". This way it's always on screen. */}
+        <AppFooter />
       </KeyboardAvoidingView>
       {overlay}
     </SafeAreaView>
@@ -81,7 +84,7 @@ export function Screen({
  * uses `Screen`, plus manually on the handful of screens that don't (welcome, kitchen home). */
 export function AppFooter() {
   return (
-    <View style={{ marginTop: space(8), alignItems: "center" }}>
+    <View style={{ paddingVertical: space(2), alignItems: "center" }}>
       <Text style={[type.small, { color: color.ink3 }]}>Deployed by Origin</Text>
     </View>
   );
