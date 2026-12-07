@@ -166,10 +166,87 @@ function mutate(method: string, path: string, body: any) {
     return { receipt_number: `RCPT-DEMO-${Date.now().toString().slice(-6)}`, remaining_balance: 0 };
   }
   if (base === "/payments/upi/initiate") {
-    return { payment_id: newId(), upi_uri: "upi://pay?pa=demo@upi&pn=Smart%20Group%20PGs&am=0", payee_vpa: "demo@upi", payee_name: "Smart Group PGs", status: "PENDING" };
+    const txnRef = `TXN${Date.now().toString(36).toUpperCase()}`;
+    return {
+      payment_id: newId(),
+      payment_number: `PAY-UPI-DEMO-${Date.now().toString().slice(-6)}`,
+      transaction_ref: txnRef,
+      amount: 8000,
+      currency: "INR",
+      upi_uri: `upi://pay?pa=vyapar.178604511536%40hdfcbank&pn=SMART%20GROUP%20PG%20S&am=8000.00&cu=INR&tr=${txnRef}`,
+      payee_vpa: "vyapar.178604511536@hdfcbank",
+      payee_name: "SMART GROUP PG S",
+      status: "PENDING",
+    };
+  }
+  if (base === "/payments/upi/response") {
+    const st = String(body?.status ?? "").toUpperCase();
+    return {
+      payment_id: body?.payment_id ?? newId(),
+      status: st === "FAILURE" || st === "FAILED" ? "FAILED" : st === "CANCELLED" ? "CANCELLED" : "PENDING_VERIFICATION",
+      is_settled: false,
+    };
   }
   if (base === "/kitchen/scan") return { ok: true, status: "SERVED", resident_name: "Demo Resident", meal: "Lunch", message: "Meal served" };
   if (base === "/residents/onboard") return { ...create("/residents", { ...body, status: "ACTIVE" }), invite_sent: true };
+  if (method === "POST" && base === "/rooms") {
+    const id = newId();
+    const roomNo = String(body?.room_number ?? "101").trim().toUpperCase();
+    const count = Number(body?.bed_count ?? 2);
+    const rent = Number(body?.base_monthly_rent ?? body?.base_rent ?? 0);
+    const roomBeds = body?.auto_create_beds
+      ? Array.from({ length: count }, (_, i) => ({
+          id: `${id}-bed-${i}`,
+          property_id: body?.property_id,
+          room_id: id,
+          room_number: roomNo,
+          bed_number: `${roomNo}-${i < 26 ? String.fromCharCode(65 + i) : i + 1}`,
+          status: "AVAILABLE",
+          monthly_rent: rent,
+          is_active: true,
+        }))
+      : [];
+    const item = {
+      id,
+      property_id: body?.property_id,
+      room_number: roomNo,
+      floor_number: Number(body?.floor_number ?? 1),
+      room_type: body?.room_type ?? "DOUBLE_SHARING",
+      base_monthly_rent: rent,
+      base_rent: rent,
+      deposit_amount: Number(body?.deposit_amount ?? 0),
+      is_active: true,
+      beds: roomBeds,
+      created_at: new Date().toISOString(),
+    };
+    load().owner[`/rooms/${id}`] = item;
+    load().owner[`/beds/rooms/${id}/beds`] = roomBeds;
+    return item;
+  }
+  if (method === "PATCH" && base.startsWith("/rooms/") && id && body?.add_beds) {
+    const ownerData = load().owner;
+    const roomObj = (ownerData[`/rooms/${id}`] as any) ?? {};
+    const existingList = (ownerData[`/beds/rooms/${id}/beds`] as any[]) ?? roomObj.beds ?? [];
+    const usedNums = new Set(existingList.map((b: any) => String(b.bed_number ?? "").toUpperCase()));
+    const roomNo = String(roomObj.room_number ?? "ROOM");
+    const addN = Math.max(0, Number(body.add_beds ?? 0));
+    let idx = 0;
+    for (let i = 0; i < addN; i++) {
+      let sfx = idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1);
+      while (usedNums.has(`${roomNo}-${sfx}`.toUpperCase())) {
+        idx++;
+        sfx = idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1);
+      }
+      const bedNo = `${roomNo}-${sfx}`;
+      usedNums.add(bedNo.toUpperCase());
+      idx++;
+      const nb = { id: newId(), property_id: roomObj.property_id, room_id: id, room_number: roomNo, bed_number: bedNo, status: "AVAILABLE", monthly_rent: roomObj.base_monthly_rent ?? roomObj.base_rent ?? 0, is_active: true };
+      existingList.push(nb);
+      if (Array.isArray(roomObj.beds) && roomObj.beds !== existingList) roomObj.beds.push(nb);
+    }
+    ownerData[`/beds/rooms/${id}/beds`] = existingList;
+    return roomObj;
+  }
 
   if (method === "DELETE" && id) { eachWithId(id, (_o, p, i) => { if (p) p.splice(i, 1); }); return { success: true }; }
   if ((method === "PATCH" || method === "PUT") && id) {

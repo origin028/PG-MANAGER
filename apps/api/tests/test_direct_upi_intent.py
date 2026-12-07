@@ -36,6 +36,10 @@ class TestDirectUpiIntentEndpoints:
         assert init_res.status_code == 201
         init_data = init_res.json()["data"]
         assert init_data["amount"] == 12000.00
+        assert "google_pay" in init_data["apps"]
+        assert "phonepe" in init_data["apps"]
+        assert init_data["apps"]["navi"]["package_name"] == "com.naviapp"
+        assert init_data["navi_uri"] == f"{init_data['upi_uri']}&package=com.naviapp"
         assert "paytm" in init_data["apps"]
         assert "bhim" in init_data["apps"]
 

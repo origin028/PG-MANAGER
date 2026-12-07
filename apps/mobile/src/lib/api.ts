@@ -7,7 +7,7 @@ import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { DEMO, demoApi, recordResponse } from "@/demo"; // DEMO-MODE
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/api\/v1\/?$/i, "").replace(/\/$/, "");
 /** Public address of this web app (used in join links / QR posters). On the web it is simply where we are. */
 export const APP_URL = (process.env.EXPO_PUBLIC_APP_URL ?? (typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://localhost:8081")).replace(/\/$/, "");
 

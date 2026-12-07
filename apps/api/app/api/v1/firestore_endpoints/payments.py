@@ -7,7 +7,7 @@ import re
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -146,18 +146,134 @@ def initiate_upi_rent_payment(payload: UpiInitiateRequest, current_user: FSUser 
     return _upi_response(p, f"Rent {billing_month}", resident)
 
 
+def _alert_owner_once(p: dict, resident: dict) -> None:
+    """Tell the owner to check their bank -- once the resident says they paid, not when they
+    merely open the UPI app (they may cancel there)."""
+    if p.get("alerted"):
+        return
+    ops.notify_owners(resident["company_id"], title=f"UPI payment to confirm: {resident.get('full_name')}",
+                      body=f"{resident.get('full_name')} says they paid ₹{float(p['amount']):,.0f}. Check your bank and confirm.",
+                      kind="PAYMENT", link="/owner/money?tab=confirm")
+    repo.update_payment(p["id"], {"alerted": True})
+
+
+def _payee() -> tuple[str, str]:
+    vpa = (settings.UPI_MERCHANT_VPA or settings.UPI_PAYEE_VPA or "").strip()
+    name = (settings.UPI_MERCHANT_NAME or settings.UPI_PAYEE_NAME or "").strip() or "SMART GROUP PG S"
+    if not vpa:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="PG business UPI ID (UPI_PAYEE_VPA) is not configured. Please contact the PG management.")
+    return vpa, name
+
+
 def _upi_response(p: dict, note: str, resident: dict):
-    if not p.get("alerted"):
-        ops.notify_owners(resident["company_id"], title=f"UPI payment to confirm: {resident.get('full_name')}",
-                          body=f"{resident.get('full_name')} says they paid ₹{p['amount']:,.0f} ({note}). Check your bank and confirm.",
-                          kind="PAYMENT", link="/owner/money?tab=confirm")
-        repo.update_payment(p["id"], {"alerted": True})
-    vpa = (settings.UPI_MERCHANT_VPA or settings.UPI_PAYEE_VPA).strip()
-    name = (settings.UPI_MERCHANT_NAME or settings.UPI_PAYEE_NAME).strip()
-    upi_uri = f"upi://pay?pa={quote(vpa)}&pn={quote(name)}&am={p['amount']:.2f}&cu=INR&tn={quote(note)}"
+    vpa, name = _payee()
+    txn_ref = p.get("txn_ref") or f"TXN{p['id'].replace('-', '')[:12].upper()}"
+    if not p.get("txn_ref"):
+        repo.update_payment(p["id"], {"txn_ref": txn_ref})
+    upi_uri = (f"upi://pay?pa={quote(vpa)}&pn={quote(name)}&am={float(p['amount']):.2f}&cu=INR"
+               f"&tr={quote(txn_ref)}&tn={quote(note)}")
     return APIResponse(success=True, message="UPI payment initiated.", data={
-        "payment_id": p["id"], "amount": p["amount"], "payee_vpa": vpa, "payee_name": name, "upi_uri": upi_uri,
+        "payment_id": p["id"], "payment_number": f"PAY-UPI-{p['id'][:8].upper()}", "transaction_ref": txn_ref,
+        "amount": p["amount"], "currency": "INR", "payee_vpa": vpa, "payee_name": name, "upi_uri": upi_uri,
+        "status": p.get("status"),
     })
+
+
+SUPPORTED_UPI_APPS = [
+    {"id": "google_pay", "name": "Google Pay", "package_name": "com.google.android.apps.nbu.paisa.user"},
+    {"id": "phonepe", "name": "PhonePe", "package_name": "com.phonepe.app"},
+    {"id": "navi", "name": "Navi", "package_name": "com.naviapp"},
+    {"id": "paytm", "name": "Paytm", "package_name": "net.one97.paytm"},
+    {"id": "bhim", "name": "BHIM", "package_name": "in.org.npci.upiapp"},
+]
+
+
+@router.get("/upi/config", status_code=status.HTTP_200_OK)
+def upi_config(current_user: FSUser = Depends(require_fs_roles("RESIDENT", *OWNER_ROLES))):
+    vpa, name = _payee()
+    return APIResponse(success=True, message="UPI payee configuration fetched successfully.", data={
+        "payee_vpa": vpa, "payee_name": name, "merchant_code": (settings.UPI_MERCHANT_CODE or "").strip() or None,
+        "bank_name": (getattr(settings, "UPI_BANK_NAME", None) or "").strip() or None, "currency": "INR",
+        "supported_apps": SUPPORTED_UPI_APPS,
+    })
+
+
+class UpiAppResponse(BaseModel):
+    payment_id: str
+    status: str = Field(min_length=1, max_length=30)
+    txn_ref: Optional[str] = Field(None, max_length=120)
+    upi_txn_id: Optional[str] = Field(None, max_length=150)
+    approval_ref_no: Optional[str] = Field(None, max_length=150)
+    response_code: Optional[str] = Field(None, max_length=50)
+    raw_response: Optional[str] = Field(None, max_length=2000)
+    app_package: Optional[str] = Field(None, max_length=120)
+
+
+def _resident_payment(payment_id: str, current_user: FSUser) -> tuple[dict, dict]:
+    resident = repo.get_resident_by_user_id(current_user.id)
+    p = repo.get_payment(payment_id)
+    if not p or not resident or p.get("resident_id") != resident["id"]:
+        raise NotFoundError("Payment not found.")
+    return p, resident
+
+
+@router.post("/upi/response", status_code=status.HTTP_200_OK)
+def record_upi_app_response(payload: UpiAppResponse, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    """What the resident's UPI app reported. Never marks a payment PAID: success-like results only
+    move it to PENDING_VERIFICATION until the owner sees the money in their bank."""
+    p, resident = _resident_payment(payload.payment_id, current_user)
+    if p.get("status") == "SUCCESS":
+        return APIResponse(success=True, message="Payment already confirmed.", data=_out(p))
+    st = payload.status.strip().upper()
+    patch = {k: v for k, v in {
+        "upi_txn_id": payload.upi_txn_id, "upi_approval_ref": payload.approval_ref_no,
+        "upi_response_code": payload.response_code, "upi_app": payload.app_package,
+        "upi_raw_response": payload.raw_response,
+    }.items() if v}
+    if st in ("CANCELLED", "CANCELED"):
+        patch["status"] = "CANCELLED"
+    elif st in ("FAILURE", "FAILED", "NETWORK_ERROR"):
+        patch["status"] = "FAILED"
+    else:
+        patch["status"] = "PENDING_VERIFICATION"
+    p = repo.update_payment(p["id"], patch)
+    if p["status"] == "PENDING_VERIFICATION":
+        _alert_owner_once(p, resident)
+        msg = "UPI response recorded. Payment is awaiting bank/admin verification."
+    else:
+        msg = f"UPI response recorded with status '{p['status']}'."
+    return APIResponse(success=True, message=msg, data=_out(p))
+
+
+@router.post("/upi/{payment_id}/cancel", status_code=status.HTTP_200_OK)
+def cancel_upi_payment(payment_id: str, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+    p, _ = _resident_payment(payment_id, current_user)
+    if p.get("status") != "SUCCESS":
+        p = repo.update_payment(p["id"], {"status": "CANCELLED"})
+    return APIResponse(success=True, message="Payment cancelled.", data=_out(p))
+
+
+class ReconcileRequest(BaseModel):
+    action: str = Field(pattern="^(APPROVE|REJECT)$")
+    bank_reference: Optional[str] = None
+    notes: Optional[str] = None
+
+
+@router.post("/upi/{payment_id}/reconcile", status_code=status.HTTP_200_OK)
+def reconcile_upi_payment(payment_id: str, payload: ReconcileRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    before = _own_payment(payment_id, current_user)
+    if before.get("status") == "SUCCESS":
+        raise BadRequestError("This payment is already confirmed.")
+    if payload.action == "APPROVE":
+        if not (payload.bank_reference or "").strip():
+            raise BadRequestError("Enter the bank reference (UTR) to confirm.")
+        p = repo.admin_settle_payment(payment_id, bank_reference=payload.bank_reference.strip(), notes=payload.notes)
+        if before.get("charge_id"):
+            ops.add_to_charge(before["charge_id"], float(before["amount"]))
+        return APIResponse(success=True, message="Payment marked as paid.", data=_out(p))
+    p = repo.update_payment(payment_id, {"status": "FAILED", "reconcile_notes": payload.notes or "Rejected by owner"})
+    return APIResponse(success=True, message="Payment rejected.", data=_out(p))
 
 
 @router.post("/upi/{payment_id}/return", status_code=status.HTTP_200_OK)
@@ -166,6 +282,8 @@ def return_from_upi_app(payment_id: str, current_user: FSUser = Depends(require_
     p = repo.get_payment(payment_id)
     if not p or not resident or p.get("resident_id") != resident["id"]:
         raise NotFoundError("Payment not found.")
+    if p.get("status") == "PENDING_VERIFICATION":
+        _alert_owner_once(p, resident)
     return APIResponse(success=True, message="Recorded.", data=_out(p))
 
 

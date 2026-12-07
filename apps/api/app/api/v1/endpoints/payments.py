@@ -56,6 +56,11 @@ from app.schemas.payment import (
 from app.services.settlement_service import WebhookSettlementService
 from app.services.payment_link_service import PaymentLinkService
 from app.services.upi_payment_service import (
+    BHIM_PACKAGE_NAME,
+    GPAY_PACKAGE_NAME,
+    NAVI_PACKAGE_NAME,
+    PAYTM_PACKAGE_NAME,
+    PHONEPE_PACKAGE_NAME,
     UpiPaymentService,
     compute_reconciliation_status,
     parse_upi_client_metadata,
@@ -546,18 +551,50 @@ def verify_payment_checkout(
 
 
 
+def _enrich_payment_summaries(db: Session, payments: List[Payment]) -> List[PaymentSummary]:
+    if not payments:
+        return []
+    payment_ids = [p.id for p in payments]
+    receipts = db.scalars(sa.select(Receipt).where(Receipt.payment_id.in_(payment_ids))).all()
+    receipt_by_payment = {r.payment_id: r for r in receipts}
+    out: List[PaymentSummary] = []
+    for p in payments:
+        meta = parse_upi_client_metadata(p.gateway_signature)
+        rec = receipt_by_payment.get(p.id)
+        out.append(
+            PaymentSummary.model_validate(p).model_copy(
+                update={
+                    "resident_name": p.resident.user.full_name if p.resident and p.resident.user else None,
+                    "invoice_number": p.invoice.invoice_number if p.invoice else None,
+                    "transaction_ref": p.gateway_order_id,
+                    "bank_reference": p.gateway_payment_id,
+                    "client_upi_txn_id": meta.get("client_upi_txn_id"),
+                    "app_package": meta.get("app_package"),
+                    "response_code": meta.get("response_code"),
+                    "reconciliation_status": compute_reconciliation_status(p.status),
+                    "is_settled": (p.status in ("PAID", "SUCCESS")),
+                    "receipt_id": rec.id if rec else None,
+                    "receipt_number": rec.receipt_number if rec else None,
+                }
+            )
+        )
+    return out
+
+
 @router.get("/my", response_model=APIResponse[List[PaymentSummary]], status_code=status.HTTP_200_OK)
 def get_my_payments(
     active_resident: Resident = Depends(get_current_active_resident),
     db: Session = Depends(get_db),
 ):
     """Retrieves all payment records for the authenticated, fully-approved resident."""
-    payments = db.scalars(
-        sa.select(Payment)
-        .where(Payment.resident_id == active_resident.id)
-        .order_by(Payment.created_at.desc())
-    ).all()
-    summaries = [PaymentSummary.model_validate(p) for p in payments]
+    payments = list(
+        db.scalars(
+            sa.select(Payment)
+            .where(Payment.resident_id == active_resident.id)
+            .order_by(Payment.created_at.desc())
+        ).all()
+    )
+    summaries = _enrich_payment_summaries(db, payments)
     return APIResponse(
         success=True,
         message=f"Retrieved {len(summaries)} payment records.",
@@ -717,13 +754,7 @@ def list_payments(
     verify_property_access(property_id, current_user, db)
     repo = PaymentRepository(db)
     payments, total = repo.list_by_property(property_id=property_id, page=page, page_size=page_size)
-    summaries = [
-        PaymentSummary.model_validate(p).model_copy(update={
-            "resident_name": p.resident.user.full_name if p.resident and p.resident.user else None,
-            "invoice_number": p.invoice.invoice_number if p.invoice else None,
-        })
-        for p in payments
-    ]
+    summaries = _enrich_payment_summaries(db, payments)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
     return APIResponse(
@@ -739,19 +770,32 @@ def list_payments(
     )
 
 
-# --- DIRECT UPI RENT PAYMENT FLOW (GOOGLE PAY & PHONEPE) ---
+# --- DIRECT UPI RENT PAYMENT FLOW (GOOGLE PAY, PHONEPE & NAVI) ---
 
 @router.get("/upi/config", response_model=APIResponse[Dict[str, Any]], status_code=status.HTTP_200_OK)
 def get_upi_payee_config(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Returns the official PG Management business UPI configuration for resident payments.
-    Allows Flutter client to dynamically obtain merchant details without hardcoding.
+    Returns the centralized PG Management business UPI configuration for resident payments.
+    Never invents a merchant code or VPA fallback if unconfigured.
     """
-    payee_vpa = (settings.UPI_MERCHANT_VPA or settings.UPI_PAYEE_VPA or "9886699258-3@ybl").strip()
-    payee_name = (settings.UPI_MERCHANT_NAME or settings.UPI_PAYEE_NAME or "SMART GROUP PG'S").strip()
-    merchant_code = (settings.UPI_MERCHANT_CODE or "5411").strip()
+    merchant_vpa = (getattr(settings, "UPI_MERCHANT_VPA", None) or "").strip()
+    fallback_vpa = (getattr(settings, "UPI_PAYEE_VPA", None) or "").strip()
+    payee_vpa = merchant_vpa or fallback_vpa
+    if not payee_vpa:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PG business UPI ID (UPI_PAYEE_VPA) is not configured. Please contact the PG management.",
+        )
+    payee_name = (
+        (getattr(settings, "UPI_MERCHANT_NAME", None) or "").strip()
+        or (getattr(settings, "UPI_PAYEE_NAME", None) or "").strip()
+        or "SMART GROUP PG S"
+    )
+    raw_mc = (getattr(settings, "UPI_MERCHANT_CODE", None) or "").strip()
+    merchant_code = raw_mc if raw_mc else None
+    bank_name = (getattr(settings, "UPI_BANK_NAME", None) or "").strip() or None
     return APIResponse(
         success=True,
         message="UPI payee configuration fetched successfully.",
@@ -759,7 +803,15 @@ def get_upi_payee_config(
             "payee_vpa": payee_vpa,
             "payee_name": payee_name,
             "merchant_code": merchant_code,
+            "bank_name": bank_name,
             "currency": "INR",
+            "supported_apps": [
+                {"id": "google_pay", "name": "Google Pay", "package_name": GPAY_PACKAGE_NAME},
+                {"id": "phonepe", "name": "PhonePe", "package_name": PHONEPE_PACKAGE_NAME},
+                {"id": "navi", "name": "Navi", "package_name": NAVI_PACKAGE_NAME},
+                {"id": "paytm", "name": "Paytm", "package_name": PAYTM_PACKAGE_NAME},
+                {"id": "bhim", "name": "BHIM", "package_name": BHIM_PACKAGE_NAME},
+            ],
         },
     )
 

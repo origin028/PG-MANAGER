@@ -502,8 +502,10 @@ def list_payments_by_company(company_id: str, status: Optional[str] = None) -> l
     return [_with_id(d) for d in q.stream()]
 
 
-def update_payment(payment_id: str, patch: dict) -> None:
-    db().collection("payments").document(payment_id).update(patch)
+def update_payment(payment_id: str, patch: dict) -> dict:
+    ref = db().collection("payments").document(payment_id)
+    ref.update(patch)
+    return {"id": payment_id, **ref.get().to_dict()}
 
 
 def admin_settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> dict:

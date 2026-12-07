@@ -10,6 +10,7 @@ import { downloadProtected } from "@/lib/download";
 import { fmtDate, monthName } from "@/lib/dates";
 import { listOf, useProperties } from "@/lib/owner";
 import { color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
+import { upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
 
 type OverviewData = {
@@ -19,7 +20,20 @@ type OverviewData = {
 type Invoice = { id: string; invoice_number: string; billing_month: string; invoice_type: string; amount: number; paid_amount: number; due_date: string; status: string; resident_id: string; resident_name?: string; room_number?: string };
 type Res = { id: string; full_name: string; room_number?: string; phone?: string };
 type Hist = { id: string; resident_name?: string; invoice_number?: string; billing_month?: string; amount: number; payment_mode: string; status: string; paid_at?: string; created_at: string; receipt_id?: string | null; receipt_number?: string | null };
-type PendingPayment = { id: string; payment_number?: string; amount: number; status: string; payment_mode?: string; resident_name?: string; invoice_number?: string; transaction_ref?: string; created_at?: string; is_settled?: boolean };
+type PendingPayment = {
+  id: string;
+  payment_number?: string;
+  amount: number;
+  status: string;
+  payment_mode?: string;
+  resident_name?: string;
+  invoice_number?: string;
+  transaction_ref?: string;
+  client_upi_txn_id?: string | null;
+  app_package?: string | null;
+  created_at?: string;
+  is_settled?: boolean;
+};
 
 const OPEN = ["PENDING", "PARTIALLY_PAID", "OVERDUE"];
 const DONE_STATUSES = ["SUCCESS", "SETTLED", "PAID", "COMPLETED", "FAILED", "CANCELLED", "REFUNDED"];
@@ -67,7 +81,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   );
 }
 
-function Dues({ propertyId }: { propertyId: string }) {
+function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () => void }) {
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
   const res = useData<{ items: Res[] }>(`/residents?status=ACTIVE&property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
@@ -87,7 +101,7 @@ function Dues({ propertyId }: { propertyId: string }) {
       const r = await api<{ receipt_number: string; remaining_balance: number }>("/payments/collect", {
         method: "POST", json: { resident_id: i.resident_id, invoice_id: i.id, property_id: propertyId, collect_amount: Number(pay.amount).toFixed(2), payment_mode: pay.mode, transaction_reference: pay.ref.trim() || null },
       });
-      setOpen(null); toast(`Payment saved · receipt ${r.receipt_number}${r.remaining_balance > 0 ? ` · ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload();
+      setOpen(null); toast(`Payment saved · receipt ${r.receipt_number}${r.remaining_balance > 0 ? ` · ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload(); onUpdated?.();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   async function createBill() {
@@ -95,7 +109,7 @@ function Dues({ propertyId }: { propertyId: string }) {
     setBusy(true); setError(null);
     try {
       await api("/invoices", { method: "POST", json: { property_id: propertyId, resident_id: bill.resident, invoice_type: bill.type, amount: Number(bill.amount), due_date: bill.due, billing_month: bill.due.slice(0, 7), notes: bill.notes.trim() || null } });
-      setBill(null); toast("Bill created. The resident sees it in their app."); inv.reload();
+      setBill(null); toast("Bill created. The resident sees it in their app."); inv.reload(); onUpdated?.();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -250,7 +264,7 @@ function History({ propertyId }: { propertyId?: string | null }) {
   );
 }
 
-function ConfirmUpi({ propertyId }: { propertyId: string }) {
+function ConfirmUpi({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () => void }) {
   const { data, error, isEmptyError, loading, reload } = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
   const [utr, setUtr] = useState("");
@@ -264,7 +278,15 @@ function ConfirmUpi({ propertyId }: { propertyId: string }) {
     setBusy(true); setErr(null);
     try {
       await api(`/payments/upi/${p.id}/admin-settle`, { method: "POST", json: { bank_reference: utr.trim(), notes: "Confirmed in owner app" } });
-      setOpen(null); setUtr(""); toast("UPI payment confirmed"); reload();
+      setOpen(null); setUtr(""); toast("UPI payment confirmed"); reload(); onUpdated?.();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  }
+
+  async function reject(p: PendingPayment) {
+    setBusy(true); setErr(null);
+    try {
+      await api(`/payments/upi/${p.id}/reconcile`, { method: "POST", json: { action: "REJECT", notes: "Not found in bank credit statement" } });
+      setOpen(null); setUtr(""); toast("Payment marked as failed", "info"); reload(); onUpdated?.();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -274,30 +296,41 @@ function ConfirmUpi({ propertyId }: { propertyId: string }) {
 
   return (
     <View style={{ gap: space(3) }}>
-      {toConfirm.map((p) => (
-        <Card key={p.id} style={{ gap: space(3) }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
-            <Badge label={pretty(p.status)} tone="warn" />
-          </View>
-          <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? ` · ${p.invoice_number}` : ""}</Body>
-          <Body muted>{fmtDate(p.created_at)}{p.transaction_ref ? ` · Ref ${p.transaction_ref}` : ""}</Body>
-          {open === p.id ? (
-            <>
-              <Field label="UTR / bank reference" value={utr} onChangeText={setUtr} autoCapitalize="characters" placeholder="From your bank app" />
-              {err ? <ErrorBox message={err} /> : null}
-              <Button title="Confirm received" onPress={() => confirm(p)} loading={busy} disabled={utr.trim().length < 4} />
-              <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
-            </>
-          ) : <Button title="Confirm payment" variant="secondary" onPress={() => { setOpen(p.id); setUtr(""); setErr(null); }} />}
-        </Card>
-      ))}
+      {toConfirm.map((p) => {
+        const appName = upiAppLabel(p.app_package);
+        return (
+          <Card key={p.id} style={{ gap: space(3) }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
+              <Badge label={pretty(p.status)} tone="warn" />
+            </View>
+            <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? ` · ${p.invoice_number}` : ""}</Body>
+            <Body muted>
+              {fmtDate(p.created_at)}
+              {p.transaction_ref ? ` · Ref ${p.transaction_ref}` : ""}
+              {appName ? ` · ${appName}` : ""}
+            </Body>
+            {p.client_upi_txn_id ? (
+              <Body muted style={{ fontSize: 13 }}>Claimed UPI ref: {p.client_upi_txn_id} (verify in bank statement)</Body>
+            ) : null}
+            {open === p.id ? (
+              <>
+                <Field label="UTR / bank reference" value={utr} onChangeText={setUtr} autoCapitalize="characters" placeholder="From your bank app" />
+                {err ? <ErrorBox message={err} /> : null}
+                <Button title="Confirm received" onPress={() => confirm(p)} loading={busy} disabled={utr.trim().length < 4} />
+                <Button title="Not received · Reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
+                <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} disabled={busy} />
+              </>
+            ) : <Button title="Confirm payment" variant="secondary" onPress={() => { setOpen(p.id); setUtr(""); setErr(null); }} />}
+          </Card>
+        );
+      })}
     </View>
   );
 }
 
 export default function PaymentsTab() {
-  const { props, current, loading: propsLoading, reload: reloadProps } = useProperties();
+  const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
   const currentProp = props.find((p) => p.id === current);
   type Tab = "dues" | "history" | "confirm";
   const params = useLocalSearchParams<{ tab?: Tab }>();
@@ -320,6 +353,7 @@ export default function PaymentsTab() {
   return (
     <Screen onRefresh={() => { reloadProps(); setKey((k) => k + 1); ov.reload(); }} refreshing={ov.refreshing}>
       <Header back={false} title="Payments" sub={currentProp?.name} />
+      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
 
       {propsLoading ? <LoadingCards /> : !current ? (
         <NoPropertyState title="No PG added yet" body="Add your first PG property to track rent dues, collections, and UPI payments." />
@@ -343,7 +377,7 @@ export default function PaymentsTab() {
 
           <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Dues (Who owes)" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
           <View style={{ height: space(4) }} key={`spacer-${key}`} />
-          {tab === "dues" ? <Dues key={key} propertyId={current} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} />}
+          {tab === "dues" ? <Dues key={key} propertyId={current} onUpdated={reloadOv} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} onUpdated={reloadOv} />}
         </>
       )}
     </Screen>

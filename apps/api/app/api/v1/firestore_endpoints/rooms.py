@@ -43,14 +43,23 @@ def _own_room(room_id: str, current_user: FSUser) -> dict:
     return room
 
 
-def _room_out(room: dict, beds: list[dict]) -> dict:
+def _room_out(room: dict, beds: list[dict], residents: Optional[list[dict]] = None) -> dict:
     occupied = sum(1 for b in beds if b.get("status") != "AVAILABLE")
-    return {
-        "id": room["id"], "room_number": room["room_number"], "floor_number": room.get("floor", 0),
+    out = {
+        "id": room["id"], "property_id": room.get("property_id"), "room_number": room["room_number"], "floor_number": room.get("floor", 0),
         "room_type": room.get("room_type", "DOUBLE_SHARING"), "base_rent": room.get("base_rent", 0),
         "deposit_amount": room.get("deposit_amount", 0), "total_beds": len(beds), "occupied_beds": occupied,
         "available_beds": len(beds) - occupied, "is_active": room.get("is_active", True),
     }
+    if residents is not None:
+        by_bed = {r.get("bed_id"): r for r in residents if r.get("bed_id")}
+        out["beds"] = [{
+            "id": b["id"], "bed_number": b.get("bed_number"), "status": "OCCUPIED" if b["id"] in by_bed else b.get("status"),
+            "monthly_rent": b.get("monthly_rent"), "is_active": b.get("is_active", True),
+            "resident_id": by_bed[b["id"]]["id"] if b["id"] in by_bed else None,
+            "resident_name": by_bed[b["id"]].get("full_name") if b["id"] in by_bed else None,
+        } for b in sorted(beds, key=lambda b: str(b.get("bed_number") or ""))]
+    return out
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -95,7 +104,9 @@ def floor_wise(property_id: str = Query(...), current_user: FSUser = Depends(req
 def get_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     room = _own_room(room_id, current_user)
     beds = repo.list_beds_by_room(room_id)
-    return APIResponse(success=True, message="Room.", data=_room_out(room, beds))
+    living = [r for st in ("ACTIVE", "NOTICE_PERIOD") for r in repo.list_residents(room["property_id"], status=st, limit=500)
+              if r.get("room_id") == room_id]
+    return APIResponse(success=True, message="Room.", data=_room_out(room, beds, living))
 
 
 class RoomUpdateRequest(BaseModel):
@@ -150,8 +161,8 @@ def delete_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*O
         repo.archive_room(room_id)
         for b in beds:
             repo.deactivate_bed(b["id"])
-        return APIResponse(success=True, message="Room archived.", data={"archived": True})
+        return APIResponse(success=True, message="Room archived.", data={"archived": True, "status": "DEACTIVATED"})
     for b in beds:
         repo.delete_bed(b["id"])
     repo.delete_room_hard(room_id)
-    return APIResponse(success=True, message="Room deleted.", data={"archived": False})
+    return APIResponse(success=True, message="Room deleted.", data={"archived": False, "status": "DELETED"})

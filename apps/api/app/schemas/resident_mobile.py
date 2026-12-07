@@ -74,10 +74,14 @@ class ResidentPaymentSummary(BaseModel):
     payment_mode: str = "UPI"
     payment_method: Optional[str] = None
     transaction_reference: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    bank_reference: Optional[str] = None
+    reconciliation_status: Optional[str] = None
     payment_date: Optional[datetime] = None
     status: str
     paid_at: Optional[datetime] = None
     receipt_available: bool = False
+    receipt_id: Optional[uuid.UUID] = None
     receipt_url: Optional[str] = None
     receipt_number: Optional[str] = None
 
@@ -172,10 +176,14 @@ class ResidentPaymentHistoryItem(BaseModel):
     payment_mode: str = "UPI"
     payment_method: Optional[str] = None
     transaction_reference: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    bank_reference: Optional[str] = None
+    reconciliation_status: Optional[str] = None
     status: str
     payment_date: Optional[datetime] = None
     paid_at: Optional[datetime] = None
     receipt_available: bool = False
+    receipt_id: Optional[uuid.UUID] = None
     receipt_url: Optional[str] = None
     receipt_number: Optional[str] = None
     created_at: datetime
