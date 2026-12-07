@@ -93,6 +93,15 @@ class PaymentSummary(BaseModel):
     paid_at: Optional[datetime] = None
     resident_name: Optional[str] = None
     invoice_number: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    bank_reference: Optional[str] = None
+    client_upi_txn_id: Optional[str] = None
+    app_package: Optional[str] = None
+    response_code: Optional[str] = None
+    reconciliation_status: Optional[str] = None
+    is_settled: Optional[bool] = None
+    receipt_id: Optional[uuid.UUID] = None
+    receipt_number: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -153,6 +162,7 @@ class UpiPaymentInitiateRead(BaseModel):
     upi_uri: str
     google_pay_uri: str
     phonepe_uri: str
+    navi_uri: Optional[str] = None
     apps: Dict[str, UpiAppOption]
     status: str
     created_at: datetime

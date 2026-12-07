@@ -18,7 +18,7 @@ module.exports = {
         NSCameraUsageDescription: "Take photos of your ID documents for KYC and of issues for complaints.",
         NSPhotoLibraryUsageDescription: "Choose ID documents and complaint photos.",
         NSFaceIDUsageDescription: "Unlock the owner dashboard with Face ID.",
-        LSApplicationQueriesSchemes: ["upi", "phonepe", "gpay", "paytm", "bhim", "whatsapp"],
+        LSApplicationQueriesSchemes: ["upi", "phonepe", "gpay", "tez", "paytm", "bhim", "navi", "whatsapp"],
       },
     },
     android: {
@@ -56,6 +56,7 @@ module.exports = {
       ["expo-camera", { cameraPermission: "Scan resident meal passes and take photos of documents." }],
       "expo-sharing",
       ["expo-notifications", { color: "#000000" }],
+      "./plugins/withUpiAndroidQueries",
     ],
     scheme: isAdmin ? "smartgroupadmin" : "originliving",
     backgroundColor: "#fbf8f1",

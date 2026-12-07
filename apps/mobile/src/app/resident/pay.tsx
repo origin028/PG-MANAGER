@@ -1,94 +1,344 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { AppState, Linking, Platform, Pressable, Text, View } from "react-native";
-import { CaretRight, CheckCircle, Receipt } from "phosphor-react-native";
+import { AppState, Platform, Pressable, Text, View } from "react-native";
+import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "phosphor-react-native";
 import { CountUp, Reveal, Sheet, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen, Title, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate, monthName } from "@/lib/dates";
-import { color, rupees, space, type } from "@/lib/theme";
+import { downloadProtected } from "@/lib/download";
+import { color, radius, rupees, space, type } from "@/lib/theme";
+import { KNOWN_UPI_APPS, UPI_MERCHANT_CONFIG, discoverInstalledUpiApps, launchDirectUpiIntent, upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
+import type { InstalledUpiApp } from "../../../modules/upi-intent";
 
-type Invoice = { id: string; invoice_number: string; billing_month: string; amount: number; outstanding_balance: number; due_date: string; status: string; can_pay: boolean };
-type Payment = {
-  id?: string; payment_number?: string; invoice_number?: string; amount: number; status: string; created_at?: string; paid_at?: string;
-  payment_mode?: string; transaction_reference?: string; receipt_number?: string | null;
+type Invoice = {
+  id: string;
+  invoice_number: string;
+  billing_month: string;
+  invoice_type?: string;
+  amount: number;
+  paid_amount?: number;
+  outstanding_balance: number;
+  due_date: string;
+  status: string;
+  can_pay: boolean;
 };
+
+type Payment = {
+  id?: string;
+  payment_number?: string;
+  invoice_number?: string;
+  amount: number;
+  status: string;
+  reconciliation_status?: string | null;
+  created_at?: string;
+  paid_at?: string;
+  payment_mode?: string;
+  transaction_reference?: string;
+  transaction_ref?: string | null;
+  bank_reference?: string | null;
+  receipt_id?: string | null;
+  receipt_number?: string | null;
+};
+
+type UpiInitiate = {
+  payment_id: string;
+  payment_number?: string;
+  transaction_ref: string;
+  amount: number;
+  currency: string;
+  payee_vpa: string;
+  payee_name: string;
+  upi_uri: string;
+  google_pay_uri?: string;
+  phonepe_uri?: string;
+  navi_uri?: string | null;
+};
+
+type PickerState = {
+  invoice: Invoice;
+  upi: UpiInitiate;
+  nativeModuleAvailable: boolean;
+  installedApps: InstalledUpiApp[];
+};
+
 /** "INV-202602-..." -> "February 2026" */
 const monthOf = (p: Payment) => {
   const m = p.invoice_number?.match(/INV-(\d{4})(\d{2})/);
   return m ? monthName(`${m[1]}-${m[2]}`) : null;
 };
-type Upi = { payment_id: string; amount: number; payee_vpa: string; payee_name: string; upi_uri: string };
+
+const newAttemptKey = (invoiceId: string) =>
+  `upi-${invoiceId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * Pay rent by UPI (unchanged backend flow): create a payment, open the resident's UPI app with the amount
- * filled in, and when they come back mark it submitted. The owner confirms receipt in their app.
+ * Direct UPI Intent rent payment screen:
+ * - Fetches trusted outstanding balances and transaction refs from the backend
+ * - Launches Google Pay, PhonePe, Navi, or Android's generic UPI Intent chooser
+ * - Never marks an invoice PAID from a client UPI app response; waits for bank/owner verification
  */
 export default function Pay() {
   const inv = useData<Invoice[]>("/resident/invoices");
   const pays = useData<Payment[]>("/resident/payments");
-  const [active, setActive] = useState<Upi | null>(null);
+  const [active, setActive] = useState<UpiInitiate | null>(null);
+  const [picker, setPicker] = useState<PickerState | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [launchingApp, setLaunchingApp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const [submittedNote, setSubmittedNote] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Payment | null>(null);
-  const pending = useRef<Upi | null>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
+
+  const pending = useRef<UpiInitiate | null>(null);
+  const attemptKeys = useRef<Record<string, string>>({});
 
   const onReturnFromUpi = useEffectEvent(async () => {
     const p = pending.current;
     if (!p) return;
     pending.current = null;
     await api(`/payments/upi/${p.payment_id}/return`, { method: "POST", json: {} }).catch(() => {});
-    setSubmitted(true);
-    inv.reload(); pays.reload();
+    setSubmittedNote("Payment submitted for verification. It stays pending until the owner confirms receipt in their bank account.");
+    setActive(null);
+    inv.reload();
+    pays.reload();
   });
 
-  // When the resident comes back from the UPI app, tell the backend.
+  // Fallback for Linking-based launches (Expo Go): report return to backend when app foregrounds
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => { if (state === "active") onReturnFromUpi(); });
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") onReturnFromUpi();
+    });
     return () => sub.remove();
   }, []);
 
-  async function pay(invoice: Invoice) {
-    setBusy(invoice.id); setError(null); setSubmitted(false);
+  async function startUpiPay(invoice: Invoice) {
+    setBusy(invoice.id);
+    setError(null);
+    setPickerError(null);
+    setSubmittedNote(null);
+
     try {
-      const upi = await api<Upi>("/payments/upi/initiate", { method: "POST", json: { invoice_id: invoice.id, idempotency_key: `upi-${invoice.id}` } });
-      setActive(upi);
-      if (Platform.OS !== "web" && (await Linking.canOpenURL(upi.upi_uri))) {
-        pending.current = upi;
-        await Linking.openURL(upi.upi_uri);
+      const idempotencyKey = attemptKeys.current[invoice.id] ?? newAttemptKey(invoice.id);
+      attemptKeys.current[invoice.id] = idempotencyKey;
+
+      const [upi, discovery] = await Promise.all([
+        api<UpiInitiate>("/payments/upi/initiate", {
+          method: "POST",
+          json: { invoice_id: invoice.id, idempotency_key: idempotencyKey },
+        }),
+        discoverInstalledUpiApps(),
+      ]);
+
+      if (Platform.OS === "android") {
+        setPicker({
+          invoice,
+          upi,
+          nativeModuleAvailable: discovery.nativeModuleAvailable,
+          installedApps: discovery.installedApps,
+        });
+      } else if (Platform.OS === "ios") {
+        const res = await launchDirectUpiIntent(upi.upi_uri, null);
+        if (res.mode === "linking" && res.launched) {
+          pending.current = upi;
+          setActive(upi);
+        } else {
+          setActive(upi);
+          if (res.mode === "linking" && res.error) setError(res.error);
+        }
+      } else {
+        setActive(upi);
       }
-    } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
   }
 
-  async function markPaid() {
+  async function handleChooseUpiApp(packageName: string | null, label: string) {
+    if (!picker) return;
+    const { invoice, upi } = picker;
+    setLaunchingApp(packageName ?? "GENERIC_CHOOSER");
+    setPickerError(null);
+    setError(null);
+
+    try {
+      const res = await launchDirectUpiIntent(upi.upi_uri, packageName, `Pay ${rupees(upi.amount)} via UPI`);
+
+      if (res.mode === "linking") {
+        setPicker(null);
+        if (res.launched) {
+          pending.current = upi;
+          setActive(upi);
+        } else {
+          setActive(upi);
+          setError(res.error ?? "No compatible UPI app could be opened. You can pay manually below or cancel.");
+        }
+        return;
+      }
+
+      const outcome = res.outcome;
+      const usedPkg = outcome.appPackage ?? packageName ?? undefined;
+
+      if (outcome.status === "NO_UPI_APP") {
+        setPicker(null);
+        setActive(upi);
+        setError("No compatible UPI app (Google Pay, PhonePe, Navi, etc.) is installed on this device.");
+        return;
+      }
+
+      if (outcome.status === "LAUNCH_ERROR") {
+        setPickerError(outcome.message || `Could not open ${label}. Choose another UPI app or try the system chooser.`);
+        return;
+      }
+
+      setPicker(null);
+      delete attemptKeys.current[invoice.id];
+
+      if (outcome.status === "CANCELLED") {
+        await api("/payments/upi/response", {
+          method: "POST",
+          json: {
+            payment_id: upi.payment_id,
+            status: "CANCELLED",
+            txn_ref: outcome.txnRef ?? upi.transaction_ref,
+            response_code: outcome.responseCode ?? undefined,
+            raw_response: outcome.rawResponse ?? undefined,
+            app_package: usedPkg,
+          },
+        }).catch(() => api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} }).catch(() => {}));
+        setActive(null);
+        toast("Payment cancelled. Your bill remains unpaid.", "info");
+        inv.reload();
+        pays.reload();
+        return;
+      }
+
+      if (outcome.status === "FAILURE") {
+        await api("/payments/upi/response", {
+          method: "POST",
+          json: {
+            payment_id: upi.payment_id,
+            status: "FAILURE",
+            txn_ref: outcome.txnRef ?? upi.transaction_ref,
+            upi_txn_id: outcome.upiTxnId ?? undefined,
+            approval_ref_no: outcome.approvalRefNo ?? undefined,
+            response_code: outcome.responseCode ?? undefined,
+            raw_response: outcome.rawResponse ?? undefined,
+            app_package: usedPkg,
+          },
+        }).catch(() => {});
+        setActive(null);
+        setError(
+          `The UPI app reported a failed payment${outcome.responseCode ? ` (code ${outcome.responseCode})` : ""}. Your invoice remains unpaid.`,
+        );
+        inv.reload();
+        pays.reload();
+        return;
+      }
+
+      // SUCCESS, SUBMITTED, PENDING, or UNKNOWN (incomplete callback):
+      // CRITICAL: Keep in PENDING_VERIFICATION; NEVER mark PAID from client response alone.
+      await api("/payments/upi/response", {
+        method: "POST",
+        json: {
+          payment_id: upi.payment_id,
+          status: outcome.status,
+          txn_ref: outcome.txnRef ?? upi.transaction_ref,
+          upi_txn_id: outcome.upiTxnId ?? undefined,
+          approval_ref_no: outcome.approvalRefNo ?? undefined,
+          response_code: outcome.responseCode ?? undefined,
+          raw_response: outcome.rawResponse ?? undefined,
+          app_package: usedPkg,
+        },
+      }).catch(() => api(`/payments/upi/${upi.payment_id}/return`, { method: "POST", json: {} }).catch(() => {}));
+
+      setActive(null);
+      const refHint = outcome.upiTxnId ?? outcome.approvalRefNo ?? upi.transaction_ref;
+      if (outcome.isIncomplete || outcome.status === "UNKNOWN" || outcome.status === "PENDING") {
+        setSubmittedNote(
+          `Returned from ${upiAppLabel(usedPkg) ?? label} with pending or incomplete status (Ref ${refHint}). Payment stays pending verification until the owner confirms it.`,
+        );
+      } else {
+        setSubmittedNote(
+          `Payment submitted via ${upiAppLabel(usedPkg) ?? label} (Ref ${refHint}). It remains pending verification until the owner confirms receipt in their bank account.`,
+        );
+      }
+      toast("Submitted for owner verification");
+      inv.reload();
+      pays.reload();
+    } catch (e) {
+      setError((e as Error).message || "Unable to complete UPI request.");
+    } finally {
+      setLaunchingApp(null);
+    }
+  }
+
+  async function cancelActiveAttempt(upi: UpiInitiate, invoiceId?: string) {
+    if (invoiceId) delete attemptKeys.current[invoiceId];
+    pending.current = null;
+    setPicker(null);
+    setActive(null);
+    setPickerError(null);
+    await api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} }).catch(() => {});
+    toast("Payment attempt cancelled", "info");
+    inv.reload();
+    pays.reload();
+  }
+
+  async function markManualPaid() {
     if (!active) return;
     await api(`/payments/upi/${active.payment_id}/return`, { method: "POST", json: {} }).catch(() => {});
-    setSubmitted(true); setActive(null); toast("Payment submitted. Your owner will confirm it.");
-    inv.reload(); pays.reload();
+    setSubmittedNote("Payment submitted for verification. You'll see it as paid once the owner confirms receipt.");
+    setActive(null);
+    attemptKeys.current = {};
+    toast("Payment submitted. Your owner will confirm it.");
+    inv.reload();
+    pays.reload();
+  }
+
+  async function downloadReceiptPdf(p: Payment) {
+    if (!p.receipt_id) return;
+    setReceiptBusy(true);
+    try {
+      await downloadProtected(`/receipts/${p.receipt_id}/pdf`, `${p.receipt_number ?? "receipt"}.pdf`, "application/pdf");
+    } catch (e) {
+      toast((e as Error).message || "Could not download receipt PDF", "error");
+    } finally {
+      setReceiptBusy(false);
+    }
   }
 
   const open = (inv.data ?? []).filter((i) => i.can_pay && i.outstanding_balance > 0);
+  const installedPkgSet = new Set((picker?.installedApps ?? []).map((a) => a.packageName));
+  const extraInstalledApps = (picker?.installedApps ?? []).filter(
+    (a) => !KNOWN_UPI_APPS.some((k) => k.packageName === a.packageName),
+  );
 
   return (
     <Screen onRefresh={() => { inv.reload(); pays.reload(); }} refreshing={inv.refreshing}>
       <Title sub="Pay by UPI. The owner confirms it, then your receipt appears here.">Rent</Title>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
 
-      {submitted ? (
-        <Reveal><Card tone="cream" style={{ flexDirection: "row", gap: space(3), alignItems: "center", marginBottom: space(3) }}>
-          <CheckCircle size={28} color={color.ok} weight="fill" />
-          <Body style={{ flex: 1 }}>Payment submitted. You'll see it as paid once the owner confirms.</Body>
-        </Card></Reveal>
+      {submittedNote ? (
+        <Reveal>
+          <Card tone="cream" style={{ flexDirection: "row", gap: space(3), alignItems: "center", marginBottom: space(3) }}>
+            <ShieldCheck size={28} color={color.ok} weight="fill" />
+            <Body style={{ flex: 1 }}>{submittedNote}</Body>
+          </Card>
+        </Reveal>
       ) : null}
 
-      {active && !submitted ? (
+      {active && !submittedNote ? (
         <Card style={{ gap: space(3), marginBottom: space(3), borderWidth: 1, borderColor: color.ink }}>
           <Text style={[type.h2, { color: color.ink }]}>Pay {rupees(active.amount)}</Text>
-          <Body>If your UPI app didn't open, pay this UPI ID from any app:</Body>
-          <Row label="UPI ID" value={active.payee_vpa} />
-          <Row label="Name" value={active.payee_name} />
-          <Button title="I've paid" onPress={markPaid} />
+          <Body>Direct UPI payment with zero extra fee. Pay from any UPI app using these details:</Body>
+          <Row label="UPI ID" value={active.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
+          <Row label="Payee name" value={active.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
+          <Row label="Reference" value={active.transaction_ref} />
+          <Button title="I've paid — submit for verification" onPress={markManualPaid} />
+          <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(active)} />
         </Card>
       ) : null}
 
@@ -96,15 +346,23 @@ export default function Pay() {
         <View style={{ gap: space(3) }}>
           {open.map((i, idx) => (
             <Reveal key={i.id} index={idx}>
-            <Card style={{ gap: space(3) }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{monthName(i.billing_month)}</Text>
-                <Badge label={pretty(i.status)} tone={statusTone(i.status)} />
-              </View>
-              <CountUp value={i.outstanding_balance} format={rupees} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1, color: color.ink }} />
-              <Body muted>Due {fmtDate(i.due_date)}</Body>
-              <Button title="Pay with UPI" onPress={() => pay(i)} loading={busy === i.id} />
-            </Card>
+              <Card style={{ gap: space(3) }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <View style={{ flex: 1, marginRight: space(2) }}>
+                    <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>
+                      {i.invoice_type ? `${pretty(i.invoice_type)} · ` : ""}{monthName(i.billing_month)}
+                    </Text>
+                    <Body muted style={{ fontSize: 13 }}>{i.invoice_number}</Body>
+                  </View>
+                  <Badge label={pretty(i.status)} tone={statusTone(i.status)} />
+                </View>
+                <CountUp value={i.outstanding_balance} format={rupees} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1, color: color.ink }} />
+                {i.amount > i.outstanding_balance ? (
+                  <Body muted>Total bill {rupees(i.amount)} · Paid {rupees(i.paid_amount ?? i.amount - i.outstanding_balance)}</Body>
+                ) : null}
+                <Body muted>Due {fmtDate(i.due_date)} · Direct UPI (no gateway fee)</Body>
+                <Button title="Pay with UPI" onPress={() => startUpiPay(i)} loading={busy === i.id} />
+              </Card>
             </Reveal>
           ))}
         </View>
@@ -130,6 +388,130 @@ export default function Pay() {
         </Card>
       ) : <Body muted>No payments yet.</Body>}
 
+      <Sheet
+        open={!!picker}
+        onClose={() => { if (picker) cancelActiveAttempt(picker.upi, picker.invoice.id); }}
+        title="Choose UPI app"
+      >
+        {picker ? (
+          <View style={{ gap: space(3) }}>
+            <Card tone="cream" style={{ gap: space(1), padding: space(3.5) }}>
+              <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>
+                {rupees(picker.upi.amount)}
+              </Text>
+              <Body style={{ fontWeight: "600" }}>{picker.upi.payee_name || UPI_MERCHANT_CONFIG.payeeName}</Body>
+              <Body muted style={{ fontSize: 13 }}>
+                {picker.upi.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} · Direct UPI · Zero fee
+              </Body>
+              <Body muted style={{ fontSize: 12 }}>Ref {picker.upi.transaction_ref}</Body>
+            </Card>
+
+            {pickerError ? <ErrorBox message={pickerError} /> : null}
+
+            {picker.nativeModuleAvailable && picker.installedApps.length === 0 ? (
+              <Card style={{ borderWidth: 1, borderColor: color.warn, gap: space(1), padding: space(3.5) }}>
+                <Text style={[type.label, { color: color.ink }]}>No UPI app detected on this device</Text>
+                <Body muted style={{ fontSize: 13 }}>
+                  Install Google Pay, PhonePe, or Navi, or tap below to try the system chooser or pay manually.
+                </Body>
+              </Card>
+            ) : null}
+
+            <View style={{ gap: space(2) }}>
+              {KNOWN_UPI_APPS.filter((a) => a.featured || installedPkgSet.has(a.packageName)).map((app) => {
+                const isInstalled = !picker.nativeModuleAvailable || installedPkgSet.has(app.packageName);
+                const label = isInstalled ? app.name : `${app.name} (if installed / chooser)`;
+                return (
+                  <Pressable
+                    key={app.packageName}
+                    disabled={!!launchingApp}
+                    onPress={() => handleChooseUpiApp(app.packageName, app.name)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Pay with ${app.name}`}
+                    style={({ pressed }) => ({
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingVertical: space(3.5),
+                      paddingHorizontal: space(4),
+                      borderRadius: radius.md,
+                      backgroundColor: color.card,
+                      borderWidth: 1,
+                      borderColor: isInstalled ? color.line : color.cream,
+                      opacity: launchingApp && launchingApp !== app.packageName ? 0.5 : pressed ? 0.85 : 1,
+                    })}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[type.label, { color: color.ink }]}>{label}</Text>
+                      <Body muted style={{ fontSize: 12 }}>
+                        {picker.nativeModuleAvailable
+                          ? isInstalled
+                            ? "Installed · opens directly"
+                            : "Not detected · opens chooser fallback"
+                          : "Opens system UPI handler"}
+                      </Body>
+                    </View>
+                    <ArrowSquareOut size={18} color={color.ink} />
+                  </Pressable>
+                );
+              })}
+
+              {extraInstalledApps.map((app) => (
+                <Pressable
+                  key={app.packageName}
+                  disabled={!!launchingApp}
+                  onPress={() => handleChooseUpiApp(app.packageName, app.appName)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Pay with ${app.appName}`}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingVertical: space(3.5),
+                    paddingHorizontal: space(4),
+                    borderRadius: radius.md,
+                    backgroundColor: color.card,
+                    borderWidth: 1,
+                    borderColor: color.line,
+                    opacity: pressed ? 0.85 : 1,
+                  })}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[type.label, { color: color.ink }]}>{app.appName}</Text>
+                    <Body muted style={{ fontSize: 12 }}>Installed · opens directly</Body>
+                  </View>
+                  <ArrowSquareOut size={18} color={color.ink} />
+                </Pressable>
+              ))}
+            </View>
+
+            <Button
+              title="Other UPI app (System chooser)"
+              variant="secondary"
+              loading={launchingApp === "GENERIC_CHOOSER"}
+              disabled={!!launchingApp}
+              onPress={() => handleChooseUpiApp(null, "UPI chooser")}
+            />
+            <Button
+              title="Show UPI ID instead"
+              variant="ghost"
+              disabled={!!launchingApp}
+              onPress={() => {
+                setActive(picker.upi);
+                setPicker(null);
+                setPickerError(null);
+              }}
+            />
+            <Button
+              title="Cancel payment"
+              variant="ghost"
+              disabled={!!launchingApp}
+              onPress={() => cancelActiveAttempt(picker.upi, picker.invoice.id)}
+            />
+          </View>
+        ) : null}
+      </Sheet>
+
       <Sheet open={!!receipt} onClose={() => setReceipt(null)} title="Payment receipt">
         {receipt ? (
           <View style={{ gap: space(1) }}>
@@ -140,7 +522,22 @@ export default function Pay() {
             <Row label="Method" value={pretty(receipt.payment_mode ?? "UPI")} />
             <Row label="Receipt no." value={receipt.receipt_number ?? receipt.payment_number ?? "-"} />
             {receipt.invoice_number ? <Row label="Bill no." value={receipt.invoice_number} /> : null}
-            {receipt.transaction_reference && receipt.transaction_reference !== receipt.payment_number ? <Row label="UPI reference" value={receipt.transaction_reference} /> : null}
+            {receipt.transaction_ref ? <Row label="TXN ref" value={receipt.transaction_ref} /> : null}
+            {receipt.bank_reference ? <Row label="UTR / Bank ref" value={receipt.bank_reference} /> : null}
+            {receipt.transaction_reference && receipt.transaction_reference !== receipt.payment_number && receipt.transaction_reference !== receipt.bank_reference ? (
+              <Row label="UPI reference" value={receipt.transaction_reference} />
+            ) : null}
+            {receipt.receipt_id ? (
+              <View style={{ marginTop: space(4) }}>
+                <Button
+                  title="Download receipt PDF"
+                  variant="secondary"
+                  loading={receiptBusy}
+                  icon={<FilePdf size={18} color={color.ink} />}
+                  onPress={() => downloadReceiptPdf(receipt)}
+                />
+              </View>
+            ) : null}
           </View>
         ) : null}
       </Sheet>

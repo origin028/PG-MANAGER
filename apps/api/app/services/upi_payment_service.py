@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # Standard Android Package Identifiers for Direct Intent Routing
 GPAY_PACKAGE_NAME = "com.google.android.apps.nbu.paisa.user"
 PHONEPE_PACKAGE_NAME = "com.phonepe.app"
+NAVI_PACKAGE_NAME = "com.naviapp"
 PAYTM_PACKAGE_NAME = "net.one97.paytm"
 BHIM_PACKAGE_NAME = "in.org.npci.upiapp"
 
@@ -220,11 +221,11 @@ class UpiPaymentService:
         Validates invoice ownership and eligibility, calculates exact payable balance from DB,
         and generates compliant UPI / Google Pay / PhonePe deep link intents.
         """
-        # 1. Determine Payee: Bank Merchant VPA (if onboarded) vs Personal VPA
+        # 1. Determine Payee from centralized settings (no hardcoded VPA or invented merchant code)
         merchant_code = settings.UPI_MERCHANT_CODE.strip() if getattr(settings, "UPI_MERCHANT_CODE", None) else None
         if getattr(settings, "UPI_MERCHANT_VPA", None) and settings.UPI_MERCHANT_VPA.strip():
             payee_vpa = settings.UPI_MERCHANT_VPA.strip()
-            payee_name = (getattr(settings, "UPI_MERCHANT_NAME", None) or settings.UPI_PAYEE_NAME or "SMART GROUP PG'S").strip()
+            payee_name = (getattr(settings, "UPI_MERCHANT_NAME", None) or settings.UPI_PAYEE_NAME or "SMART GROUP PG S").strip()
             is_merchant = True
         else:
             payee_vpa = settings.UPI_PAYEE_VPA.strip() if settings.UPI_PAYEE_VPA else ""
@@ -234,7 +235,7 @@ class UpiPaymentService:
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail="PG business UPI ID (UPI_PAYEE_VPA) is not configured. Please contact the PG management.",
                 )
-            payee_name = settings.UPI_PAYEE_NAME.strip() if settings.UPI_PAYEE_NAME else "SMART GROUP PG'S"
+            payee_name = settings.UPI_PAYEE_NAME.strip() if settings.UPI_PAYEE_NAME else "SMART GROUP PG S"
             is_merchant = bool(merchant_code)
 
         # 2. Lock invoice row and validate ownership
@@ -256,6 +257,8 @@ class UpiPaymentService:
         # 3. Calculate exact payable balance from DB (Never trust client-submitted amount)
         invoice_total = Decimal(str(invoice.amount))
         already_paid = Decimal(str(invoice.paid_amount))
+        if invoice_total <= Decimal("0.00"):
+            raise BadRequestError("Invoice amount must be greater than zero.")
         outstanding = invoice_total - already_paid
 
         if outstanding <= Decimal("0.00"):
@@ -272,7 +275,13 @@ class UpiPaymentService:
                 )
             )
             if existing:
+                if existing.status in ("PAID", "SUCCESS"):
+                    raise ConflictError("This payment attempt has already been settled.")
                 if existing.status not in ("FAILED", "CANCELLED"):
+                    if Decimal(str(existing.amount)) != outstanding:
+                        raise ConflictError(
+                            "Invoice outstanding balance has changed; please initiate a new payment attempt."
+                        )
                     # Rebuild UPI URI details for existing active payment attempt
                     txn_ref = existing.gateway_order_id or f"TXN{existing.id.hex[:12].upper()}"
                     prop = self.db.get(Property, invoice.property_id)
@@ -305,7 +314,9 @@ class UpiPaymentService:
                         sig_obj = {k: v for k, v in {"app": (package_name or app_name or "")[:80], "st": "INITIATED"}.items() if v}
                         initial_sig = json.dumps(sig_obj)[:255]
                     existing.gateway_order_id = transaction_ref
+                    existing.gateway_payment_id = None
                     existing.gateway_signature = initial_sig
+                    existing.paid_at = None
                     existing.status = "PENDING"
                     existing.amount = outstanding
                     existing.reservation_expires_at = now + timedelta(minutes=30)
@@ -410,6 +421,7 @@ class UpiPaymentService:
         """Builds app-specific intent URLs and metadata while keeping base upi_uri clean."""
         gpay_uri = f"{upi_uri}&package={GPAY_PACKAGE_NAME}"
         phonepe_uri = f"{upi_uri}&package={PHONEPE_PACKAGE_NAME}"
+        navi_uri = f"{upi_uri}&package={NAVI_PACKAGE_NAME}"
         paytm_uri = f"{upi_uri}&package={PAYTM_PACKAGE_NAME}"
         bhim_uri = f"{upi_uri}&package={BHIM_PACKAGE_NAME}"
 
@@ -426,6 +438,7 @@ class UpiPaymentService:
             "upi_uri": upi_uri,
             "google_pay_uri": gpay_uri,
             "phonepe_uri": phonepe_uri,
+            "navi_uri": navi_uri,
             "apps": {
                 "google_pay": {
                     "name": "Google Pay",
@@ -436,6 +449,11 @@ class UpiPaymentService:
                     "name": "PhonePe",
                     "package_name": PHONEPE_PACKAGE_NAME,
                     "intent_uri": phonepe_uri,
+                },
+                "navi": {
+                    "name": "Navi",
+                    "package_name": NAVI_PACKAGE_NAME,
+                    "intent_uri": navi_uri,
                 },
                 "paytm": {
                     "name": "Paytm",
@@ -452,7 +470,7 @@ class UpiPaymentService:
             "created_at": payment.created_at,
             "is_merchant_configured": is_merchant_configured,
             "merchant_code": merchant_code,
-            "bank_name": getattr(settings, "UPI_BANK_NAME", "Bank of Baroda"),
+            "bank_name": getattr(settings, "UPI_BANK_NAME", None),
         }
 
     def record_app_return(self, payment_id: uuid.UUID, resident: Resident) -> Payment:
@@ -763,8 +781,12 @@ class UpiPaymentService:
                 f"Settlement amount {paid_amount_decimal} exceeds invoice outstanding balance {invoice_total - current_paid}."
             )
 
-        # Enforce uniqueness of bank reference / UTR across all payments
-        clean_bank_ref = bank_reference.strip()
+        # Enforce non-empty and unique bank reference / UTR across all payments
+        clean_bank_ref = (bank_reference or "").strip()
+        if not clean_bank_ref:
+            raise BadRequestError("Verified bank_reference (UTR / RRN) cannot be empty.")
+        if paid_amount_decimal <= Decimal("0.00"):
+            raise BadRequestError("Settlement amount must be greater than zero.")
         existing_bank_ref = self.db.scalar(
             sa.select(Payment).where(
                 Payment.gateway_payment_id == clean_bank_ref,

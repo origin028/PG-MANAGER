@@ -30,11 +30,20 @@ router = APIRouter()
 
 
 def _build_room_read(room: Room, db: Session) -> RoomRead:
-    beds = db.query(Bed).filter(Bed.room_id == room.id, Bed.is_deleted == False).all()
+    beds = (
+        db.query(Bed)
+        .filter(Bed.room_id == room.id, Bed.is_deleted == False)
+        .order_by(Bed.bed_number.asc())
+        .all()
+    )
     bed_infos = []
     occupied_count = 0
     for b in beds:
-        res = db.query(Resident).filter(Resident.bed_id == b.id, Resident.status == "ACTIVE").first()
+        res = (
+            db.query(Resident)
+            .filter(Resident.bed_id == b.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")))
+            .first()
+        )
         is_occ = (b.status == "OCCUPIED") or (res is not None)
         if is_occ:
             occupied_count += 1
@@ -42,7 +51,7 @@ def _build_room_read(room: Room, db: Session) -> RoomRead:
             BedInfoInRoom(
                 id=b.id,
                 bed_number=b.bed_number,
-                status=b.status,
+                status="OCCUPIED" if res else b.status,
                 monthly_rent=float(b.monthly_rent) if b.monthly_rent is not None else float(room.base_monthly_rent or 0.0),
                 is_active=b.is_active,
                 resident_id=res.id if res else None,
@@ -72,6 +81,23 @@ def _build_room_read(room: Room, db: Session) -> RoomRead:
     )
 
 
+def _next_unique_bed_numbers(room_number: str, existing_beds: List[Bed], count: int) -> List[str]:
+    """Allocates `count` non-colliding bed numbers using A..Z then 27+ suffixes."""
+    existing_nums = {b.bed_number.strip().upper() for b in existing_beds if b.bed_number}
+    allocated: List[str] = []
+    idx = 0
+    for _ in range(count):
+        while True:
+            sfx = chr(65 + idx) if idx < 26 else str(idx + 1)
+            candidate = f"{room_number}-{sfx}"
+            idx += 1
+            if candidate.upper() not in existing_nums:
+                existing_nums.add(candidate.upper())
+                allocated.append(candidate)
+                break
+    return allocated
+
+
 @router.post("", response_model=APIResponse[RoomRead], status_code=status.HTTP_201_CREATED, summary="Create Room")
 def create_room(
     payload: RoomCreate,
@@ -81,22 +107,34 @@ def create_room(
     """Adds a new room to a PG property."""
     verify_property_access(payload.property_id, current_user, db)
 
+    clean_num = payload.room_number.strip().upper()
+    if not clean_num:
+        raise BadRequestError("Room number cannot be empty.")
+    if payload.floor_number < 0:
+        raise BadRequestError("Floor number cannot be negative.")
+    if payload.bed_count is not None and payload.bed_count < 0:
+        raise BadRequestError("Bed count cannot be negative.")
+
+    rent = payload.base_rent if payload.base_rent is not None else payload.base_monthly_rent
+    if rent is not None and rent < 0:
+        raise BadRequestError("Monthly rent cannot be negative.")
+    if payload.deposit_amount is not None and payload.deposit_amount < 0:
+        raise BadRequestError("Deposit amount cannot be negative.")
+
     # Check duplicate room number in property
     existing = db.scalar(
         sa.select(Room).where(
             Room.property_id == payload.property_id,
-            Room.room_number == payload.room_number.strip().upper(),
+            Room.room_number == clean_num,
         )
     )
     if existing:
-        raise ConflictError(f"Room number '{payload.room_number}' already exists in this property.")
-
-    rent = payload.base_rent if payload.base_rent is not None else payload.base_monthly_rent
+        raise ConflictError(f"Room number '{clean_num}' already exists in this property.")
 
     room = Room(
         property_id=payload.property_id,
         floor_number=payload.floor_number,
-        room_number=payload.room_number.strip().upper(),
+        room_number=clean_num,
         room_type=payload.room_type,
         base_monthly_rent=rent or 0.00,
         deposit_amount=payload.deposit_amount or 0.00,
@@ -164,12 +202,26 @@ def list_rooms(
         query = query.filter(Room.is_active == is_active)
 
     rooms = query.order_by(Room.floor_number.asc(), Room.room_number.asc()).all()
+    room_ids = [r.id for r in rooms]
+    occ_bed_ids = (
+        set(
+            db.scalars(
+                sa.select(Resident.bed_id).where(
+                    Resident.room_id.in_(room_ids),
+                    Resident.bed_id.isnot(None),
+                    Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")),
+                )
+            ).all()
+        )
+        if room_ids
+        else set()
+    )
 
     summaries = []
     for r in rooms:
         beds = db.query(Bed).filter(Bed.room_id == r.id, Bed.is_deleted == False, Bed.is_active == True).all()
         total_beds = len(beds)
-        occupied_beds = sum(1 for b in beds if b.status == "OCCUPIED")
+        occupied_beds = sum(1 for b in beds if b.status == "OCCUPIED" or b.id in occ_bed_ids)
         available_beds = max(0, total_beds - occupied_beds)
         summaries.append(
             RoomSummary(
@@ -213,11 +265,21 @@ def get_rooms_floor_wise(
         .all()
     )
 
+    occ_bed_ids = set(
+        db.scalars(
+            sa.select(Resident.bed_id).where(
+                Resident.property_id == property_id,
+                Resident.bed_id.isnot(None),
+                Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")),
+            )
+        ).all()
+    )
+
     floor_groups = defaultdict(list)
     for r in rooms:
         beds = db.query(Bed).filter(Bed.room_id == r.id, Bed.is_deleted == False, Bed.is_active == True).all()
         total_b = len(beds)
-        occ_b = sum(1 for b in beds if b.status == "OCCUPIED")
+        occ_b = sum(1 for b in beds if b.status == "OCCUPIED" or b.id in occ_bed_ids)
         floor_groups[r.floor_number].append(
             RoomSummary(
                 id=r.id,
@@ -294,12 +356,25 @@ def update_room(
     verify_property_access(room.property_id, current_user, db)
 
     update_dict = payload.model_dump(exclude_unset=True)
+    update_dict.pop("floor", None)
+    if "floor_number" in update_dict and update_dict["floor_number"] is not None and update_dict["floor_number"] < 0:
+        raise BadRequestError("Floor number cannot be negative.")
+    if "deposit_amount" in update_dict and update_dict["deposit_amount"] is not None and update_dict["deposit_amount"] < 0:
+        raise BadRequestError("Deposit amount cannot be negative.")
+
     if "base_rent" in update_dict and update_dict["base_rent"] is not None:
+        if update_dict["base_rent"] < 0:
+            raise BadRequestError("Monthly rent cannot be negative.")
         room.base_monthly_rent = update_dict["base_rent"]
         update_dict.pop("base_rent")
+    elif "base_monthly_rent" in update_dict and update_dict["base_monthly_rent"] is not None:
+        if update_dict["base_monthly_rent"] < 0:
+            raise BadRequestError("Monthly rent cannot be negative.")
 
-    if "room_number" in update_dict and update_dict["room_number"]:
-        clean_num = update_dict["room_number"].strip().upper()
+    if "room_number" in update_dict:
+        clean_num = (update_dict["room_number"] or "").strip().upper()
+        if not clean_num:
+            raise BadRequestError("Room number cannot be empty.")
         if clean_num != room.room_number:
             existing = db.scalar(
                 sa.select(Room).where(
@@ -312,26 +387,29 @@ def update_room(
             room.room_number = clean_num
         update_dict.pop("room_number")
 
-    if "add_beds" in update_dict and update_dict["add_beds"]:
+    if "add_beds" in update_dict and update_dict["add_beds"] is not None:
         num_new_beds = int(update_dict["add_beds"])
-        if num_new_beds > 0:
-            BedCapacityService.assert_can_add_beds_for_property(room.property_id, num_new_beds, db)
-            existing_beds = db.scalars(
-                sa.select(Bed).where(Bed.room_id == room.id, Bed.is_deleted == False)
-            ).all()
-            start_idx = len(existing_beds)
-            for i in range(num_new_beds):
-                sfx = chr(65 + start_idx + i) if (start_idx + i) < 26 else str(start_idx + i + 1)
-                bed = Bed(
-                    property_id=room.property_id,
-                    room_id=room.id,
-                    bed_number=f"{room.room_number}-{sfx}",
-                    status="AVAILABLE",
-                    monthly_rent=float(room.base_monthly_rent or 0.0),
-                    is_active=True,
-                    is_deleted=False,
-                )
-                db.add(bed)
+        if num_new_beds <= 0:
+            raise BadRequestError("Number of beds to add must be at least 1.")
+        if not room.is_active and not update_dict.get("is_active"):
+            raise BadRequestError("Cannot add beds to an archived room.")
+        BedCapacityService.assert_can_add_beds_for_property(room.property_id, num_new_beds, db)
+        existing_beds = db.scalars(
+            sa.select(Bed).where(Bed.room_id == room.id, Bed.is_deleted == False)
+        ).all()
+        for bed_num in _next_unique_bed_numbers(room.room_number, list(existing_beds), num_new_beds):
+            bed = Bed(
+                property_id=room.property_id,
+                room_id=room.id,
+                bed_number=bed_num,
+                status="AVAILABLE",
+                monthly_rent=float(room.base_monthly_rent or 0.0),
+                is_active=True,
+                is_deleted=False,
+            )
+            db.add(bed)
+        update_dict.pop("add_beds")
+    elif "add_beds" in update_dict:
         update_dict.pop("add_beds")
     if "auto_create_beds" in update_dict:
         update_dict.pop("auto_create_beds")
@@ -398,7 +476,7 @@ def delete_room(
                     sa.select(Bed.id).where(Bed.room_id == room.id)
                 ),
             ),
-            Resident.status == "ACTIVE",
+            Resident.status.in_(("ACTIVE", "NOTICE_PERIOD")),
         )
     )
     if active_resident:

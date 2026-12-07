@@ -20,7 +20,7 @@ router = APIRouter()
 
 
 def _build_bed_read(bed: Bed, db: Session) -> BedRead:
-    res = db.query(Resident).filter(Resident.bed_id == bed.id, Resident.status == "ACTIVE").first()
+    res = db.query(Resident).filter(Resident.bed_id == bed.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD"))).first()
     room = db.scalar(sa.select(Room).where(Room.id == bed.room_id))
     return BedRead(
         id=bed.id,
@@ -192,7 +192,7 @@ def list_beds(
 
     summaries = []
     for b in beds:
-        res = db.query(Resident).filter(Resident.bed_id == b.id, Resident.status == "ACTIVE").first()
+        res = db.query(Resident).filter(Resident.bed_id == b.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD"))).first()
         status_val = "OCCUPIED" if res else b.status
         room = db.scalar(sa.select(Room).where(Room.id == b.room_id))
         summaries.append(
@@ -277,7 +277,7 @@ def update_bed(
         new_status = update_dict["status"].upper()
         # If trying to mark AVAILABLE but there is an active resident:
         if new_status == "AVAILABLE":
-            active_res = db.scalar(sa.select(Resident).where(Resident.bed_id == bed.id, Resident.status == "ACTIVE"))
+            active_res = db.scalar(sa.select(Resident).where(Resident.bed_id == bed.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD"))))
             if active_res:
                 raise BadRequestError(f"Cannot set bed to AVAILABLE: Bed is currently occupied by resident '{active_res.full_name}'.")
         bed.status = new_status
@@ -309,7 +309,7 @@ def delete_bed(
         raise NotFoundError("Bed not found.")
     verify_property_access(bed.property_id, current_user, db)
 
-    active_res = db.scalar(sa.select(Resident).where(Resident.bed_id == bed.id, Resident.status == "ACTIVE"))
+    active_res = db.scalar(sa.select(Resident).where(Resident.bed_id == bed.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD"))))
     if active_res:
         raise BadRequestError(f"Cannot delete bed: It is currently occupied by resident '{active_res.full_name}'.")
 

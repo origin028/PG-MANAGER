@@ -1,0 +1,7 @@
+{
+  "name": "upi-intent",
+  "version": "1.0.0",
+  "description": "Local Expo SDK 58 Android native module for Direct UPI Intent chooser and callback parsing",
+  "main": "index.ts",
+  "private": true
+}

@@ -45,6 +45,7 @@ from app.schemas.resident_mobile import (
     ResidentStaySummary,
     StaffContactItem,
 )
+from app.services.upi_payment_service import compute_reconciliation_status
 
 
 class ResidentMobileService:
@@ -157,7 +158,7 @@ class ResidentMobileService:
         # Last payment
         last_payment = self.db.scalars(
             sa.select(Payment)
-            .where(Payment.resident_id == active_resident.id, Payment.status == "SUCCESS")
+            .where(Payment.resident_id == active_resident.id, Payment.status.in_(["PAID", "SUCCESS"]))
             .order_by(Payment.created_at.desc())
         ).first()
 
@@ -214,10 +215,14 @@ class ResidentMobileService:
                     payment_mode=getattr(p, "payment_mode", "UPI"),
                     payment_method=getattr(p, "payment_mode", "UPI"),
                     transaction_reference=p.transaction_reference,
+                    transaction_ref=p.gateway_order_id,
+                    bank_reference=p.gateway_payment_id,
+                    reconciliation_status=compute_reconciliation_status(p.status),
                     payment_date=p.paid_at or p.created_at,
                     status=p.status,
                     paid_at=p.paid_at or p.created_at,
                     receipt_available=receipt_available,
+                    receipt_id=rcpt.id if rcpt else None,
                     receipt_url=getattr(p, "receipt_url", None),
                     receipt_number=rcpt.receipt_number if rcpt else None,
                 )
@@ -325,10 +330,14 @@ class ResidentMobileService:
                     payment_mode=getattr(p, "payment_mode", "UPI"),
                     payment_method=getattr(p, "payment_mode", "UPI"),
                     transaction_reference=p.transaction_reference,
+                    transaction_ref=p.gateway_order_id,
+                    bank_reference=p.gateway_payment_id,
+                    reconciliation_status=compute_reconciliation_status(p.status),
                     payment_date=p.paid_at or p.created_at,
                     status=p.status,
                     paid_at=p.paid_at or p.created_at,
                     receipt_available=receipt_available,
+                    receipt_id=rcpt.id if rcpt else None,
                     receipt_url=getattr(p, "receipt_url", None),
                     receipt_number=rcpt.receipt_number if rcpt else None,
                 )
@@ -394,10 +403,14 @@ class ResidentMobileService:
                     payment_mode=getattr(p, "payment_mode", "UPI"),
                     payment_method=getattr(p, "payment_mode", "UPI"),
                     transaction_reference=p.transaction_reference,
+                    transaction_ref=p.gateway_order_id,
+                    bank_reference=p.gateway_payment_id,
+                    reconciliation_status=compute_reconciliation_status(p.status),
                     status=p.status,
                     payment_date=p.paid_at or p.created_at,
                     paid_at=p.paid_at or p.created_at,
                     receipt_available=receipt_available,
+                    receipt_id=rcpt.id if rcpt else None,
                     receipt_url=getattr(p, "receipt_url", None),
                     receipt_number=rcpt.receipt_number if rcpt else None,
                     created_at=p.created_at,
