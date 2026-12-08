@@ -27,7 +27,7 @@ function BedDots({ total, occupied }: { total: number; occupied: number }) {
 
 export default function RoomsTab() {
   const wide = useWide();
-  const { props, current, loading: propsLoading, reload: reloadProps } = useProperties();
+  const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
   const currentProp = props.find((p) => p.id === current);
   const fw = useData<{ floors: Floor[] }>(current ? `/rooms/floor-wise?property_id=${current}` : null);
   const cap = useData<Capacity>("/company/bed-capacity");
@@ -49,6 +49,7 @@ export default function RoomsTab() {
     <Screen onRefresh={() => { fw.reload(); cap.reload(); }} refreshing={fw.refreshing}>
       <Header back={false} title="Rooms" sub={currentProp?.name}
         action={current ? <SmallButton label="Add room" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} /> : undefined} />
+      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
       {floors.length ? (
         <Reveal>
           <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>

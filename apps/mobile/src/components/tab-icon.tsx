@@ -39,16 +39,15 @@ export function tabLabel(title: string) {
   return TabLabel;
 }
 
-/** A hook (not a static object) so it reads the live `color` at render time — needed for the
- * light/dark toggle in lib/theme-context.tsx to actually reach the tab bar — and so padding
- * tracks the REAL bottom safe-area inset instead of a flat guess. Deliberately no explicit
- * `height`: a fixed height tuned for an iPhone's home-indicator inset (~34) left a dead gap
- * on web/Android where that inset is ~0, and a smaller fixed height that accounted for the
- * inset then clipped the icon+label content itself on platforms with no inset (both were
- * guesses at a number react-navigation already sizes correctly from content + padding once
- * you stop overriding height). Call this at the top of each *Tabs component (unconditionally
- * — it's a hook), not inside a ternary. */
+/** A hook (not a static object) so it reads the live `color` at render time (needed for the
+ * light/dark toggle) and so padding tracks the real bottom safe-area inset. The height MUST be
+ * explicit: react-navigation otherwise fixes the bar at 49px + inset regardless of content, and
+ * with 8px padding top and bottom that left ~33px for a 30px icon pill plus its label, so the
+ * labels were cut off on phones (seen live on Android Chrome). 66 = 8 top + 30 icon + 2 gap +
+ * ~16 label + 8 bottom, grown by whatever home-indicator inset the device has. Call this at the
+ * top of each *Tabs component (unconditionally; it's a hook), not inside a ternary. */
 export function useTabBarBase() {
   const insets = useSafeAreaInsets();
-  return { backgroundColor: color.bg, borderTopColor: color.line, paddingTop: 8, paddingBottom: Math.max(8, insets.bottom) };
+  const bottom = Math.max(8, insets.bottom);
+  return { backgroundColor: color.bg, borderTopColor: color.line, paddingTop: 8, paddingBottom: bottom, height: 58 + bottom };
 }

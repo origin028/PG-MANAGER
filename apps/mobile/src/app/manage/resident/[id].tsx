@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Switch, Text, View } from "react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { Divider, Header, confirmAction, digits, nice } from "@/components/kit";
@@ -7,6 +7,7 @@ import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Row, Scre
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
+import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -70,6 +71,11 @@ export default function ResidentDetail() {
   const { id, invite } = useLocalSearchParams<{ id: string; invite?: string }>();
   const r = useData<Detail>(`/residents/${id}`);
   const dep = useData<Deposit>(`/residents/${id}/deposit`);
+  // Owners with more than one PG: point the shared PG selection at this resident's PG, so going
+  // back to Residents/Rooms lists them instead of an unrelated PG showing "No residents yet".
+  const { setCurrent } = useProperties();
+  const residentPg = r.data?.property_id;
+  useEffect(() => { if (residentPg) setCurrent(residentPg); }, [residentPg, setCurrent]);
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

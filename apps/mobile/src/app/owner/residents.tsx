@@ -12,7 +12,7 @@ import { useData } from "@/lib/use-data";
 type R = { id: string; full_name: string; phone: string; room_number?: string; bed_number?: string; status: string; kyc_status?: string; portal_enabled?: boolean; kyc_days_left?: number | null };
 
 export default function ResidentsTab() {
-  const { props, current, loading: propsLoading, reload: reloadProps } = useProperties();
+  const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
   const currentProp = props.find((p) => p.id === current);
   const [status, setStatus] = useState("ACTIVE");
   const [q, setQ] = useState("");
@@ -60,6 +60,7 @@ export default function ResidentsTab() {
           <Body style={{ color: onBrandBlack, flex: 1 }}>{waiting} new {waiting === 1 ? "sign-up" : "sign-ups"} waiting for approval</Body>
         </Card>
       ) : null}
+      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
       {current ? (
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), height: 50, marginBottom: space(3) }}>
