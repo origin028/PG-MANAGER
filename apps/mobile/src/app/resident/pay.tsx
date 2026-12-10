@@ -130,14 +130,7 @@ export default function Pay() {
         discoverInstalledUpiApps(),
       ]);
 
-      if (Platform.OS === "android") {
-        setPicker({
-          invoice,
-          upi,
-          nativeModuleAvailable: discovery.nativeModuleAvailable,
-          installedApps: discovery.installedApps,
-        });
-      } else if (Platform.OS === "ios") {
+      if (Platform.OS === "ios") {
         const res = await launchDirectUpiIntent(upi.upi_uri, null);
         if (res.mode === "linking" && res.launched) {
           pending.current = upi;
@@ -147,10 +140,19 @@ export default function Pay() {
           if (res.mode === "linking" && res.error) setError(res.error);
         }
       } else {
-        setActive(upi);
+        // Android and the deployed web build: an overlay sheet to pick the UPI app. (On the web
+        // this used to just add a small card at the top of the page, so the button looked dead.)
+        setPicker({
+          invoice,
+          upi,
+          nativeModuleAvailable: discovery.nativeModuleAvailable,
+          installedApps: discovery.installedApps,
+        });
       }
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(message);
+      toast(message, "error");
     } finally {
       setBusy(null);
     }
@@ -310,6 +312,20 @@ export default function Pay() {
     }
   }
 
+  const isWeb = Platform.OS === "web";
+
+  /** Manual-pay details + confirm/cancel. Inline card on native; inside a sheet on web (always in view). */
+  const activeDetails = (a: UpiInitiate) => (
+    <>
+      <Body>Direct UPI payment with zero extra fee. Pay from any UPI app using these details:</Body>
+      <Row label="UPI ID" value={a.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
+      <Row label="Payee name" value={a.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
+      <Row label="Reference" value={a.transaction_ref} />
+      <Button title="I've paid — submit for verification" onPress={markManualPaid} />
+      <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
+    </>
+  );
+
   const open = (inv.data ?? []).filter((i) => i.can_pay && i.outstanding_balance > 0);
   const installedPkgSet = new Set((picker?.installedApps ?? []).map((a) => a.packageName));
   const extraInstalledApps = (picker?.installedApps ?? []).filter(
@@ -330,15 +346,10 @@ export default function Pay() {
         </Reveal>
       ) : null}
 
-      {active && !submittedNote ? (
+      {active && !submittedNote && !isWeb ? (
         <Card style={{ gap: space(3), marginBottom: space(3), borderWidth: 1, borderColor: color.ink }}>
           <Text style={[type.h2, { color: color.ink }]}>Pay {rupees(active.amount)}</Text>
-          <Body>Direct UPI payment with zero extra fee. Pay from any UPI app using these details:</Body>
-          <Row label="UPI ID" value={active.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
-          <Row label="Payee name" value={active.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
-          <Row label="Reference" value={active.transaction_ref} />
-          <Button title="I've paid — submit for verification" onPress={markManualPaid} />
-          <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(active)} />
+          {activeDetails(active)}
         </Card>
       ) : null}
 
@@ -511,6 +522,21 @@ export default function Pay() {
           </View>
         ) : null}
       </Sheet>
+
+      {isWeb ? (
+        <Sheet
+          open={!!active && !submittedNote && !picker}
+          onClose={() => { if (active) cancelActiveAttempt(active); }}
+          title={active ? `Pay ${rupees(active.amount)}` : "Pay"}
+        >
+          {active ? (
+            <View style={{ gap: space(3) }}>
+              {error ? <ErrorBox message={error} /> : null}
+              {activeDetails(active)}
+            </View>
+          ) : null}
+        </Sheet>
+      ) : null}
 
       <Sheet open={!!receipt} onClose={() => setReceipt(null)} title="Payment receipt">
         {receipt ? (

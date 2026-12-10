@@ -69,7 +69,23 @@ export async function launchDirectUpiIntent(
   }
 
   if (Platform.OS === "web") {
-    return { mode: "linking", launched: false, error: "Direct UPI apps cannot be opened in a web browser." };
+    // The deployed web app runs in a browser, where there is no native bridge. On a phone the
+    // browser hands upi:// (and the per-app schemes) to the installed UPI app; on a desktop there
+    // is no UPI app to open, so say so and let the caller show the UPI ID instead.
+    if (!isMobileBrowser()) {
+      return {
+        mode: "linking",
+        launched: false,
+        error: "UPI apps open on a phone. Open this page on your phone, or pay to the UPI ID below and tap “I've paid”.",
+      };
+    }
+    try {
+      const appId = KNOWN_UPI_APPS.find((a) => a.packageName === packageName)?.id;
+      globalThis.location.href = upiDeepLink(upiUri, appId);
+      return { mode: "linking", launched: true };
+    } catch (err) {
+      return { mode: "linking", launched: false, error: (err as Error)?.message || "Could not launch UPI app." };
+    }
   }
 
   try {
@@ -85,6 +101,26 @@ export async function launchDirectUpiIntent(
       launched: false,
       error: (err as Error)?.message || "Could not launch UPI app.",
     };
+  }
+}
+
+/** True when the web build is opened in a phone/tablet browser (the only place a UPI app can open from the web). */
+export function isMobileBrowser(): boolean {
+  if (Platform.OS !== "web" || typeof navigator === "undefined") return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+/**
+ * Per-app deep links for browsers. Generic `upi://pay` shows the phone's own chooser; Google Pay,
+ * PhonePe and Paytm have well-known schemes that skip the chooser. Anything else uses the generic link.
+ */
+export function upiDeepLink(upiUri: string, appId?: UpiAppOptionInfo["id"] | null): string {
+  const q = upiUri.includes("?") ? upiUri.slice(upiUri.indexOf("?")) : "";
+  switch (appId) {
+    case "google_pay": return `tez://upi/pay${q}`;
+    case "phonepe": return `phonepe://pay${q}`;
+    case "paytm": return `paytmmp://pay${q}`;
+    default: return upiUri;
   }
 }
 
