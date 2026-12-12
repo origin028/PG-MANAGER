@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { IdentificationBadge, Plus } from "phosphor-react-native";
-import { Header, ListRow, SmallButton, confirmAction, digits, nice } from "@/components/kit";
+import { Header, ListRow, SmallButton, confirmAction, digits, nice, PropertyPicker } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useProperties } from "@/lib/owner";
@@ -38,7 +38,7 @@ export default function Staff() {
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
       <Header title="Staff" sub={list.data?.length ? `Monthly salaries ${rupees(total)}` : undefined}
-        action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: new Date().toISOString().slice(0, 10), property_id: current ?? "" })} /> : undefined} />
+        action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: new Date().toISOString().slice(0, 10), property_id: current ?? "" })} /> : undefined} />
       {f ? (
         <Card style={{ marginBottom: space(4) }}>
           <Text style={[type.h2, { color: color.ink, marginBottom: space(4) }]}>{f.id ? "Edit staff" : "New staff member"}</Text>
@@ -49,7 +49,7 @@ export default function Staff() {
           <Field label="Mobile" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
           <Field label="Monthly salary (₹)" value={f.salary} onChangeText={(t) => set("salary")(digits(t))} keyboardType="number-pad" />
           <Field label="Joining date" value={f.joining_date} onChangeText={set("joining_date")} placeholder="YYYY-MM-DD" />
-          {props.length > 1 ? <Segmented value={f.property_id} onChange={set("property_id")} options={props.map((p) => ({ value: p.id, label: p.name }))} /> : null}
+          {props.length > 1 ? <><Text style={[type.label, { color: color.ink, marginBottom: space(1.5) }]}>Works at</Text><PropertyPicker props={props} value={f.property_id} onChange={set("property_id")} /></> : null}
           {error ? <ErrorBox message={error} /> : null}
           <Button title={f.id ? "Save" : "Add staff"} onPress={save} loading={busy} disabled={f.name.trim().length < 2 || digits(f.phone).length < 10} />
           {f.id ? <Button title="Remove from staff" variant="danger" onPress={() => remove(list.data!.find((s) => s.id === f.id)!)} style={{ marginTop: space(2) }} /> : null}
@@ -59,7 +59,7 @@ export default function Staff() {
       {list.loading ? <LoadingCards n={2} /> : all.error && !all.isEmptyError ? <ErrorBox message={all.error} onRetry={all.reload} /> : list.data?.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {list.data.map((s) => (
-            <ListRow key={s.id} leading={<IdentificationBadge size={24} color={color.ink} weight="light" />} title={s.name} sub={`${nice(s.role)} · ${s.phone} · ${rupees(s.salary)}/mo`}
+            <ListRow key={s.id} leading={<IdentificationBadge size={24} color={color.ink} weight="light" />} title={s.name} sub={`${nice(s.role)}, ${s.phone}, ${rupees(s.salary)} a month`}
               right={!s.is_active ? <Badge label="Inactive" /> : undefined}
               onPress={() => setF({ id: s.id, name: s.name, role: s.role, phone: s.phone, salary: String(s.salary ?? ""), joining_date: s.joining_date ?? "", property_id: s.property_id ?? current ?? "" })} />
           ))}

@@ -33,7 +33,7 @@ export function BedPicker({ propertyId, value, onChange }: { propertyId?: string
   return (
     <View>
       <Segmented value={value} onChange={(id) => { const b = beds.find((x) => x.id === id); if (b) onChange(b); }}
-        options={beds.map((b) => ({ value: b.id, label: `Room ${b.room_number ?? "?"} · ${b.bed_number}` }))} />
+        options={beds.map((b) => ({ value: b.id, label: `Room ${b.room_number ?? "?"}, bed ${b.bed_number}` }))} />
     </View>
   );
 }

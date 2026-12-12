@@ -29,7 +29,7 @@ export default function Announcements() {
 
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
-      <Header title="Announcements" sub="Shown on residents' home screen." action={!f ? <SmallButton label="New" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => setF({ title: "", content: "", target: "all" })} /> : undefined} />
+      <Header title="Announcements" sub="Shown on residents' home screen." action={!f ? <SmallButton label="New" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setF({ title: "", content: "", target: "all" })} /> : undefined} />
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
       {f ? (
         <Card style={{ marginBottom: space(4) }}>
@@ -51,7 +51,7 @@ export default function Announcements() {
                 <Badge label={a.is_active ? "Live" : "Paused"} tone={a.is_active ? "ok" : "neutral"} />
               </View>
               <Body>{a.content}</Body>
-              <Body muted>{a.property_name ?? "All homes"} · {fmtDate(a.created_at)}</Body>
+              <Body muted>{a.property_name ?? "All homes"}, {fmtDate(a.created_at)}</Body>
               <View style={{ flexDirection: "row", gap: space(5), marginTop: space(2) }}>
                 <Pressable onPress={() => setF({ id: a.id, title: a.title, content: a.content, target: a.property_id ?? "all" })}><Text style={[type.label, { color: color.ink }]}>Edit</Text></Pressable>
                 <Pressable onPress={() => toggle(a)}><Text style={[type.label, { color: color.ink }]}>{a.is_active ? "Pause" : "Resume"}</Text></Pressable>

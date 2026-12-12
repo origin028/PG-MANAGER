@@ -40,7 +40,7 @@ export default function Properties() {
 
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
-      <Header title="Properties" action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => setF({ ...blank })} /> : undefined} />
+      <Header title="Properties" action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setF({ ...blank })} /> : undefined} />
       {f ? (
         <Card style={{ marginBottom: space(4) }}>
           <Text style={[type.h2, { color: color.ink, marginBottom: space(4) }]}>{f.id ? "Edit property" : "New property"}</Text>
@@ -69,7 +69,7 @@ export default function Properties() {
       {list.loading ? <LoadingCards n={2} /> : list.error && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={list.reload} /> : listOf(list.data as never).length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {listOf<P>(list.data as never).map((p) => (
-            <ListRow key={p.id} leading={<Buildings size={24} color={color.ink} weight="light" />} title={p.name} sub={[p.code, p.city, nice(p.property_type)].filter(Boolean).join(" · ")}
+            <ListRow key={p.id} leading={<Buildings size={24} color={color.ink} weight="light" />} title={p.name} sub={[p.code, p.city, nice(p.property_type)].filter(Boolean).join(", ")}
               right={p.is_active === false ? <Badge label="Inactive" /> : undefined} onPress={() => edit(p)} />
           ))}
         </Card>

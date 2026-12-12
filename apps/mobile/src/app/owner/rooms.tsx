@@ -2,13 +2,13 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { Bed, Plus } from "phosphor-react-native";
-import { Header, NoPropertyState, SmallButton } from "@/components/kit";
-import { CountUp, ProgressBar, Reveal } from "@/components/motion";
-import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } from "@/components/ui";
+import { PropertyPicker, Header, NoPropertyState, SmallButton } from "@/components/kit";
+import { Reveal } from "@/components/motion";
+import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, StatStrip, tap } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { roomTypeLabel } from "@/lib/rooms";
-import { color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
+import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Room = { id: string; room_number: string; floor_number: number; room_type: string; base_rent: number; total_beds: number; occupied_beds: number; available_beds: number; is_active: boolean };
@@ -19,7 +19,7 @@ function BedDots({ total, occupied }: { total: number; occupied: number }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
       {Array.from({ length: total }, (_, i) => (
-        <View key={i} style={{ width: 16, height: 16, borderRadius: 5, backgroundColor: i < occupied ? color.ink : color.okBg, borderWidth: 1.5, borderColor: i < occupied ? color.ink : color.ok }} />
+        <View key={i} style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: i < occupied ? color.accent : "transparent", borderWidth: 1.5, borderColor: i < occupied ? color.accent : color.ink3, borderStyle: i < occupied ? "solid" : "dashed" }} />
       ))}
     </View>
   );
@@ -47,27 +47,15 @@ export default function RoomsTab() {
 
   return (
     <Screen onRefresh={() => { fw.reload(); cap.reload(); }} refreshing={fw.refreshing}>
-      <Header back={false} title="Rooms" sub={currentProp?.name}
-        action={current ? <SmallButton label="Add room" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} /> : undefined} />
-      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <Header back={false} title="Rooms" sub={props.length > 1 ? undefined : currentProp?.name}
+        action={current ? <SmallButton label="Add room" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} /> : undefined} />
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {floors.length ? (
-        <Reveal>
-          <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>
-            <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: space(2) }}>
-              <View style={{ gap: 2 }}>
-                <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap" }}>
-                  <CountUp value={totals.beds - totals.occ} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
-                  <Text style={[type.body, { color: "#ffffffcc" }]}> beds free · </Text>
-                  <CountUp value={emptyRoomsCount} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
-                  <Text style={[type.body, { color: "#ffffffcc" }]}> rooms empty</Text>
-                </View>
-                <Text style={[type.small, { color: "#ffffff88" }]}>{totals.beds - totals.occ} of {totals.beds} beds free · {emptyRoomsCount} of {totalRoomsCount} rooms empty</Text>
-              </View>
-              <Text style={[type.label, { color: onBrandBlack }]}>{totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0}% full</Text>
-            </View>
-            <ProgressBar pct={totals.beds ? (totals.occ / totals.beds) * 100 : 0} dark />
-          </Card>
-        </Reveal>
+        <StatStrip tone="brand" style={{ marginBottom: space(4) }} items={[
+          { label: `of ${totals.beds} beds free`, value: totals.beds - totals.occ },
+          { label: `of ${totalRoomsCount} rooms empty`, value: emptyRoomsCount },
+          { label: "occupied", value: `${totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0}%` },
+        ]} />
       ) : null}
       {floors.length ? (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(4) }}>
@@ -90,23 +78,21 @@ export default function RoomsTab() {
             <View key={f.floor_number} style={{ marginBottom: space(6) }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", marginBottom: space(3) }}>
                 <Text style={[type.h2, { color: color.ink }]}>{f.floor_number === 0 ? "Ground floor" : `Floor ${f.floor_number}`}</Text>
-                <Body muted style={{ fontSize: 13, fontWeight: "600" }}>
-                  {emptyFloorRooms} {emptyFloorRooms === 1 ? "room" : "rooms"} empty · {f.available_beds} beds free
-                </Body>
+                <Text style={[type.small, { color: color.ink3 }]}>
+                  {f.available_beds ? `${f.available_beds} ${f.available_beds === 1 ? "bed" : "beds"} free${emptyFloorRooms ? `, ${emptyFloorRooms} ${emptyFloorRooms === 1 ? "room" : "rooms"} empty` : ""}` : "All full"}
+                </Text>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(3) }}>
                 {f.rooms.map((r, i) => (
-                  <Reveal key={r.id} index={i} style={{ width: wide ? 230 : "47.8%" }}>
+                  <Reveal key={r.id} index={i} style={{ width: wide ? "18.9%" : "48%" }}>
                     <Card onPress={() => { tap(); router.push({ pathname: "/manage/room/[id]", params: { id: r.id } }); }}
-                      style={{ padding: space(4), gap: space(3), opacity: r.is_active ? 1 : 0.5 }}>
+                      style={{ padding: space(3.5), gap: space(2.5), opacity: r.is_active ? 1 : 0.5 }}>
                       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                        <Text style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: color.ink }}>{r.room_number}</Text>
-                        <View style={{ backgroundColor: r.available_beds ? color.okBg : color.cream, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
-                          <Text style={[type.small, { fontWeight: "700", color: r.available_beds ? color.ok : color.ink3 }]}>{r.available_beds ? `${r.available_beds} free` : "Full"}</Text>
-                        </View>
+                        <Text style={{ fontSize: 18, lineHeight: 24, fontWeight: "700", letterSpacing: -0.3, color: color.ink }}>{r.room_number}</Text>
+                        <Text style={[type.small, { fontWeight: "600", color: r.available_beds ? color.ok : color.ink3 }]}>{r.available_beds ? `${r.available_beds} free` : "Full"}</Text>
                       </View>
                       <BedDots total={r.total_beds} occupied={r.occupied_beds} />
-                      <Body muted style={{ fontSize: 13 }}>{roomTypeLabel(r.room_type)} · {rupees(r.base_rent)}</Body>
+                      <Body muted style={{ fontSize: 13 }}>{roomTypeLabel(r.room_type)}, {rupees(r.base_rent)}</Body>
                     </Card>
                   </Reveal>
                 ))}

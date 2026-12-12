@@ -45,7 +45,7 @@ export default function Leads() {
 
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
-      <Header title="Leads" sub="People who asked about a room." action={!add ? <SmallButton label="Add" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => setAdd({ name: "", phone: "", requirement: "" })} /> : undefined} />
+      <Header title="Leads" sub="People who asked about a room." action={!add ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setAdd({ name: "", phone: "", requirement: "" })} /> : undefined} />
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
       {add ? (
         <Card style={{ marginBottom: space(4) }}>
@@ -67,17 +67,18 @@ export default function Leads() {
                 <Badge label={nice(l.status)} tone={statusTone(l.status === "BOOKED" ? "ACTIVE" : l.status === "LOST" ? "REJECTED" : "PENDING")} />
               </View>
               {l.requirement ? <Body>{l.requirement}</Body> : null}
-              <Body muted>{nice(l.source ?? "")} · {fmtDate(l.created_at)}</Body>
-              <View style={{ flexDirection: "row", gap: space(2), marginTop: space(1) }}>
+              <Body muted>{[nice(l.source ?? ""), fmtDate(l.created_at)].filter(Boolean).join(", ")}</Body>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(1) }}>
                 <SmallButton label="Call" tone="light" icon={<Phone size={16} color={color.ink} />} onPress={() => Linking.openURL(`tel:${l.phone}`)} />
                 <SmallButton label="Delete" tone="danger" onPress={() => confirmAction("Delete lead?", l.name, "Delete", () => run(() => api(`/leads/${l.id}`, { method: "DELETE" })))} />
                 {!["BOOKED", "LOST"].includes(l.status) ? <SmallButton label="Make resident" onPress={() => setConvert({ lead: l, bed: null, rent: "", deposit: "" })} /> : null}
               </View>
               {!["BOOKED", "LOST"].includes(l.status) ? (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(4), marginTop: space(1) }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(4), marginTop: space(1) }}>
+                  <Text style={[type.small, { color: color.ink3 }]}>Move to</Text>
                   {STAGES.filter((s) => s !== l.status && s !== "BOOKED").map((s) => (
                     <Pressable key={s} onPress={() => (s === "LOST" ? confirmAction("Mark as lost?", l.name, "Mark lost", () => setStatus(l, s)) : setStatus(l, s))}>
-                      <Text style={[type.label, { color: s === "LOST" ? color.bad : color.ink2 }]}>{nice(s)}</Text>
+                      <Text style={[type.label, { color: s === "LOST" ? color.bad : color.accent }]}>{nice(s)}</Text>
                     </Pressable>
                   ))}
                 </View>

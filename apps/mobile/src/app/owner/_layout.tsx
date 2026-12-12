@@ -71,13 +71,13 @@ export default function OwnerTabs() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: color.ink,
+        tabBarActiveTintColor: color.accent,
         tabBarInactiveTintColor: color.ink3,
         tabBarStyle: wide ? { display: "none" } : tabBarBase,
         tabBarBadgeStyle: { backgroundColor: color.bad, fontSize: 10, fontWeight: "700" },
         tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
         sceneStyle: { backgroundColor: color.bg },
-        animation: "shift",
+        animation: "none",
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House), tabBarLabel: tabLabel("Home") }} />

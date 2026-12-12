@@ -29,12 +29,12 @@ function ContactRow({ c, propertyName }: { c: Contact; propertyName: string }) {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{c.name}</Text>
-          <Body muted style={{ fontSize: 13 }}>{c.role}{c.availability_hours ? ` · ${c.availability_hours}` : ""}</Body>
+          <Body muted style={{ fontSize: 13 }}>{c.role}{c.availability_hours ? `, ${c.availability_hours}` : ""}</Body>
         </View>
       </View>
       <View style={{ flexDirection: "row", gap: space(2) }}>
         <Pressable onPress={() => call(c.phone)} style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(2), height: 46, borderRadius: radius.pill, backgroundColor: color.ink }}>
-          <Phone size={17} color={color.bg} weight="fill" />
+          <Phone size={17} color={color.onAccent} weight="fill" />
           <Text style={[type.label, { color: color.bg }]}>Call</Text>
         </Pressable>
         <Pressable onPress={() => whatsapp(c.phone, propertyName)} style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(2), height: 46, borderRadius: radius.pill, borderWidth: 1, borderColor: color.line }}>

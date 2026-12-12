@@ -12,12 +12,12 @@ export default function KitchenTabs() {
   return (
     <Tabs screenOptions={{
       headerShown: false,
-      tabBarActiveTintColor: color.ink,
+      tabBarActiveTintColor: color.accent,
       tabBarInactiveTintColor: color.ink3,
       tabBarStyle: wide ? { display: "none" } : tabBarBase,
       tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
       sceneStyle: { backgroundColor: color.bg },
-      animation: "shift",
+      animation: "none",
     }}>
       <Tabs.Screen name="index" options={{ title: "Scan", tabBarIcon: icon(Scan), tabBarLabel: tabLabel("Scan") }} />
       <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: icon(ChartBar), tabBarLabel: tabLabel("Today") }} />

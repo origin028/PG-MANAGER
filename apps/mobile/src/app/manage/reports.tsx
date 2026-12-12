@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Export } from "phosphor-react-native";
-import { Divider, Header, NoPropertyState } from "@/components/kit";
-import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen, Segmented } from "@/components/ui";
+import { PropertyPicker, Divider, Header, NoPropertyState } from "@/components/kit";
+import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { downloadProtected } from "@/lib/download";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space } from "@/lib/theme";
@@ -21,7 +21,7 @@ export default function Reports() {
   return (
     <Screen onRefresh={() => { occ.reload(); fin.reload(); }} refreshing={fin.refreshing}>
       <Header title="Reports" />
-      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {error ? <ErrorBox message={error} /> : null}
       {propsLoading ? <LoadingCards n={2} /> : !current ? (
         <NoPropertyState title="No PG added yet" body="Add your first PG property to view occupancy and financial reports." />
@@ -40,7 +40,7 @@ export default function Reports() {
           {fin.loading ? <LoadingCards n={1} /> : fin.error && !fin.isEmptyError ? <ErrorBox message={fin.error} onRetry={fin.reload} /> : fin.data ? (
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Collected" value={rupees(fin.data.gross_collections)} /><Divider />
-              {Object.entries(fin.data.collections_by_mode ?? {}).map(([m, v]) => <Row key={m} label={`   by ${m.toLowerCase().replace("_", " ")}`} value={rupees(v)} />)}
+              {Object.entries(fin.data.collections_by_mode ?? {}).map(([m, v]) => <Row key={m} label={`Paid by ${m === "UPI" ? "UPI" : m.charAt(0) + m.slice(1).toLowerCase().replace("_", " ")}`} value={rupees(v)} />)}
               <Row label="Spent" value={rupees(fin.data.total_expenses)} /><Divider />
               <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
               <Row label="Rent pending" value={rupees(fin.data.pending_rent)} />
@@ -48,7 +48,7 @@ export default function Reports() {
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No financial data yet" body="Recorded payments and expenses appear in this summary." />}
           <H2>Export to Excel</H2>
           <Body muted style={{ marginBottom: space(3) }}>CSV files open in Excel and Google Sheets.</Body>
-          <View style={{ gap: space(2) }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
             <Button title="Payments (CSV)" variant="secondary" icon={<Export size={18} color={color.ink} />} onPress={() => run(`/reports/payments/export${current ? `?property_id=${current}` : ""}`, "payments.csv")} />
             {current ? <Button title="Occupancy (CSV)" variant="secondary" icon={<Export size={18} color={color.ink} />} onPress={() => run(`/reports/occupancy/export?property_id=${current}`, "occupancy.csv")} /> : null}
           </View>

@@ -9,7 +9,7 @@ export default function More() {
   // Built inside the component (not at module scope) so `color.ink` is read fresh on every
   // render — this screen is a real tab, and module-scope JSX would freeze light-mode icon
   // colors forever, never picking up the light/dark toggle's remount.
-  const ICON = { size: 24, color: color.ink, weight: "light" as const };
+  const ICON = { size: 22, color: color.accent, weight: "regular" as const };
   const groups: { title: string; items: { icon: React.ReactNode; title: string; sub: string; href: string }[] }[] = [
     { title: "Finance & Reports", items: [
       { icon: <ChartBar {...ICON} />, title: "Finance", sub: "P&L, expense breakdown, monthly trends", href: "/manage/finance" },
@@ -40,7 +40,7 @@ export default function More() {
       {groups.map((g) => (
         <View key={g.title}>
           <H2 style={{ marginTop: 0 }}>{g.title}</H2>
-          <Card style={{ paddingVertical: 0, marginBottom: 24 }}>
+          <Card style={{ paddingVertical: 4, marginBottom: 20 }}>
             {g.items.map((it, i) => (
               <View key={it.title}>
                 {i ? <Divider /> : null}

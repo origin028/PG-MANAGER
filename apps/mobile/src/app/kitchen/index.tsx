@@ -39,7 +39,7 @@ export default function KitchenScan() {
       <SafeAreaView style={{ flex: 1, backgroundColor: color.bg, alignItems: "center", justifyContent: "center", padding: space(8), gap: space(4) }}>
         <ScanIcon size={52} color={color.ink} weight="light" />
         <Text style={[type.h2, { color: color.ink, textAlign: "center" }]}>Allow the camera to scan meal passes</Text>
-        <Button title="Allow camera" onPress={requestPermission} style={{ alignSelf: "stretch" }} />
+        <Button title="Allow camera" onPress={requestPermission} />
       </SafeAreaView>
     );
   }
@@ -59,7 +59,7 @@ export default function KitchenScan() {
           {result.ok ? <CheckCircle size={96} color="#fff" weight="fill" /> : <Prohibit size={96} color="#fff" weight="bold" />}
           <Text style={{ fontSize: 34, fontWeight: "800", color: "#fff", textAlign: "center", letterSpacing: -0.8 }}>{result.ok ? "Serve" : "Don't serve"}</Text>
           {result.resident?.name ? <Text style={[type.h2, { color: "#fff", textAlign: "center" }]}>{result.resident.name}</Text> : null}
-          {result.resident?.room ? <Body style={{ color: "#ffffffdd" }}>Room {result.resident.room}{result.resident.bed ? ` · Bed ${result.resident.bed}` : ""}</Body> : null}
+          {result.resident?.room ? <Body style={{ color: "#ffffffdd" }}>Room {result.resident.room}{result.resident.bed ? `, bed ${result.resident.bed}` : ""}</Body> : null}
           <Body style={{ color: "#ffffffee", textAlign: "center", marginTop: space(2) }}>{result.message}</Body>
         </View>
       ) : null}

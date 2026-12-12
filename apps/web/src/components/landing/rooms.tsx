@@ -57,7 +57,7 @@ function TiltCard({ title, line, photo, index }: (typeof rooms)[number] & { inde
             <h3 className="text-3xl font-semibold tracking-[-0.04em]">{title}</h3>
             <p className="mt-1.5 max-w-[34ch] text-[15px] leading-relaxed text-ink-3">{line}</p>
           </div>
-          <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-full bg-ink text-paper transition-[transform,background-color] duration-500 group-hover:rotate-45 group-hover:bg-leaf">
+          <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-full bg-leaf text-paper transition-[transform,background-color] duration-500 group-hover:rotate-45 group-hover:bg-leaf-2">
             <ArrowUpRight size={20} weight="bold" />
           </span>
         </div>

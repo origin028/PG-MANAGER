@@ -1,7 +1,7 @@
 import { Text, View } from "react-native";
 import { Fingerprint } from "phosphor-react-native";
-import { Header } from "@/components/kit";
-import { Badge, Body, Card, Empty, LoadingCards, Screen, Segmented } from "@/components/ui";
+import { PropertyPicker, Header } from "@/components/kit";
+import { Badge, Body, Card, Empty, LoadingCards, Screen, StatStrip } from "@/components/ui";
 import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -14,16 +14,13 @@ export default function AttendanceScreen() {
   return (
     <Screen onRefresh={att.reload} refreshing={att.refreshing}>
       <Header title="Attendance" sub="From the fingerprint machine, today." />
-      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {propsLoading || att.loading ? <LoadingCards n={2} /> : att.data && att.data.punches.length ? (
         <>
-          <View style={{ flexDirection: "row", gap: space(3) }}>
-            <Card style={{ flex: 1 }}><Text style={{ fontSize: 30, fontWeight: "700", color: color.ink }}>{att.data.currently_in}</Text><Body muted>Inside</Body></Card>
-            <Card style={{ flex: 1 }}><Text style={{ fontSize: 30, fontWeight: "700", color: color.ink }}>{att.data.currently_out}</Text><Body muted>Out</Body></Card>
-          </View>
+          <StatStrip items={[{ label: "Inside now", value: att.data.currently_in }, { label: "Out", value: att.data.currently_out }]} />
           <Card style={{ marginTop: space(3), paddingVertical: space(1) }}>
             {[...att.data.punches].reverse().map((p, i) => (
-              <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3) }}>
+              <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3), borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
                 <Text style={[type.body, { color: color.ink, flex: 1 }]}>{p.resident_name ?? `Fingerprint #${p.device_user_id}`}</Text>
                 <Body muted>{new Date(p.punched_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</Body>
                 <Badge label={p.direction === "IN" ? "In" : "Out"} tone={p.direction === "IN" ? "ok" : "neutral"} />

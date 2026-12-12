@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
-  Megaphone, QrCode, SignOut, User, Users, Wallet,
+  Megaphone, QrCode, SignOut, User, UserPlus, Users, Wallet,
 } from "phosphor-react-native";
 import { Brand } from "@/components/brand";
 import { confirmAction } from "@/components/kit";
@@ -27,12 +27,13 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/manage/complaints", label: "Complaints", icon: ChatCircleDots },
     { href: "/manage/menu", label: "Food menu", icon: ForkKnife },
     { href: "/manage/announcements", label: "Announcements", icon: Megaphone },
+    { href: "/manage/leads", label: "Leads", icon: UserPlus },
     { href: "/manage/staff", label: "Staff", icon: IdentificationBadge },
     { href: "/manage/attendance", label: "Attendance", icon: Fingerprint },
   ] },
-  { items: [
+  { group: "Setup", items: [
     { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
-    { href: "/manage/kitchen", label: "Kitchen & meal passes", icon: CookingPot, disabled: true },
+    { href: "/manage/kitchen", label: "Kitchen", icon: CookingPot },
     { href: "/manage/settings", label: "Settings", icon: Gear },
   ] },
 ];
@@ -67,27 +68,26 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
 
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: "transparent", padding: space(3), gap: space(3) }}>
-      <View {...fx("glass")} style={{ width: 256, backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line, overflow: "hidden" }}>
-        <View style={{ paddingHorizontal: space(5), paddingTop: space(7), paddingBottom: space(6) }}>
+    <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
+      <View style={{ width: 236, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
+        <View style={{ paddingHorizontal: space(5), paddingTop: space(5), paddingBottom: space(4) }}>
           <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={17} sub={role} />
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space(3), paddingBottom: space(6) }}>
           {nav.map((g, gi) => (
-            <View key={gi} style={{ marginBottom: space(4) }}>
-              {g.group ? <Text style={[type.small, { color: color.ink3, fontWeight: "600", paddingHorizontal: space(3), marginBottom: space(1.5) }]}>{g.group}</Text> : null}
+            <View key={gi} style={{ marginBottom: space(3) }}>
+              {g.group ? <Text style={[type.small, { color: color.ink3, fontWeight: "600", paddingHorizontal: space(3), marginBottom: space(1) }]}>{g.group}</Text> : null}
               {g.items.map((it) => {
                 const on = !it.disabled && isActive(path, it);
                 const Icon = it.icon;
                 return (
                   <Pressable {...fx("press")} key={it.href} disabled={it.disabled} onPress={() => router.push(it.href as never)} accessibilityRole="link"
-                    style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 42, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.accentSoft : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
-                    {on ? <View style={{ position: "absolute", left: -space(3), top: 10, bottom: 10, width: 3, borderRadius: 2, backgroundColor: color.accent }} /> : null}
-                    <Icon size={20} color={it.disabled ? color.ink3 : on ? color.accent : color.ink2} weight={on ? "fill" : "regular"} />
-                    <Text style={[type.label, { color: it.disabled ? color.ink3 : on ? color.ink : color.ink2, fontWeight: on ? "700" : "500", flex: 1 }]}>{it.label}</Text>
+                    style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 34, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.accentSoft : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
+                    <Icon size={18} color={it.disabled ? color.ink3 : on ? color.accent : color.ink2} weight={on ? "fill" : "regular"} />
+                    <Text style={[type.label, { color: it.disabled ? color.ink3 : on ? color.accent : color.ink2, fontWeight: on ? "600" : "500", flex: 1 }]}>{it.label}</Text>
                     {it.disabled ? (
                       <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 2 }}>
-                        <Text style={[type.small, { color: color.ink3, fontSize: 10, fontWeight: "700" }]}>Soon</Text>
+                        <Text style={[type.small, { color: color.ink3, fontSize: 11, fontWeight: "600" }]}>Soon</Text>
                       </View>
                     ) : null}
                   </Pressable>
@@ -109,7 +109,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
           </Pressable>
         </View>
       </View>
-      <View style={{ flex: 1, borderRadius: radius.lg, overflow: "hidden" }}>{children}</View>
+      <View style={{ flex: 1 }}>{children}</View>
     </View>
   );
 }

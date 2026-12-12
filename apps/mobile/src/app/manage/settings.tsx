@@ -61,9 +61,7 @@ export default function Settings() {
       <Card onPress={toggle} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
         {mode === "dark" ? <Moon size={20} color={color.ink} /> : <Sun size={20} color={color.ink} />}
         <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? "Dark" : "Light"}</Text>
-        <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 4 }}>
-          <Text style={[type.small, { color: color.ink, fontWeight: "700" }]}>Tap to switch</Text>
-        </View>
+        <Text style={[type.label, { color: color.accent }]}>Switch to {mode === "dark" ? "light" : "dark"}</Text>
       </Card>
 
       <H2>Change password</H2>

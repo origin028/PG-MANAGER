@@ -2,14 +2,16 @@ import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo } from "phosphor-react-native";
-import { Header, ListRow, NoPropertyState, SmallButton, digits, nice } from "@/components/kit";
-import { CountUp, ProgressBar, Reveal, toast } from "@/components/motion";
-import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
+import { PropertyPicker, Header, ListRow, NoPropertyState, SmallButton, digits, nice } from "@/components/kit";
+import { Reveal, toast } from "@/components/motion";
+import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, StatStrip, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, monthName } from "@/lib/dates";
+import { useWide } from "@/lib/layout";
+import { fx } from "@/lib/fx";
 import { listOf, useProperties } from "@/lib/owner";
-import { color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
+import { color, radius, rupees, space, type } from "@/lib/theme";
 import { upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
 
@@ -57,7 +59,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   if (picked && !q) {
     return (
       <Pressable onPress={() => onChange("")} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4) }}>
-        <Text style={[type.body, { color: color.ink }]}>{picked.full_name}{picked.room_number ? ` · Room ${picked.room_number}` : ""}</Text>
+        <Text style={[type.body, { color: color.ink }]}>{picked.full_name}{picked.room_number ? `, room ${picked.room_number}` : ""}</Text>
         <Text style={[type.small, { color: color.ink3, fontWeight: "600" }]}>Change</Text>
       </Pressable>
     );
@@ -73,7 +75,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
       <ScrollView style={{ maxHeight: 220 }}>
         {matches.length ? matches.map((r) => (
           <Pressable key={r.id} onPress={() => { onChange(r.id); setQ(""); }} style={{ paddingVertical: space(3), borderBottomWidth: 1, borderBottomColor: color.line }}>
-            <Text style={[type.body, { color: color.ink }]}>{r.full_name}{r.room_number ? ` · Room ${r.room_number}` : ""}</Text>
+            <Text style={[type.body, { color: color.ink }]}>{r.full_name}{r.room_number ? `, room ${r.room_number}` : ""}</Text>
           </Pressable>
         )) : <Body muted style={{ paddingVertical: space(3) }}>No matches.</Body>}
       </ScrollView>
@@ -90,6 +92,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
   const [recordFor, setRecordFor] = useState<null | string>(null); // "" once searching, a resident id once picked
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const wide = useWide();
   const phoneOf = new Map(listOf<Res>(res.data as never).map((r) => [r.id, r.phone ?? ""]));
 
   const dues = (inv.data ?? []).filter((i) => OPEN.includes(i.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -101,7 +104,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
       const r = await api<{ receipt_number: string; remaining_balance: number }>("/payments/collect", {
         method: "POST", json: { resident_id: i.resident_id, invoice_id: i.id, property_id: propertyId, collect_amount: Number(pay.amount).toFixed(2), payment_mode: pay.mode, transaction_reference: pay.ref.trim() || null },
       });
-      setOpen(null); toast(`Payment saved · receipt ${r.receipt_number}${r.remaining_balance > 0 ? ` · ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload(); onUpdated?.();
+      setOpen(null); toast(`Payment saved, receipt ${r.receipt_number}${r.remaining_balance > 0 ? `. ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload(); onUpdated?.();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   async function createBill() {
@@ -116,7 +119,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
   return (
     <>
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginBottom: space(3), gap: space(2) }}>
-        <Body style={{ fontWeight: "600" }}>{dues.length} pending · {rupees(total)}</Body>
+        <Body style={{ fontWeight: "600" }}>{dues.length} unpaid {dues.length === 1 ? "bill" : "bills"}, {rupees(total)}</Body>
         <View style={{ flexDirection: "row", gap: space(2) }}>
           <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
           <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" }); }} />
@@ -159,7 +162,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                   const bal = i.amount - i.paid_amount;
                   return open === i.id ? (
                     <View key={i.id} style={{ gap: space(2) }}>
-                      <Body style={{ fontWeight: "600" }}>{nice(i.invoice_type)} · {monthName(i.billing_month)} · {rupees(bal)} due</Body>
+                      <Body style={{ fontWeight: "600" }}>{nice(i.invoice_type)} for {monthName(i.billing_month)}, {rupees(bal)} due</Body>
                       <Field label="Amount received (₹)" value={pay.amount} onChangeText={(t) => setPay({ ...pay, amount: digits(t) })} keyboardType="number-pad" />
                       <Segmented value={pay.mode} onChange={(v) => setPay({ ...pay, mode: v })} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
                       {pay.mode !== "CASH" ? <Field label="Reference / UTR" value={pay.ref} onChangeText={(t) => setPay({ ...pay, ref: t })} autoCapitalize="characters" /> : null}
@@ -169,7 +172,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                   ) : (
                     <Pressable key={i.id} onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }}
                       style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
-                      <Body>{nice(i.invoice_type)} · {monthName(i.billing_month)}</Body>
+                      <Body>{nice(i.invoice_type)} for {monthName(i.billing_month)}</Body>
                       <Text style={[type.label, { color: color.ink }]}>{rupees(bal)}</Text>
                     </Pressable>
                   );
@@ -181,56 +184,57 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
         </Card>
       ) : null}
       {inv.loading ? <LoadingCards /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : dues.length ? (
-        <View style={{ gap: space(3) }}>
+        <Card style={{ paddingVertical: space(1) }}>
           {dues.map((i, idx) => {
             const bal = i.amount - i.paid_amount;
             const phone = phoneOf.get(i.resident_id);
             const late = Math.round((Date.parse(today()) - Date.parse(i.due_date.slice(0, 10))) / 86_400_000);
-            return (
-              <Reveal key={i.id} index={idx}>
-              <Card style={{ gap: space(2) }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space(3) }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{i.resident_name ?? "Resident"}{i.room_number ? ` · Room ${i.room_number}` : ""}</Text>
-                    <Body muted>{nice(i.invoice_type)} · {monthName(i.billing_month)} · due {fmtDate(i.due_date)}</Body>
-                  </View>
-                  <Badge label={nice(i.status)} tone={statusTone(i.status)} />
-                </View>
-                <View style={{ flexDirection: "row", alignItems: "baseline", gap: space(2) }}>
-                  <Text style={{ fontSize: 24, fontWeight: "700", color: color.ink }}>{rupees(bal)}</Text>
-                  {late > 0 ? <Text style={[type.small, { color: color.bad, fontWeight: "700" }]}>{late} day{late === 1 ? "" : "s"} late</Text> : null}
-                </View>
-                {open === i.id ? (
+            const iconBtn = { width: 40, height: 40, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, alignItems: "center" as const, justifyContent: "center" as const };
+            const actions = open === i.id ? null : (
+              <View style={{ flexDirection: "row", gap: space(2), alignItems: "center" }}>
+                <View style={{ flex: wide ? undefined : 1 }}><SmallButton label="Record payment" tone="light" onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }} /></View>
+                {phone ? (
                   <>
+                    <Pressable {...fx("hover")} onPress={() => remind(phone, i.resident_name ?? "there", bal, i.due_date, monthName(i.billing_month))} accessibilityRole="button" accessibilityLabel={`Send ${i.resident_name ?? "resident"} a WhatsApp reminder`} style={iconBtn}>
+                      <WhatsappLogo size={20} color={color.ok} weight="fill" />
+                    </Pressable>
+                    <Pressable {...fx("hover")} onPress={() => call(phone)} accessibilityRole="button" accessibilityLabel={`Call ${i.resident_name ?? "resident"}`} style={iconBtn}>
+                      <Phone size={18} color={color.ink2} />
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+            );
+            return (
+              <Reveal key={i.id} index={idx} style={{ paddingVertical: space(3.5), gap: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
+                <View style={{ flexDirection: "row", alignItems: wide ? "center" : "flex-start", gap: space(3) }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[type.label, { color: color.ink, fontSize: 15 }]} numberOfLines={1}>{i.resident_name ?? "Resident"}</Text>
+                    <Text style={[type.small, { color: color.ink3 }]}>{i.room_number ? `Room ${i.room_number}, ` : ""}{nice(i.invoice_type).toLowerCase()} for {monthName(i.billing_month)}</Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: "700", color: color.ink, fontVariant: ["tabular-nums"] }}>{rupees(bal)}</Text>
+                    <Text style={[type.small, { color: late > 0 ? color.bad : color.ink3, fontWeight: late > 0 ? "600" : "400" }]}>{late > 0 ? `${late} day${late === 1 ? "" : "s"} late` : `Due ${fmtDate(i.due_date)}`}</Text>
+                  </View>
+                  {wide ? <View style={{ minWidth: 244, alignItems: "flex-end" }}>{actions}</View> : null}
+                </View>
+                {!wide ? actions : null}
+                {open === i.id ? (
+                  <View>
                     <Field label="Amount received (₹)" value={pay.amount} onChangeText={(t) => setPay({ ...pay, amount: digits(t) })} keyboardType="number-pad" />
                     <Segmented value={pay.mode} onChange={(v) => setPay({ ...pay, mode: v })} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
                     <View style={{ height: space(3) }} />
                     {pay.mode !== "CASH" ? <Field label="Reference / UTR" value={pay.ref} onChangeText={(t) => setPay({ ...pay, ref: t })} autoCapitalize="characters" /> : null}
-                    <Button title="Save payment" onPress={() => collect(i)} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} />
-                    <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
-                  </>
-                ) : (
-                  <View style={{ flexDirection: "row", gap: space(2) }}>
-                    <Button title="Record payment" variant="secondary" onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }} style={{ flex: 1 }} />
-                    {phone ? (
-                      <>
-                        <Pressable onPress={() => remind(phone, i.resident_name ?? "there", bal, i.due_date, monthName(i.billing_month))} accessibilityLabel="Send WhatsApp reminder"
-                          style={({ pressed }) => ({ width: 54, height: 54, borderRadius: 27, backgroundColor: "#e3f7ea", alignItems: "center", justifyContent: "center", transform: [{ scale: pressed ? 0.92 : 1 }] })}>
-                          <WhatsappLogo size={24} color="#1a8d4a" weight="fill" />
-                        </Pressable>
-                        <Pressable onPress={() => call(phone)} accessibilityLabel="Call resident"
-                          style={({ pressed }) => ({ width: 54, height: 54, borderRadius: 27, backgroundColor: color.cream, alignItems: "center", justifyContent: "center", transform: [{ scale: pressed ? 0.92 : 1 }] })}>
-                          <Phone size={22} color={color.ink} weight="fill" />
-                        </Pressable>
-                      </>
-                    ) : null}
+                    <View style={{ flexDirection: "row", gap: space(2) }}>
+                      <Button title="Save payment" onPress={() => collect(i)} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} style={wide ? undefined : { flex: 1 }} />
+                      <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
+                    </View>
                   </View>
-                )}
-              </Card>
+                ) : null}
               </Reveal>
             );
           })}
-        </View>
+        </Card>
       ) : <Empty icon={<Wallet size={44} color={color.ok} weight="light" />} title="No pending dues" body="Everyone is paid up." />}
     </>
   );
@@ -250,8 +254,8 @@ function History({ propertyId }: { propertyId?: string | null }) {
       {h.loading ? <LoadingCards /> : h.error && !h.isEmptyError ? <ErrorBox message={h.error} onRetry={h.reload} /> : rows.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {rows.map((p) => (
-            <ListRow key={p.id} title={`${rupees(p.amount)} · ${p.resident_name ?? "Resident"}`}
-              sub={`${nice(p.payment_mode)} · ${fmtDate(p.paid_at ?? p.created_at)}${p.billing_month ? ` · ${monthName(p.billing_month)}` : ""}`}
+            <ListRow key={p.id} title={`${rupees(p.amount)} from ${p.resident_name ?? "Resident"}`}
+              sub={`${nice(p.payment_mode)}, ${fmtDate(p.paid_at ?? p.created_at)}${p.billing_month ? `, for ${monthName(p.billing_month)}` : ""}`}
               right={
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
                   <Badge label={nice(p.status)} tone={statusTone(p.status)} />
@@ -304,11 +308,11 @@ function ConfirmUpi({ propertyId, onUpdated }: { propertyId: string; onUpdated?:
               <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
               <Badge label={pretty(p.status)} tone="warn" />
             </View>
-            <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? ` · ${p.invoice_number}` : ""}</Body>
+            <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? `, ${p.invoice_number}` : ""}</Body>
             <Body muted>
               {fmtDate(p.created_at)}
-              {p.transaction_ref ? ` · Ref ${p.transaction_ref}` : ""}
-              {appName ? ` · ${appName}` : ""}
+              {p.transaction_ref ? `, ref ${p.transaction_ref}` : ""}
+              {appName ? `, ${appName}` : ""}
             </Body>
             {p.client_upi_txn_id ? (
               <Body muted style={{ fontSize: 13 }}>Claimed UPI ref: {p.client_upi_txn_id} (verify in bank statement)</Body>
@@ -318,7 +322,7 @@ function ConfirmUpi({ propertyId, onUpdated }: { propertyId: string; onUpdated?:
                 <Field label="UTR / bank reference" value={utr} onChangeText={setUtr} autoCapitalize="characters" placeholder="From your bank app" />
                 {err ? <ErrorBox message={err} /> : null}
                 <Button title="Confirm received" onPress={() => confirm(p)} loading={busy} disabled={utr.trim().length < 4} />
-                <Button title="Not received · Reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
+                <Button title="Not received, reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
                 <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} disabled={busy} />
               </>
             ) : <Button title="Confirm payment" variant="secondary" onPress={() => { setOpen(p.id); setUtr(""); setErr(null); }} />}
@@ -339,6 +343,7 @@ export default function PaymentsTab() {
   const [seenParam, setSeenParam] = useState(params.tab);
   if (params.tab !== seenParam) { setSeenParam(params.tab); if (valid(params.tab)) setTab(params.tab); }
   const [key, setKey] = useState(0);
+  const wide = useWide();
   const ov = useData<OverviewData>("/reports/homes");
 
   const reloadOv = ov.reload;
@@ -352,30 +357,20 @@ export default function PaymentsTab() {
 
   return (
     <Screen onRefresh={() => { reloadProps(); setKey((k) => k + 1); ov.reload(); }} refreshing={ov.refreshing}>
-      <Header back={false} title="Payments" sub={currentProp?.name} />
-      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <Header back={false} title="Payments" sub={props.length > 1 ? undefined : currentProp?.name} />
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
 
       {propsLoading ? <LoadingCards /> : !current ? (
         <NoPropertyState title="No PG added yet" body="Add your first PG property to track rent dues, collections, and UPI payments." />
       ) : (
         <>
-          {/* Top Rent Collections card */}
-          <Card tone="black" style={{ gap: space(3), marginBottom: space(4) }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-              <View>
-                <Text style={[type.small, { color: "#ffffffaa" }]}>Collected this month</Text>
-                <CountUp value={collected} format={rupees} style={{ fontSize: 36, fontWeight: "700", letterSpacing: -1.2, color: onBrandBlack }} />
-              </View>
-              <View style={{ alignItems: "flex-end" }}>
-                <Text style={[type.small, { color: "#ffffffaa" }]}>Pending / Still due</Text>
-                <CountUp value={pending} format={rupees} style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.6, color: pending > 0 ? "#ff8a80" : onBrandBlack }} />
-              </View>
-            </View>
-            <ProgressBar pct={pct} dark />
-            <Text style={[type.small, { color: "#ffffff88" }]}>{pct}% of this month&apos;s rent collected</Text>
-          </Card>
+          <StatStrip tone="brand" style={{ marginBottom: space(4) }} items={[
+            { label: "Collected this month", value: rupees(collected) },
+            { label: "Still due", value: rupees(pending), tone: pending > 0 ? "#ffb4ab" : undefined },
+            ...(wide ? [{ label: "Of this month's rent collected", value: `${pct}%` }] : []),
+          ]} />
 
-          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Dues (Who owes)" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Who owes" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm UPI" }]} />
           <View style={{ height: space(4) }} key={`spacer-${key}`} />
           {tab === "dues" ? <Dues key={key} propertyId={current} onUpdated={reloadOv} /> : tab === "history" ? <History key={key} propertyId={current} /> : <ConfirmUpi key={key} propertyId={current} onUpdated={reloadOv} />}
         </>

@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Camera, X } from "phosphor-react-native";
-import { Button, ErrorBox, Field, Screen, tap } from "@/components/ui";
+import { Button, ErrorBox, Field, Screen, tap, Choice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { appendFile, pickImage, type Picked } from "@/lib/upload";
 import { color, radius, space, type } from "@/lib/theme";
@@ -44,10 +44,7 @@ export default function NewComplaint() {
           const on = c === category;
           const label = c === "WIFI" ? "Wi-Fi" : c.charAt(0) + c.slice(1).toLowerCase();
           return (
-            <Pressable key={c} onPress={() => { tap(); setCategory(c); }}
-              style={{ paddingHorizontal: space(4), height: 40, borderRadius: radius.pill, borderWidth: 1, justifyContent: "center", borderColor: on ? color.ink : color.line, backgroundColor: on ? color.ink : color.card }}>
-              <Text style={[type.label, { color: on ? color.bg : color.ink }]}>{label}</Text>
-            </Pressable>
+            <Choice key={c} label={label} on={on} onPress={() => setCategory(c)} />
           );
         })}
       </View>

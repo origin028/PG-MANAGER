@@ -4,12 +4,13 @@
  * works the same on iOS, Android and the web build, with no extra native dependencies.
  */
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CheckCircle, Plus, WarningCircle, X } from "phosphor-react-native";
+import { CheckCircle, WarningCircle, X } from "phosphor-react-native";
 import { color, radius, shadow, space, tint, type, type Tint } from "@/lib/theme";
 import { fx } from "@/lib/fx";
+import { NarrowContext, useWide } from "@/lib/layout";
 
 const ND = Platform.OS !== "web"; // native driver isn't available on web
 
@@ -24,11 +25,11 @@ export const buzz = (kind: "success" | "warning" | "select" = "select") => {
 };
 
 /** Fades and slides its children in. Give each item in a list a growing `index` for a stagger. */
-export function Reveal({ children, index = 0, style, from = 16 }: { children: ReactNode; index?: number; style?: StyleProp<ViewStyle>; from?: number }) {
+export function Reveal({ children, index = 0, style, from = 6 }: { children: ReactNode; index?: number; style?: StyleProp<ViewStyle>; from?: number }) {
   const [v] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   useEffect(() => {
     if (reduceMotion) return;
-    const a = Animated.timing(v, { toValue: 1, duration: 420, delay: Math.min(index, 10) * 55, easing: Easing.out(Easing.cubic), useNativeDriver: ND });
+    const a = Animated.timing(v, { toValue: 1, duration: 200, delay: Math.min(index, 5) * 25, easing: Easing.out(Easing.cubic), useNativeDriver: ND });
     a.start();
     return () => a.stop();
   }, [v, index]);
@@ -39,25 +40,9 @@ export function Reveal({ children, index = 0, style, from = 16 }: { children: Re
   );
 }
 
-/** A number that counts up to its value (and re-animates when the value changes). */
-export function CountUp({ value, format = (n) => String(Math.round(n)), style, ms = 900 }: { value: number; format?: (n: number) => string; style?: StyleProp<object>; ms?: number }) {
-  const [shown, setShown] = useState(reduceMotion ? value : 0);
-  const from = useRef(0);
-  useEffect(() => {
-    if (reduceMotion) return;
-    const start = Date.now(), a = from.current, b = value;
-    let raf = 0;
-    const step = () => {
-      const t = Math.min(1, (Date.now() - start) / ms);
-      const e = 1 - Math.pow(1 - t, 3);
-      setShown(a + (b - a) * e);
-      if (t < 1) raf = requestAnimationFrame(step);
-      else from.current = b;
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [value, ms]);
-  return <Text style={style as never}>{format(reduceMotion ? value : shown)}</Text>;
+/** A formatted headline number. Digits are tabular so columns of amounts line up. */
+export function CountUp({ value, format = (n) => String(Math.round(n)), style }: { value: number; format?: (n: number) => string; style?: StyleProp<object> }) {
+  return <Text style={[{ fontVariant: ["tabular-nums"] }, style] as never}>{format(value)}</Text>;
 }
 
 /** Pressable that springs down when touched and back when released. */
@@ -68,7 +53,7 @@ export function Springy({ children, onPress, onLongPress, style, scaleTo = 0.96,
   accessibilityLabel?: string; accessibilityRole?: "button" | "link" | "tab";
 }) {
   const [s] = useState(() => new Animated.Value(1));
-  const to = (n: number) => Animated.spring(s, { toValue: n, useNativeDriver: ND, speed: 40, bounciness: n === 1 ? 10 : 0 }).start();
+  const to = (n: number) => Animated.spring(s, { toValue: n, useNativeDriver: ND, speed: 40, bounciness: 0 }).start();
   // Layout props go on the outer touchable so the item still sizes/places correctly inside rows.
   const { flex, width, alignSelf, margin, marginTop, marginBottom, marginLeft, marginRight, marginHorizontal, marginVertical, ...inner } = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
   const outer: ViewStyle = { flex, width, alignSelf, margin, marginTop, marginBottom, marginLeft, marginRight, marginHorizontal, marginVertical };
@@ -86,8 +71,8 @@ type IconC = ComponentType<{ size?: number; color?: string; weight?: "thin" | "l
 export function IconTile({ icon: I, tone = "sand", size = 44 }: { icon: IconC; tone?: Tint; size?: number }) {
   const [bg, fg] = tint[tone];
   return (
-    <View style={{ width: size, height: size, borderRadius: size * 0.32, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
-      <I size={size * 0.52} color={fg} weight="duotone" />
+    <View style={{ width: size, height: size, borderRadius: radius.md, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
+      <I size={size * 0.5} color={fg} />
     </View>
   );
 }
@@ -96,7 +81,7 @@ export function IconTile({ icon: I, tone = "sand", size = 44 }: { icon: IconC; t
 export function CountPill({ n, tone = "rose" }: { n: number | string; tone?: Tint }) {
   const [bg, fg] = tint[tone];
   return (
-    <View style={{ minWidth: 26, height: 26, borderRadius: 13, paddingHorizontal: 8, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ minWidth: 24, height: 22, borderRadius: 6, paddingHorizontal: 7, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
       <Text style={{ fontSize: 13, fontWeight: "700", color: fg }}>{n}</Text>
     </View>
   );
@@ -153,6 +138,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   const [v] = useState(() => new Animated.Value(0));
   const [mounted, setMounted] = useState(open);
   const insets = useSafeAreaInsets();
+  const wide = useWide();
   if (open && !mounted) setMounted(true);
   useEffect(() => {
     if (open) {
@@ -164,67 +150,46 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   if (!mounted) return null;
   return (
     <Modal transparent visible onRequestClose={onClose} animationType="none" statusBarTranslucent>
-      <Animated.View style={{ flex: 1, backgroundColor: "#00000066", opacity: v }}>
+      <Animated.View style={{ flex: 1, backgroundColor: "#0a120d80", opacity: v }}>
         <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close" />
       </Animated.View>
       <Animated.View style={{
-        position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center",
-        transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [500, 0] }) }],
+        position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center", pointerEvents: "box-none",
+        ...(wide ? { top: 0, justifyContent: "center", opacity: v } : null),
+        transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [wide ? 12 : 500, 0] }) }],
       }}>
-        <View style={{ width: "100%", maxWidth: 560, backgroundColor: color.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: space(5), paddingTop: space(3), paddingBottom: insets.bottom + space(6) }}>
-          <View style={{ alignSelf: "center", width: 40, height: 5, borderRadius: 3, backgroundColor: color.line, marginBottom: space(4) }} />
+        <View style={{ width: "100%", maxWidth: wide ? 480 : 560, maxHeight: "90%", backgroundColor: color.bg, borderRadius: wide ? radius.lg : 0, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: space(wide ? 5 : 2.5) }}>
+          {wide ? null : <View style={{ alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: color.line, marginBottom: space(3) }} />}
           {title ? (
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(4) }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(3), paddingHorizontal: space(5) }}>
               <Text style={[type.h2, { color: color.ink }]}>{title}</Text>
-              <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+              <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close" style={{ width: 34, height: 34, borderRadius: radius.sm, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
                 <X size={18} color={color.ink} weight="bold" />
               </Pressable>
             </View>
           ) : null}
-          {children}
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space(5), paddingBottom: insets.bottom + space(6) }}>
+            <NarrowContext.Provider value>{children}</NarrowContext.Provider>
+          </ScrollView>
         </View>
       </Animated.View>
     </Modal>
   );
 }
 
-/** Grid of big tappable tiles, used inside a Sheet or on a home screen. */
-export function ActionGrid({ items, columns = 3 }: { items: { icon: IconC; label: string; tone: Tint; onPress: () => void; badge?: number }[]; columns?: number }) {
-  const w = `${(100 - (columns - 1) * 3) / columns}%` as `${number}%`;
-  const compact = columns >= 4;
+/** Row of shortcuts. Icon over label on phones, side by side on desktop. */
+export function ActionGrid({ items }: { items: { icon: IconC; label: string; onPress: () => void }[] }) {
+  const wide = useWide();
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: "3%" as never, rowGap: space(2.5) }}>
-      {items.map((it, i) => (
-        <Reveal key={it.label} index={i} from={10} style={{ width: w }}>
-          <Springy onPress={() => { buzz(); it.onPress(); }} accessibilityLabel={it.label}
-            style={[{ backgroundColor: color.card, borderRadius: radius.lg, paddingVertical: space(compact ? 3 : 4), paddingHorizontal: space(1), alignItems: "center", gap: space(2), minHeight: compact ? 104 : 118 }, shadow]}>
-            <View>
-              <IconTile icon={it.icon} tone={it.tone} size={compact ? 42 : 46} />
-              {it.badge ? (
-                <View style={{ position: "absolute", top: -6, right: -8, minWidth: 20, height: 20, borderRadius: 10, backgroundColor: color.bad, alignItems: "center", justifyContent: "center", paddingHorizontal: 5, borderWidth: 2, borderColor: color.card }}>
-                  <Text style={{ color: "#fff", fontSize: 10, fontWeight: "800" }}>{it.badge > 9 ? "9+" : it.badge}</Text>
-                </View>
-              ) : null}
-            </View>
-            <Text style={[type.small, { color: color.ink, fontWeight: "600", textAlign: "center", fontSize: compact ? 12 : 13, lineHeight: compact ? 15 : 17 }]} numberOfLines={2}>{it.label}</Text>
-          </Springy>
-        </Reveal>
+    <View style={{ flexDirection: "row", gap: space(wide ? 3 : 2) }}>
+      {items.map(({ icon: I, label, onPress }) => (
+        <Springy key={label} fx="hover" onPress={() => { buzz(); onPress(); }} accessibilityLabel={label} scaleTo={0.97}
+          style={{ flex: 1, flexDirection: wide ? "row" : "column", alignItems: "center", justifyContent: wide ? "flex-start" : "center", gap: space(wide ? 3 : 1.5), minHeight: wide ? 56 : 78, paddingHorizontal: space(wide ? 4 : 1), backgroundColor: color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: color.line }}>
+          <I size={22} color={color.accent} />
+          <Text style={[type.small, { color: color.ink, fontWeight: "600", textAlign: "center" }]} numberOfLines={wide ? 1 : 2}>{label}</Text>
+        </Springy>
       ))}
     </View>
-  );
-}
-
-/** Floating round "+" button in the bottom-right corner, above the tab bar. */
-export function Fab({ onPress, label = "Quick actions" }: { onPress: () => void; label?: string }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => { Animated.spring(v, { toValue: 1, delay: 350, useNativeDriver: ND, speed: 10, bounciness: 12 }).start(); }, [v]);
-  return (
-    <Animated.View style={{ position: "absolute", right: space(5), bottom: space(5), transform: [{ scale: v }] }}>
-      <Springy onPress={() => { buzz(); onPress(); }} accessibilityLabel={label} scaleTo={0.9}
-        style={[{ width: 60, height: 60, borderRadius: 30, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" }, shadow, { shadowOpacity: 0.25 }]}>
-        <Plus size={28} color={color.bg} weight="bold" />
-      </Springy>
-    </Animated.View>
   );
 }
 
@@ -232,11 +197,11 @@ export function Fab({ onPress, label = "Quick actions" }: { onPress: () => void;
 export function ProgressBar({ pct, dark, tone }: { pct: number | null; dark?: boolean; tone?: string }) {
   const [v] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    Animated.timing(v, { toValue: Math.max(0, Math.min(100, pct ?? 0)), duration: reduceMotion ? 0 : 900, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    Animated.timing(v, { toValue: Math.max(0, Math.min(100, pct ?? 0)), duration: reduceMotion ? 0 : 400, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [pct, v]);
   return (
-    <View style={{ height: 8, borderRadius: 4, backgroundColor: dark ? "#ffffff22" : color.cream, overflow: "hidden" }}>
-      <Animated.View style={{ width: v.interpolate({ inputRange: [0, 100], outputRange: ["0%", "100%"] }), height: "100%", backgroundColor: tone ?? (dark ? color.bg : color.ink), borderRadius: 4 }} />
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: dark ? "#ffffff2e" : color.cream, overflow: "hidden" }}>
+      <Animated.View style={{ width: v.interpolate({ inputRange: [0, 100], outputRange: ["0%", "100%"] }), height: "100%", backgroundColor: tone ?? (dark ? "#9fd9b8" : color.accent), borderRadius: 3 }} />
     </View>
   );
 }

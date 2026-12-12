@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from "react-native-svg";
-import { color, space, type } from "@/lib/theme";
+import { color, radius, space, type } from "@/lib/theme";
 
 /** 0 → 1 ease-out, restarted whenever `key` changes. */
 export function useTween(key: string, ms = 750) {
@@ -42,7 +42,7 @@ function useWidth(): [number, (e: LayoutChangeEvent) => void] {
 
 /** Smooth area chart with a zero line (for losses), gridlines, and tappable months. */
 export function AreaChart({
-  points, unit, focus, onFocus, onHover, progress, height = 210, tone = color.ink,
+  points, unit, focus, onFocus, onHover, progress, height = 210, tone = color.accent,
 }: {
   points: { key: string; label: string; value: number | null }[];
   unit: Unit; focus: string; onFocus: (key: string) => void; onHover?: (key: string | null) => void; progress: number; height?: number; tone?: string;
@@ -114,9 +114,9 @@ export function AreaChart({
 
 /** Progress ring for a percentage, with the number in the middle. */
 export function Ring({ value, label, sub, progress, size = 116, tone }: { value: number | null; label: string; sub?: string; progress: number; size?: number; tone?: string }) {
-  const stroke = 11, r = (size - stroke) / 2, c = 2 * Math.PI * r;
+  const stroke = 9, r = (size - stroke) / 2, c = 2 * Math.PI * r;
   const v = Math.max(0, Math.min(100, Math.abs(value ?? 0)));
-  const col = tone ?? (value !== null && value < 0 ? color.bad : color.ink);
+  const col = tone ?? (value !== null && value < 0 ? color.bad : color.accent);
   return (
     <View style={{ alignItems: "center", gap: space(2) }}>
       <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
@@ -128,7 +128,7 @@ export function Ring({ value, label, sub, progress, size = 116, tone }: { value:
             transform={`rotate(-90 ${size / 2} ${size / 2})`}
           />
         </Svg>
-        <Text style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.8, color: col }}>{value === null ? "–" : `${Math.round(value * progress)}%`}</Text>
+        <Text style={{ fontSize: 24, fontWeight: "700", letterSpacing: -0.8, color: col }}>{value === null ? "-" : `${Math.round(value * progress)}%`}</Text>
       </View>
       <Text style={[type.label, { color: color.ink, textAlign: "center" }]}>{label}</Text>
       {sub ? <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>{sub}</Text> : null}
@@ -136,7 +136,7 @@ export function Ring({ value, label, sub, progress, size = 116, tone }: { value:
   );
 }
 
-const SHADES = ["#000000", "#55514a", "#8f897e", "#bdb5a6", "#ddd5c5", "#ece6da"];
+const SHADES = ["#23684a", "#4f9a76", "#86bfa0", "#8a9690", "#b4beb8", "#d5dcd7"];
 
 /** Donut split with a legend; each legend row also shows the change from last month. */
 export function Donut({ parts, prev, progress, vs, empty }: { parts: Record<string, number>; prev: Record<string, number>; progress: number; vs: string; empty: string }) {
@@ -198,11 +198,11 @@ export function FlowBars({ items, focus, onFocus, onHover, progress }: { items: 
             accessibilityLabel={`${it.label}: ${it.up} joined, ${it.down} left`}>
             <Text style={[type.small, { fontSize: 11, color: color.ok, fontWeight: "600", height: 16 }]}>{it.up ? `+${it.up}` : ""}</Text>
             <View style={{ height: H, justifyContent: "flex-end" }}>
-              <View style={{ width: 14, height: Math.max(it.up ? 4 : 0, (it.up / max) * H * progress), backgroundColor: on ? color.ok : "#9fd1b6", borderTopLeftRadius: 5, borderTopRightRadius: 5 }} />
+              <View style={{ width: 14, height: Math.max(it.up ? 4 : 0, (it.up / max) * H * progress), backgroundColor: color.ok, opacity: on ? 1 : 0.4, borderTopLeftRadius: 5, borderTopRightRadius: 5 }} />
             </View>
             <View style={{ height: 1.5, alignSelf: "stretch", backgroundColor: on ? color.ink : color.line }} />
             <View style={{ height: H }}>
-              <View style={{ width: 14, height: Math.max(it.down ? 4 : 0, (it.down / max) * H * progress), backgroundColor: on ? color.bad : "#eab3ad", borderBottomLeftRadius: 5, borderBottomRightRadius: 5 }} />
+              <View style={{ width: 14, height: Math.max(it.down ? 4 : 0, (it.down / max) * H * progress), backgroundColor: color.bad, opacity: on ? 1 : 0.4, borderBottomLeftRadius: 5, borderBottomRightRadius: 5 }} />
             </View>
             <Text style={[type.small, { fontSize: 11, color: color.bad, fontWeight: "600", height: 16 }]}>{it.down ? `-${it.down}` : ""}</Text>
             <Text style={[type.small, { fontSize: 11, color: on ? color.ink : color.ink3, fontWeight: on ? "700" : "500" }]}>{items.length <= 8 || on || (items.length - 1 - items.indexOf(it)) % 2 === 0 ? it.label : " "}</Text>
@@ -216,8 +216,8 @@ export function FlowBars({ items, focus, onFocus, onHover, progress }: { items: 
 export function Chip({ on, onPress, children }: { on: boolean; onPress: () => void; children: ReactNode }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }}
-      style={{ paddingHorizontal: 14, height: 34, borderRadius: 999, justifyContent: "center", backgroundColor: on ? color.ink : color.cream }}>
-      <Text style={[type.label, { fontSize: 13, color: on ? color.bg : color.ink }]}>{children}</Text>
+      style={{ paddingHorizontal: 12, height: 34, borderRadius: radius.sm, borderWidth: 1, borderColor: on ? color.accent : color.line, justifyContent: "center", backgroundColor: on ? color.accentSoft : color.card }}>
+      <Text style={[type.label, { fontSize: 13, color: on ? color.accent : color.ink2 }]}>{children}</Text>
     </Pressable>
   );
 }

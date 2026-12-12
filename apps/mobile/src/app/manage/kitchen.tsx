@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { CookingPot, Plus, Scan } from "phosphor-react-native";
-import { Header, ListRow, SmallButton, confirmAction, digits } from "@/components/kit";
-import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Screen, Segmented } from "@/components/ui";
+import { PropertyPicker, Header, ListRow, SmallButton, confirmAction, digits } from "@/components/kit";
+import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
@@ -19,15 +19,15 @@ function RecentlyScanned() {
   return (
     <>
       <H2>Recently scanned</H2>
-      {props.length > 1 ? <View style={{ marginBottom: space(3) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {today.loading ? <LoadingCards n={1} /> : today.data?.recent.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {today.data.recent.map((r, i) => (
-            <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3) }}>
+            <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3), borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
               <Scan size={18} color={color.ok} weight="bold" />
               <View style={{ flex: 1 }}>
                 <Text style={[type.label, { color: color.ink }]}>{r.name} has scanned</Text>
-                <Body muted>{nice(r.meal)}{r.room ? ` · Room ${r.room}` : ""}</Body>
+                <Body muted>{nice(r.meal)}{r.room ? `, room ${r.room}` : ""}</Body>
               </View>
               <Body muted>{new Date(r.served_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</Body>
             </View>
@@ -73,7 +73,7 @@ export default function KitchenSettings() {
               <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>Kitchen module</Text>
               <Body muted>{d.enabled ? "On: residents show a QR at meals" : "Off: you manage the menu yourself"}</Body>
             </View>
-            <Switch value={d.enabled} onValueChange={toggle} disabled={busy} trackColor={{ true: color.ink, false: color.line }} thumbColor="#ffffff" />
+            <Switch value={d.enabled} onValueChange={toggle} disabled={busy} trackColor={{ true: color.accent, false: color.line }} thumbColor="#ffffff" />
           </Card>
           <Body muted style={{ marginTop: space(3) }}>
             When on, each resident gets a meal pass that changes every minute. Kitchen staff scan it, and each resident can eat each meal once. This stops outsiders taking food.
@@ -91,13 +91,13 @@ export default function KitchenSettings() {
                   <Button title="Create login" onPress={create} loading={busy} disabled={add.full_name.trim().length < 2 || add.username.length < 3 || digits(add.phone).length < 10 || add.password.length < 6} />
                   <Button title="Cancel" variant="ghost" onPress={() => setAdd(null)} />
                 </Card>
-              ) : <SmallButton label="Add kitchen login" icon={<Plus size={16} color={color.bg} weight="bold" />} onPress={() => setAdd({ full_name: "", username: "", phone: "", password: "" })} />}
+              ) : <SmallButton label="Add kitchen login" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setAdd({ full_name: "", username: "", phone: "", password: "" })} />}
               <View style={{ height: space(3) }} />
               {d.staff.length ? (
                 <Card style={{ paddingVertical: space(1) }}>
                   {d.staff.map((st) => (
                     <View key={st.id}>
-                      <ListRow title={st.name} sub={`${st.username} · ${st.phone}`} right={<Badge label={st.is_active ? "Active" : "Disabled"} tone={st.is_active ? "ok" : "neutral"} />} />
+                      <ListRow title={st.name} sub={`${st.username}, ${st.phone}`} right={<Badge label={st.is_active ? "Active" : "Disabled"} tone={st.is_active ? "ok" : "neutral"} />} />
                       {reset?.id === st.id ? (
                         <View style={{ paddingBottom: space(3) }}>
                           <Field label="New password" value={reset.password} onChangeText={(t) => setReset({ ...reset, password: t })} />

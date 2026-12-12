@@ -14,9 +14,9 @@
   --ink-2: #3f413b;
   --ink-3: #62655d;     /* AA for small text on --bg and --paper */
   --line: #dcdcd4;
-  --leaf: #2f6b47;      /* brand accent, from the logo's leaves. White text on it passes AA */
-  --leaf-2: #24563a;    /* hover / pressed */
-  --leaf-soft: #e3ede5; /* tinted surface */
+  --leaf: #23684a;      /* brand accent, from the logo's leaves. White text on it passes AA */
+  --leaf-2: #1c5640;    /* hover / pressed */
+  --leaf-soft: #e4efe8; /* tinted surface */
 }
 
 @theme inline {

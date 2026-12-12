@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { CheckCircle, FilePdf } from "phosphor-react-native";
 import { toast } from "@/components/motion";
-import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
+import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate } from "@/lib/dates";
 import { listOf, useProperties } from "@/lib/owner";
-import { Header, NoPropertyState } from "@/components/kit";
+import { PropertyPicker, Header, NoPropertyState } from "@/components/kit";
 import { color, rupees, space, type } from "@/lib/theme";
 import { upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
@@ -64,7 +64,7 @@ export default function Payments() {
   return (
     <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
       <Header title="Confirm UPI payments" sub="Check your bank app, then confirm each payment with its UTR number." />
-      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={setCurrent} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {propsLoading || (loading && current) ? <LoadingCards n={2} /> : !current ? (
         <NoPropertyState title="No PG added yet" body="Add a PG first to verify UPI payments from residents." />
       ) : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : (
@@ -79,11 +79,9 @@ export default function Payments() {
                       <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
                       <Badge label={pretty(p.status)} tone="warn" />
                     </View>
-                    <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? ` · ${p.invoice_number}` : ""}</Body>
+                    <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? `, ${p.invoice_number}` : ""}</Body>
                     <Body muted>
-                      {fmtDate(p.created_at)}
-                      {p.transaction_ref ? ` · Ref ${p.transaction_ref}` : ""}
-                      {appName ? ` · ${appName}` : ""}
+                      {[fmtDate(p.created_at), p.transaction_ref ? `Ref ${p.transaction_ref}` : null, appName].filter(Boolean).join(", ")}
                     </Body>
                     {p.client_upi_txn_id ? (
                       <Body muted style={{ fontSize: 13 }}>Claimed UPI ref: {p.client_upi_txn_id} (verify in bank statement)</Body>
@@ -93,7 +91,7 @@ export default function Payments() {
                         <Field label="UTR / bank reference" value={utr} onChangeText={setUtr} autoCapitalize="characters" placeholder="From your bank app" />
                         {err ? <ErrorBox message={err} /> : null}
                         <Button title="Confirm received" onPress={() => confirm(p)} loading={busy} disabled={utr.trim().length < 4} />
-                        <Button title="Not received · Reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
+                        <Button title="Not received, reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
                         <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} disabled={busy} />
                       </>
                     ) : <Button title="Confirm payment" variant="secondary" onPress={() => { setOpen(p.id); setUtr(""); setErr(null); }} />}
@@ -104,16 +102,14 @@ export default function Payments() {
           ) : <Empty icon={<CheckCircle size={44} color={color.ok} weight="light" />} title="Nothing to confirm" body="Payments residents make in the app show up here." />}
           {recent.length ? (
             <>
-              <Text style={[type.h2, { color: color.ink, marginTop: space(8), marginBottom: space(3) }]}>Recent</Text>
+              <Text style={[type.h2, { color: color.ink, marginTop: space(6), marginBottom: space(2.5) }]}>Recent</Text>
               <Card style={{ paddingVertical: space(1) }}>
-                {recent.map((p) => (
-                  <View key={p.id} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3) }}>
+                {recent.map((p, i) => (
+                  <View key={p.id} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3), borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
                     <View style={{ flex: 1 }}>
                       <Text style={[type.label, { color: color.ink }]}>{rupees(p.amount)}</Text>
                       <Body muted>
-                        {p.resident_name ?? ""} {fmtDate(p.created_at)}
-                        {p.bank_reference ? ` · UTR ${p.bank_reference}` : ""}
-                        {p.receipt_number ? ` · ${p.receipt_number}` : ""}
+                        {[p.resident_name, fmtDate(p.created_at), p.bank_reference ? `UTR ${p.bank_reference}` : null, p.receipt_number].filter(Boolean).join(", ")}
                       </Body>
                     </View>
                     <Badge label={pretty(p.status)} tone={statusTone(p.status)} />

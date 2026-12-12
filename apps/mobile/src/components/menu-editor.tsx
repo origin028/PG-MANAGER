@@ -78,7 +78,7 @@ export function MenuEditor({ propertyId }: { propertyId: string }) {
       <Segmented value={day} onChange={setDay} options={DAYS.map((d) => ({ value: d, label: d === todayKey() ? "Today" : nice(d).slice(0, 3) }))} />
       <View style={{ height: space(4) }} />
       {loading ? <LoadingCards /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : (
-        <View style={{ gap: space(3) }}>
+        <View style={{ gap: space(3), maxWidth: 640 }}>
           {MEALS.map((m) => {
             const it = items.find((i) => i.meal_type === m);
             return <MealEditor key={`${day}-${m}-${it?.id ?? "new"}-${(it?.dishes ?? []).join("|")}-${it?.start_time ?? ""}-${it?.end_time ?? ""}-${it?.has_image ? 1 : 0}`} propertyId={propertyId} day={day} meal={m} item={it} onSaved={reload} />;

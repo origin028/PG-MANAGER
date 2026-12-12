@@ -38,7 +38,7 @@ export default function AccessPaused() {
     <Screen narrow>
       <View style={{ alignItems: "center", marginTop: space(14), gap: space(3) }}>
         <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: color.ink, alignItems: "center", justifyContent: "center" }}>
-          <LockSimple size={34} color={color.bg} weight="bold" />
+          <LockSimple size={34} color={color.onAccent} weight="bold" />
         </View>
         <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>App access paused</Text>
         <Body muted style={{ textAlign: "center", maxWidth: 330 }}>
@@ -64,7 +64,7 @@ export default function AccessPaused() {
         <Card style={{ marginTop: space(6), paddingVertical: space(2) }}>
           <Text style={[type.label, { color: color.ink3, marginTop: space(2), marginBottom: space(1) }]}>Contact {c?.property_name ?? "your PG"}</Text>
           {c?.property_phone ? <ContactRow name="Front desk" phone={c.property_phone} onCall={call} /> : null}
-          {people.map((x) => <ContactRow key={x.phone} name={`${x.name} · ${x.role.toLowerCase().replace(/_/g, " ")}`} phone={x.phone} onCall={call} />)}
+          {people.map((x) => <ContactRow key={x.phone} name={`${x.name}, ${x.role.toLowerCase().replace(/_/g, " ")}`} phone={x.phone} onCall={call} />)}
         </Card>
       ) : null}
 

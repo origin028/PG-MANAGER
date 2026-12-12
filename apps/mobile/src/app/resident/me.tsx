@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { useProtectedImage } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
-import { color, radius, rupees, space, type } from "@/lib/theme";
+import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Profile = {
@@ -74,7 +74,7 @@ export default function Me() {
           <Card style={{ paddingVertical: space(2) }}>
             <Row label="Mobile" value={p.data.phone} />
             <Row label="Email" value={p.data.email} />
-            {p.data.emergency_contact_name ? <Row label="Emergency" value={`${p.data.emergency_contact_name} ${p.data.emergency_contact_phone ?? ""}`} /> : null}
+            {p.data.emergency_contact_name ? <Row label="Emergency" value={`${p.data.emergency_contact_name}${p.data.emergency_contact_phone ? `, ${p.data.emergency_contact_phone}` : ""}`} /> : null}
           </Card>
 
           <Card onPress={() => router.push("/call-management")} style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(3) }}>
@@ -87,9 +87,7 @@ export default function Me() {
           <Card onPress={toggle} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
             {mode === "dark" ? <Moon size={20} color={color.ink} /> : <Sun size={20} color={color.ink} />}
             <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? "Dark" : "Light"}</Text>
-            <View style={{ backgroundColor: color.cream, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 4 }}>
-              <Text style={[type.small, { color: color.ink, fontWeight: "700" }]}>Tap to switch</Text>
-            </View>
+            <Text style={[type.label, { color: color.accent }]}>Switch to {mode === "dark" ? "light" : "dark"}</Text>
           </Card>
 
           {residentStatus !== "NOTICE_PERIOD" && residentStatus !== "CHECKED_OUT" ? (
@@ -105,7 +103,7 @@ export default function Me() {
             </Card>
           ) : residentStatus === "NOTICE_PERIOD" ? (
             <Card tone="cream" style={{ marginTop: space(8) }}>
-              <Body>Exit requested — your PG will reach out about your move-out.</Body>
+              <Body>Exit requested. Your PG will reach out about your move-out.</Body>
             </Card>
           ) : null}
         </>

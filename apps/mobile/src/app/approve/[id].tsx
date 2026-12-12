@@ -103,7 +103,7 @@ export default function Approve() {
         <>
           <H2>Assign a bed</H2>
           {beds === null ? <Skeleton h={40} /> : beds.length ? (
-            <Segmented value={bedId} onChange={chooseBed} options={beds.map((b) => ({ value: b.id, label: `Room ${b.room_number ?? "?"} · ${b.bed_number}` }))} />
+            <Segmented value={bedId} onChange={chooseBed} options={beds.map((b) => ({ value: b.id, label: `Room ${b.room_number ?? "?"}, bed ${b.bed_number}` }))} />
           ) : <Body muted>No free beds in this home. Free a bed first.</Body>}
           <View style={{ height: space(4) }} />
           <Field label="Monthly rent (₹)" value={rent} onChangeText={(t) => setRent(t.replace(/\D/g, ""))} keyboardType="number-pad" />

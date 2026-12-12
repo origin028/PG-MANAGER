@@ -321,7 +321,7 @@ export default function Pay() {
       <Row label="UPI ID" value={a.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
       <Row label="Payee name" value={a.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
       <Row label="Reference" value={a.transaction_ref} />
-      <Button title="I've paid — submit for verification" onPress={markManualPaid} />
+      <Button title="I've paid, submit it" onPress={markManualPaid} />
       <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
     </>
   );
@@ -347,7 +347,7 @@ export default function Pay() {
       ) : null}
 
       {active && !submittedNote && !isWeb ? (
-        <Card style={{ gap: space(3), marginBottom: space(3), borderWidth: 1, borderColor: color.ink }}>
+        <Card style={{ gap: space(3), marginBottom: space(3), borderColor: color.accent }}>
           <Text style={[type.h2, { color: color.ink }]}>Pay {rupees(active.amount)}</Text>
           {activeDetails(active)}
         </Card>
@@ -361,7 +361,7 @@ export default function Pay() {
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <View style={{ flex: 1, marginRight: space(2) }}>
                     <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>
-                      {i.invoice_type ? `${pretty(i.invoice_type)} · ` : ""}{monthName(i.billing_month)}
+                      {i.invoice_type ? `${pretty(i.invoice_type)} for ` : ""}{monthName(i.billing_month)}
                     </Text>
                     <Body muted style={{ fontSize: 13 }}>{i.invoice_number}</Body>
                   </View>
@@ -369,9 +369,9 @@ export default function Pay() {
                 </View>
                 <CountUp value={i.outstanding_balance} format={rupees} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1, color: color.ink }} />
                 {i.amount > i.outstanding_balance ? (
-                  <Body muted>Total bill {rupees(i.amount)} · Paid {rupees(i.paid_amount ?? i.amount - i.outstanding_balance)}</Body>
+                  <Body muted>Total bill {rupees(i.amount)}, paid {rupees(i.paid_amount ?? i.amount - i.outstanding_balance)}</Body>
                 ) : null}
-                <Body muted>Due {fmtDate(i.due_date)} · Direct UPI (no gateway fee)</Body>
+                <Body muted>Due {fmtDate(i.due_date)}. Direct UPI, no gateway fee.</Body>
                 <Button title="Pay with UPI" onPress={() => startUpiPay(i)} loading={busy === i.id} />
               </Card>
             </Reveal>
@@ -386,10 +386,10 @@ export default function Pay() {
         <Card style={{ paddingVertical: space(2) }}>
           {pays.data.slice(0, 12).map((p, idx) => (
             <Pressable key={p.id ?? idx} onPress={() => setReceipt(p)} accessibilityRole="button" accessibilityLabel={`Receipt for ${rupees(p.amount)}`}
-              style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3) }}>
+              style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
               <Receipt size={22} color={color.ink} weight="light" />
               <View style={{ flex: 1 }}>
-                <Text style={[type.label, { color: color.ink }]}>{rupees(p.amount)}{monthOf(p) ? <Text style={{ color: color.ink3, fontWeight: "400" }}>{` · ${monthOf(p)}`}</Text> : null}</Text>
+                <Text style={[type.label, { color: color.ink }]}>{rupees(p.amount)}{monthOf(p) ? <Text style={{ color: color.ink3, fontWeight: "400" }}>{` for ${monthOf(p)}`}</Text> : null}</Text>
                 <Body muted>{fmtDate(p.paid_at ?? p.created_at)}</Body>
               </View>
               <Badge label={pretty(p.status)} tone={statusTone(p.status)} />
@@ -412,7 +412,7 @@ export default function Pay() {
               </Text>
               <Body style={{ fontWeight: "600" }}>{picker.upi.payee_name || UPI_MERCHANT_CONFIG.payeeName}</Body>
               <Body muted style={{ fontSize: 13 }}>
-                {picker.upi.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} · Direct UPI · Zero fee
+                {picker.upi.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} , direct UPI, no fee
               </Body>
               <Body muted style={{ fontSize: 12 }}>Ref {picker.upi.transaction_ref}</Body>
             </Card>
@@ -420,7 +420,7 @@ export default function Pay() {
             {pickerError ? <ErrorBox message={pickerError} /> : null}
 
             {picker.nativeModuleAvailable && picker.installedApps.length === 0 ? (
-              <Card style={{ borderWidth: 1, borderColor: color.warn, gap: space(1), padding: space(3.5) }}>
+              <Card style={{ borderColor: color.warn, gap: space(1), padding: space(3.5) }}>
                 <Text style={[type.label, { color: color.ink }]}>No UPI app detected on this device</Text>
                 <Body muted style={{ fontSize: 13 }}>
                   Install Google Pay, PhonePe, or Navi, or tap below to try the system chooser or pay manually.
@@ -431,7 +431,7 @@ export default function Pay() {
             <View style={{ gap: space(2) }}>
               {KNOWN_UPI_APPS.filter((a) => a.featured || installedPkgSet.has(a.packageName)).map((app) => {
                 const isInstalled = !picker.nativeModuleAvailable || installedPkgSet.has(app.packageName);
-                const label = isInstalled ? app.name : `${app.name} (if installed / chooser)`;
+                const label = isInstalled ? app.name : app.name;
                 return (
                   <Pressable
                     key={app.packageName}
@@ -457,8 +457,8 @@ export default function Pay() {
                       <Body muted style={{ fontSize: 12 }}>
                         {picker.nativeModuleAvailable
                           ? isInstalled
-                            ? "Installed · opens directly"
-                            : "Not detected · opens chooser fallback"
+                            ? "Installed, opens directly"
+                            : "Not detected, opens the chooser"
                           : "Opens system UPI handler"}
                       </Body>
                     </View>
@@ -489,7 +489,7 @@ export default function Pay() {
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={[type.label, { color: color.ink }]}>{app.appName}</Text>
-                    <Body muted style={{ fontSize: 12 }}>Installed · opens directly</Body>
+                    <Body muted style={{ fontSize: 12 }}>Installed, opens directly</Body>
                   </View>
                   <ArrowSquareOut size={18} color={color.ink} />
                 </Pressable>
@@ -497,7 +497,7 @@ export default function Pay() {
             </View>
 
             <Button
-              title="Other UPI app (System chooser)"
+              title="Other UPI app"
               variant="secondary"
               loading={launchingApp === "GENERIC_CHOOSER"}
               disabled={!!launchingApp}

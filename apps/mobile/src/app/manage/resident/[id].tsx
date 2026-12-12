@@ -163,7 +163,7 @@ export default function ResidentDetail() {
             ...(bed.monthly_rent ? { monthly_rent: bed.monthly_rent } : {}),
           },
         }),
-      `Moved to Room ${bed.room_number} · ${bed.bed_number}.`,
+      `Moved to room ${bed.room_number}, bed ${bed.bed_number}.`,
     );
 
   const addDeposit = () =>
@@ -189,7 +189,7 @@ export default function ResidentDetail() {
     run(async () => {
       await api(`/residents/${id}/set-password`, { method: "POST", json: { password: newPassword } });
       setNewPassword("");
-    }, "Password set. Share it with them directly — no email is sent.");
+    }, "Password set. Share it with them yourself. No email is sent.");
 
   const resendInvite = () =>
     run(() => api(`/residents/${id}/resend-invite`, { method: "POST" }), `Invite email resent to ${d?.email}.`);
@@ -240,7 +240,7 @@ export default function ResidentDetail() {
     <Screen onRefresh={refresh} refreshing={r.refreshing}>
       <Header
         title={d?.full_name ?? "Resident"}
-        sub={d ? `${d.property_name ?? ""}${d.room_number ? ` · Room ${d.room_number} (${d.bed_number})` : ""}` : undefined}
+        sub={d ? `${d.property_name ?? ""}${d.room_number ? `, room ${d.room_number}, bed ${d.bed_number}` : ""}` : undefined}
         action={d ? <Badge label={nice(d.status)} tone={statusTone(d.status)} /> : undefined}
       />
       {notice ? (
@@ -262,7 +262,7 @@ export default function ResidentDetail() {
           <>
             {/* Top Room & Stay Card */}
             <Card style={{ paddingVertical: space(2) }}>
-              <Row label="Room / bed" value={d.room_number ? `Room ${d.room_number} · Bed ${d.bed_number}` : "Not assigned"} />
+              <Row label="Room / bed" value={d.room_number ? `Room ${d.room_number}, bed ${d.bed_number}` : "Not assigned"} />
               <Divider />
               <Row
                 label="Monthly rent"
@@ -326,24 +326,24 @@ export default function ResidentDetail() {
             ) : null}
 
             {/* Comprehensive Resident Details */}
-            <H2>Contact & Personal Information</H2>
+            <H2>Contact and personal details</H2>
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Mobile" value={d.phone} />
               <Divider />
-              <Row label="Email" value={d.email || "—"} />
+              <Row label="Email" value={d.email || "-"} />
               <Divider />
-              <Row label="Gender" value={d.gender ? nice(d.gender) : "—"} />
+              <Row label="Gender" value={d.gender ? nice(d.gender) : "-"} />
               <Divider />
-              <Row label="Date of birth" value={d.date_of_birth ? fmtDate(d.date_of_birth) : "—"} />
+              <Row label="Date of birth" value={d.date_of_birth ? fmtDate(d.date_of_birth) : "-"} />
               <Divider />
-              <Row label="Occupation" value={d.occupation || "—"} />
+              <Row label="Occupation" value={d.occupation || "-"} />
               <Divider />
               <Row
                 label="Emergency contact"
                 value={
                   d.emergency_contact_name
-                    ? `${d.emergency_contact_name}${d.emergency_contact_phone ? ` · ${d.emergency_contact_phone}` : ""}`
-                    : "—"
+                    ? `${d.emergency_contact_name}${d.emergency_contact_phone ? `, ${d.emergency_contact_phone}` : ""}`
+                    : "-"
                 }
               />
               <Divider />
@@ -352,13 +352,13 @@ export default function ResidentDetail() {
                 value={
                   (d.permanent_address || d.address)
                     ? `${d.permanent_address || d.address}${d.pincode ? ` (${d.pincode})` : ""}`
-                    : "—"
+                    : "-"
                 }
               />
               <Divider />
-              <Row label="ID proof type" value={d.id_proof_type ? nice(d.id_proof_type) : "—"} />
+              <Row label="ID proof type" value={d.id_proof_type ? nice(d.id_proof_type) : "-"} />
               <Divider />
-              <Row label="ID proof number" value={d.id_proof_number_masked || "—"} />
+              <Row label="ID proof number" value={d.id_proof_number_masked || "-"} />
             </Card>
 
             <H2>Security deposit</H2>
@@ -370,7 +370,7 @@ export default function ResidentDetail() {
               <Body>Refund if they leave today: <Text style={{ fontWeight: "700" }}>{rupees(Number(dep.data?.refund_if_moving_out_today ?? 0))}</Text></Body>
               {dep.data?.entries?.length ? (
                 <View style={{ marginTop: space(2) }}>
-                  {dep.data.entries.map((e, i) => <Row key={i} label={`${nice(e.type.replace("DEPOSIT_", ""))} · ${fmtDate(e.at)}`} value={rupees(Number(e.amount))} />)}
+                  {dep.data.entries.map((e, i) => <Row key={i} label={`${nice(e.type.replace("DEPOSIT_", ""))}, ${fmtDate(e.at)}`} value={rupees(Number(e.amount))} />)}
                 </View>
               ) : null}
               {active ? (panel === "deposit" ? (
@@ -392,14 +392,14 @@ export default function ResidentDetail() {
                         : d.portal_reason === "KYC_OVERDUE" ? "Paused automatically: KYC wasn't verified in time." : "Paused by you."}
                     </Body>
                   </View>
-                  <Switch value={d.portal_enabled} onValueChange={setAccess} disabled={busy} trackColor={{ true: color.ok, false: color.line }} thumbColor={color.card} accessibilityLabel="App access" />
+                  <Switch value={d.portal_enabled} onValueChange={setAccess} disabled={busy} trackColor={{ true: color.accent, false: color.line }} thumbColor={color.card} accessibilityLabel="App access" />
                 </View>
                 {!d.portal_enabled && d.portal_reason === "KYC_OVERDUE" ? <Body muted style={{ fontSize: 13 }}>Turning it on gives them a fresh deadline. Verifying their KYC also turns it back on.</Body> : null}
                 <Divider />
                 <Body muted style={{ fontSize: 14 }}>Sign-in: {d.phone}{d.email ? ` or ${d.email}` : ""}.</Body>
                 {panel === "password" ? (
                   <>
-                    <Field label="New password" value={newPassword} onChangeText={setNewPassword} autoCapitalize="none" hint="At least 8 characters. You share this with them yourself — no email is sent." />
+                    <Field label="New password" value={newPassword} onChangeText={setNewPassword} autoCapitalize="none" hint="At least 8 characters. You share this with them yourself. No email is sent." />
                     <Button title="Set password" onPress={setResidentPassword} loading={busy} disabled={newPassword.trim().length < 8} />
                   </>
                 ) : (
@@ -422,9 +422,9 @@ export default function ResidentDetail() {
                 </View>
               </View>
               <Divider />
-              <Row label="Document type" value={d.id_proof_type ? nice(d.id_proof_type) : "—"} />
+              <Row label="Document type" value={d.id_proof_type ? nice(d.id_proof_type) : "-"} />
               <Divider />
-              <Row label="Document number" value={d.id_proof_number_masked || "—"} />
+              <Row label="Document number" value={d.id_proof_number_masked || "-"} />
               {d.verified_at ? (
                 <>
                   <Divider />

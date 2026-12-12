@@ -3,37 +3,71 @@
  * confirm dialogs and choice pickers. Keeps every management screen consistent and short.
  */
 import { Image as ExpoImage } from "expo-image";
-import { router } from "expo-router";
-import type { ReactNode } from "react";
+import { router, usePathname } from "expo-router";
+import { useState, type ReactNode } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
-import { ArrowLeft, Buildings, CaretRight } from "phosphor-react-native";
+import { ArrowLeft, Buildings, CaretDown, CaretRight, Check } from "phosphor-react-native";
+import { Sheet } from "@/components/motion";
 import { Body, Button, Empty, tap } from "@/components/ui";
-import { color, radius, space, tint, type } from "@/lib/theme";
+import { fx } from "@/lib/fx";
+import { useWide } from "@/lib/layout";
+import { color, radius, space, type } from "@/lib/theme";
+
+/** Screens the desktop sidebar links to directly, so they need no back button there. */
+const TOP_LEVEL = /^\/manage\/(notifications|properties|finance|reports|complaints|menu|announcements|staff|attendance|leads|join-qr|kitchen|settings)$/;
 
 export function Header({ title, sub, action, back = true }: { title: string; sub?: string; action?: ReactNode; back?: boolean }) {
+  const wide = useWide();
+  const path = usePathname();
+  const showBack = back && !(wide && TOP_LEVEL.test(path));
   return (
-    <View style={{ marginTop: space(3), marginBottom: space(5) }}>
-      {back ? (
-        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace("/owner"))} hitSlop={12} accessibilityLabel="Back" style={{ marginBottom: space(3) }}>
-          <ArrowLeft size={24} color={color.ink} />
+    <View style={{ marginTop: space(3), marginBottom: space(4), flexDirection: "row", alignItems: "center", gap: space(3) }}>
+      {showBack ? (
+        <Pressable {...fx("hover")} onPress={() => (router.canGoBack() ? router.back() : router.replace(path.startsWith("/manage") || path.startsWith("/approve") ? "/owner" : "/"))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back"
+          style={{ width: 38, height: 38, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" }}>
+          <ArrowLeft size={18} color={color.ink} weight="bold" />
         </Pressable>
       ) : null}
-      <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space(3) }}>
-        <View style={{ flex: 1 }}>
-          <Text style={[type.h1, { color: color.ink }]}>{title}</Text>
-          {sub ? <Body muted style={{ marginTop: space(1) }}>{sub}</Body> : null}
-        </View>
-        {action}
+      <View style={{ flex: 1 }}>
+        <Text style={[type.h1, { color: color.ink }]} accessibilityRole="header">{title}</Text>
+        {sub ? <Body muted style={{ marginTop: 2 }}>{sub}</Body> : null}
       </View>
+      {action ? <View style={{ alignSelf: "flex-start" }}>{action}</View> : null}
+    </View>
+  );
+}
+
+/** The PG a screen is showing. Shows only the chosen one; tap to switch. */
+export function PropertyPicker({ props, value, onChange }: { props: { id: string; name: string }[]; value: string | null; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (props.length < 2) return null;
+  const current = props.find((p) => p.id === value);
+  return (
+    <View style={{ alignSelf: "flex-start", maxWidth: "100%", marginBottom: space(4) }}>
+      <Pressable {...fx("hover")} onPress={() => { tap(); setOpen(true); }} accessibilityRole="button" accessibilityLabel={`Showing ${current?.name ?? "no PG"}. Change PG`}
+        style={{ flexDirection: "row", alignItems: "center", gap: space(2), height: 40, paddingHorizontal: space(3), borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card }}>
+        <Buildings size={18} color={color.accent} />
+        <Text style={[type.label, { color: color.ink, flexShrink: 1 }]} numberOfLines={1}>{current?.name ?? "Choose a PG"}</Text>
+        <CaretDown size={14} color={color.ink3} weight="bold" />
+      </Pressable>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Choose a PG">
+        {props.map((p, i) => (
+          <Pressable key={p.id} {...fx("row")} onPress={() => { tap(); onChange(p.id); setOpen(false); }} accessibilityRole="button" accessibilityState={{ selected: p.id === value }}
+            style={{ flexDirection: "row", alignItems: "center", gap: space(3), minHeight: 50, borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
+            <Text style={[type.body, { color: color.ink, flex: 1, fontWeight: p.id === value ? "600" : "400" }]}>{p.name}</Text>
+            {p.id === value ? <Check size={18} color={color.accent} weight="bold" /> : null}
+          </Pressable>
+        ))}
+      </Sheet>
     </View>
   );
 }
 
 export function SmallButton({ label, onPress, tone = "dark", icon }: { label: string; onPress: () => void; tone?: "dark" | "light" | "danger"; icon?: ReactNode }) {
-  const bg = tone === "dark" ? color.ink : color.card;
-  const fg = tone === "dark" ? color.bg : tone === "danger" ? color.bad : color.ink;
+  const bg = tone === "dark" ? color.accent : color.card;
+  const fg = tone === "dark" ? color.onAccent : tone === "danger" ? color.bad : color.ink;
   return (
-    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: 40, paddingHorizontal: space(4), borderRadius: radius.pill, backgroundColor: bg, borderWidth: 1, borderColor: tone === "dark" ? color.ink : color.line, transform: [{ scale: pressed ? 0.97 : 1 }] })}>
+    <Pressable {...fx("press")} accessibilityRole="button" onPress={() => { tap(); onPress(); }} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, height: 38, paddingHorizontal: space(3), borderRadius: radius.md, backgroundColor: bg, borderWidth: 1, borderColor: tone === "dark" ? color.accent : color.line, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
       {icon}
       <Text style={[type.label, { color: fg }]}>{label}</Text>
     </Pressable>
@@ -42,31 +76,28 @@ export function SmallButton({ label, onPress, tone = "dark", icon }: { label: st
 
 export function ListRow({ title, sub, right, onPress, leading }: { title: string; sub?: string; right?: ReactNode; onPress?: () => void; leading?: ReactNode }) {
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3.5) }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), minHeight: 56 }}>
       {leading}
       <View style={{ flex: 1 }}>
-        <Text style={[type.label, { color: color.ink, fontSize: 16 }]} numberOfLines={1}>{title}</Text>
-        {sub ? <Body muted style={{ marginTop: 2 }}>{sub}</Body> : null}
+        <Text style={[type.label, { color: color.ink, fontSize: 15 }]} numberOfLines={1}>{title}</Text>
+        {sub ? <Text style={[type.small, { color: color.ink3, marginTop: 1 }]} numberOfLines={2}>{sub}</Text> : null}
       </View>
       {right}
-      {onPress ? <CaretRight size={18} color={color.ink3} /> : null}
+      {onPress ? <CaretRight size={16} color={color.ink3} /> : null}
     </View>
   );
-  return onPress ? <Pressable onPress={() => { tap(); onPress(); }}>{body}</Pressable> : body;
+  return onPress ? <Pressable {...fx("row")} accessibilityRole="button" onPress={() => { tap(); onPress(); }} style={{ marginHorizontal: -space(2), paddingHorizontal: space(2), borderRadius: radius.sm }}>{body}</Pressable> : body;
 }
 
 export function Divider() {
   return <View style={{ height: 1, backgroundColor: color.line }} />;
 }
 
-const AVATAR_TONES = ["violet", "blue", "teal", "green", "amber", "rose"] as const;
-/** Round avatar with initials; each name always gets the same soft colour. */
-export function Initials({ name, size = 42 }: { name: string; size?: number }) {
-  const h = [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-  const [bg, fg] = tint[AVATAR_TONES[h % AVATAR_TONES.length]];
+/** Round avatar with initials. */
+export function Initials({ name, size = 40 }: { name: string; size?: number }) {
   return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: "center", justifyContent: "center" }}>
-      <Text style={[type.label, { color: fg, fontWeight: "700" }]}>{name.split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+      <Text style={[type.label, { color: color.accent, fontSize: Math.round(size * 0.34) }]}>{name.split(" ").filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
     </View>
   );
 }

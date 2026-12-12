@@ -3,8 +3,8 @@ import { useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { Header, digits } from "@/components/kit";
-import { Body, Button, Card, ErrorBox, Field, Screen, Segmented } from "@/components/ui";
+import { PropertyPicker, Header, digits } from "@/components/kit";
+import { Body, Button, Card, ErrorBox, Field, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
@@ -50,7 +50,7 @@ export default function AddResident() {
   return (
     <Screen>
       <Header title="Add resident" sub="Just three details. They fill in the rest themselves." />
-      {props.length > 1 ? <View style={{ marginBottom: space(4) }}><Segmented value={current ?? ""} onChange={(v) => { setCurrent(v); setBed(null); }} options={props.map((p) => ({ value: p.id, label: p.name }))} /></View> : null}
+      <PropertyPicker props={props} value={current} onChange={(v) => { setCurrent(v); setBed(null); }} />
       <Card>
         <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" />
         <Field label="Mobile" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
@@ -77,7 +77,7 @@ export default function AddResident() {
             <Text style={[type.label, { color: color.ink }]}>Assign a bed now</Text>
             <Body muted style={{ fontSize: 13 }}>Optional. You can do it later from their page. Rent bills start once they have a bed.</Body>
           </View>
-          <Switch value={withBed} onValueChange={setWithBed} trackColor={{ true: color.ink, false: color.line }} thumbColor={color.card} accessibilityLabel="Assign a bed now" />
+          <Switch value={withBed} onValueChange={setWithBed} trackColor={{ true: color.accent, false: color.line }} thumbColor={color.card} accessibilityLabel="Assign a bed now" />
         </View>
         {withBed ? (
           <>

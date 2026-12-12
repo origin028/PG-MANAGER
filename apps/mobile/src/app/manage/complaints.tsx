@@ -1,13 +1,13 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { Wrench } from "phosphor-react-native";
-import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
-import { Header } from "@/components/kit";
+import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone, Choice } from "@/components/ui";
+import { Header, SmallButton } from "@/components/kit";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
 import { listOf } from "@/lib/owner";
-import { color, radius, space, type } from "@/lib/theme";
+import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 const QUICK_REPLIES = ["Done", "Need some time"];
@@ -58,29 +58,31 @@ export default function Issues() {
                 <Badge label={pretty(c.status)} tone={statusTone(c.status)} />
               </View>
               {c.description && c.description !== c.title ? <Body>{c.description}</Body> : null}
-              <Body muted>{pretty(c.category)}{c.resident_name ? ` · ${c.resident_name}` : ""}{c.room_number ? ` · Room ${c.room_number}` : ""} · {fmtDate(c.created_at)}</Body>
+              <Body muted>{[pretty(c.category), c.resident_name, c.room_number ? `Room ${c.room_number}` : null, fmtDate(c.created_at)].filter(Boolean).join(", ")}</Body>
               {c.assigned_staff_name ? <Body>Assigned to {c.assigned_staff_name}</Body> : null}
               {tab === "open" && assigning === c.id ? (
                 (staff.data ?? []).filter((s) => s.is_active).length ? (
-                  <Segmented value="" onChange={(v) => assign(c, v)} options={(staff.data ?? []).filter((s) => s.is_active).map((s) => ({ value: s.id, label: `${s.name} · ${pretty(s.role)}` }))} />
+                  <Segmented value="" onChange={(v) => assign(c, v)} options={(staff.data ?? []).filter((s) => s.is_active).map((s) => ({ value: s.id, label: `${s.name} (${pretty(s.role).toLowerCase()})` }))} />
                 ) : <Body muted>Add staff in More › Staff first.</Body>
               ) : null}
-              {tab === "open" && assigning !== c.id && open !== c.id ? <Button title={c.assigned_staff_name ? "Reassign" : "Assign to staff"} variant="ghost" onPress={() => setAssigning(c.id)} /> : null}
+              {tab === "open" && assigning !== c.id && open !== c.id ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(1) }}>
+                  <SmallButton label="Resolve" onPress={() => { setOpen(c.id); setNote(""); setErr(null); }} />
+                  <SmallButton label={c.assigned_staff_name ? "Reassign" : "Assign to staff"} tone="light" onPress={() => setAssigning(c.id)} />
+                </View>
+              ) : null}
               {tab === "open" ? (open === c.id ? (
                 <>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginBottom: space(2) }}>
                     {QUICK_REPLIES.map((q) => (
-                      <Pressable key={q} onPress={() => setNote(q)}
-                        style={{ paddingHorizontal: space(3), height: 34, borderRadius: radius.pill, borderWidth: 1, borderColor: note === q ? color.ink : color.line, backgroundColor: note === q ? color.ink : color.card, justifyContent: "center" }}>
-                        <Text style={[type.small, { color: note === q ? color.bg : color.ink, fontWeight: "600" }]}>{q}</Text>
-                      </Pressable>
+                      <Choice key={q} label={q} on={note === q} onPress={() => setNote(q)} />
                     ))}
                   </View>
                   <Field label="What was done?" value={note} onChangeText={setNote} placeholder="Tap replaced" />
                   {err ? <ErrorBox message={err} /> : null}
                   <Button title="Mark resolved" onPress={() => resolve(c)} loading={busy} disabled={note.trim().length < 3} />
                 </>
-              ) : <Button title="Resolve" variant="secondary" onPress={() => { setOpen(c.id); setNote(""); setErr(null); }} />) : null}
+              ) : null) : null}
             </Card>
           ))}
         </View>

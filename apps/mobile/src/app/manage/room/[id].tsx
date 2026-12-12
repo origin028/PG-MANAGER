@@ -143,7 +143,7 @@ export default function RoomDetail() {
     <Screen onRefresh={reload} refreshing={room.refreshing || beds.refreshing}>
       <Header
         title={r ? `Room ${r.room_number}` : "Room"}
-        sub={r ? `${r.floor_number === 0 ? "Ground floor" : `Floor ${r.floor_number}`} · ${roomTypeLabel(r.room_type)} · ${rupees(rent)} per bed` : undefined}
+        sub={r ? `${r.floor_number === 0 ? "Ground floor" : `Floor ${r.floor_number}`}, ${roomTypeLabel(r.room_type).toLowerCase()}, ${rupees(rent)} per bed` : undefined}
         action={r && !r.is_active ? <Badge label="Archived" /> : undefined}
       />
 
@@ -214,7 +214,7 @@ export default function RoomDetail() {
                 const sub = residentName
                   ? residentName
                   : statusUpper === "AVAILABLE"
-                  ? `Free · ${rupees(b.monthly_rent ?? rent)}`
+                  ? `Free, ${rupees(b.monthly_rent ?? rent)}`
                   : pretty(statusUpper);
                 return (
                   <ListRow

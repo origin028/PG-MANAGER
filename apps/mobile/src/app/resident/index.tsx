@@ -4,7 +4,7 @@ import { Pressable, Text, View } from "react-native";
 import { Bed, Bell, BowlFood, ClockCountdown, Coffee, CookingPot, IdentificationCard, Megaphone, Moon, Sun } from "phosphor-react-native";
 import { Avatar } from "@/components/kit";
 import { CountUp, IconTile, Reveal, Springy } from "@/components/motion";
-import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen, tap } from "@/components/ui";
+import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen, tap, Badge } from "@/components/ui";
 import { fmtDate, greeting, todayKey } from "@/lib/dates";
 import { mealName, mealNow } from "@/lib/meals";
 import { useProtectedImage } from "@/lib/owner";
@@ -65,7 +65,7 @@ export default function Home() {
             <Text style={[type.h1, { color: color.ink }]}>{name ? name.split(" ")[0] : " "}</Text>
           </View>
           <Pressable onPress={() => { tap(); router.push("/notifications"); }} hitSlop={10} accessibilityLabel="Notifications"
-            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+            style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: color.card, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" }}>
             <Bell size={20} color={color.ink} weight="regular" />
           </Pressable>
         </View>
@@ -73,7 +73,7 @@ export default function Home() {
 
       {kycTodo ? (
         <Reveal>
-          <Card onPress={() => router.push("/complete-kyc")} style={{ flexDirection: "row", alignItems: "center", gap: space(4), marginBottom: space(3), borderWidth: 1.5, borderColor: color.warn }}>
+          <Card onPress={() => router.push("/complete-kyc")} style={{ flexDirection: "row", alignItems: "center", gap: space(4), marginBottom: space(3), borderColor: color.warn }}>
             <IconTile icon={IdentificationCard} tone="amber" />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{k?.kyc_status === "REJECTED" ? "Send your KYC again" : "Finish your KYC"}</Text>
@@ -105,9 +105,7 @@ export default function Home() {
                   <IconTile icon={Bed} tone="teal" />
                   <View style={{ flex: 1 }}>
                     <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{d.stay_details.property_name}</Text>
-                    <View style={{ alignSelf: "flex-start", backgroundColor: "#e3f4ea", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3, marginTop: 2 }}>
-                      <Text style={[type.small, { color: "#1f7a4d", fontWeight: "700" }]}>Rent paid</Text>
-                    </View>
+                    <View style={{ alignSelf: "flex-start", marginTop: 4 }}><Badge label="Rent paid" tone="ok" /></View>
                   </View>
                 </View>
                 <Row label="Room no" value={d.stay_details.room_number} />
@@ -137,7 +135,7 @@ export default function Home() {
                 <IconTile icon={Bed} tone="teal" />
                 <View style={{ flex: 1 }}>
                   <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{d.stay_details.property_name}</Text>
-                  <Body muted>{d.stay_details.room_number ? `Room ${d.stay_details.room_number} · Bed ${d.stay_details.bed_number}` : "Room not assigned yet"}</Body>
+                  <Body muted>{d.stay_details.room_number ? `Room ${d.stay_details.room_number}, bed ${d.stay_details.bed_number}` : "Room not assigned yet"}</Body>
                 </View>
               </Card>
             </Reveal>
@@ -148,18 +146,18 @@ export default function Home() {
       <H2>Food today</H2>
       {spot ? (
         <Reveal index={4}>
-          <Card onPress={() => router.push("/resident/food")} style={{ gap: space(3), backgroundColor: tintBg(spot.meal_type) }}>
+          <Card onPress={() => router.push("/resident/food")} style={{ gap: space(3) }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
               <IconTile icon={(MEAL_ICON[spot.meal_type] ?? [BowlFood])[0]} tone={(MEAL_ICON[spot.meal_type] ?? [BowlFood, "sand"])[1]} />
               <View style={{ flex: 1 }}>
-                <Text style={[type.small, { color: color.ink3, fontWeight: "700", letterSpacing: 0.4 }]}>{spot === now ? "NOW SERVING" : "UP NEXT"}</Text>
+                <Text style={[type.small, { color: spot === now ? color.ok : color.ink3, fontWeight: "600" }]}>{spot === now ? "Serving now" : "Up next"}</Text>
                 <Text style={[type.h2, { color: color.ink }]}>{mealName(spot.meal_type)}</Text>
-                {spot.start_time ? <Body muted style={{ fontSize: 14 }}>{spot.start_time}{spot.end_time ? ` – ${spot.end_time}` : ""}</Body> : null}
+                {spot.start_time ? <Body muted style={{ fontSize: 14 }}>{spot.start_time}{spot.end_time ? ` to ${spot.end_time}` : ""}</Body> : null}
               </View>
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
               {(spot.dishes.length ? spot.dishes : ["Menu coming soon"]).map((x) => (
-                <View key={x} style={{ backgroundColor: "#ffffffcc", borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6 }}>
+                <View key={x} style={{ backgroundColor: color.cream, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 5 }}>
                   <Text style={[type.small, { color: color.ink, fontWeight: "600" }]}>{x}</Text>
                 </View>
               ))}
@@ -191,8 +189,4 @@ export default function Home() {
       ) : <Card tone="cream"><Body muted>No announcements right now.</Body></Card>}
     </Screen>
   );
-}
-
-function tintBg(meal: string) {
-  return { BREAKFAST: "#fdf4e3", LUNCH: "#eaf6ef", SNACKS: "#fcecea", DINNER: "#f1ecfb" }[meal] ?? color.cream;
 }

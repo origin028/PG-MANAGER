@@ -24,7 +24,7 @@ type Report = { current: Month; previous: Month; change: Record<string, Delta>; 
 const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const label = (m: string, short = false) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", short ? { month: "short" } : { month: "long", year: "numeric" });
 const shift = (m: string, by: number) => { const d = new Date(`${m}-01T00:00:00`); d.setMonth(d.getMonth() + by); return ym(d); };
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v}%`);
+const pct = (v: number | null | undefined) => (v === null || v === undefined ? "-" : `${v}%`);
 
 /** The metrics the main chart can show. `good` says whether a rise is good news. */
 const METRICS: { key: keyof Point; title: string; unit: Unit; good: boolean }[] = [
@@ -36,7 +36,7 @@ const METRICS: { key: keyof Point; title: string; unit: Unit; good: boolean }[] 
   { key: "unpaid_now", title: "Unpaid", unit: "money", good: false },
 ];
 
-const fmt = (v: number | null, unit: Unit) => (v === null ? "–" : unit === "money" ? rupees(v) : unit === "percent" ? `${v}%` : String(v));
+const fmt = (v: number | null, unit: Unit) => (v === null ? "-" : unit === "money" ? rupees(v) : unit === "percent" ? `${v}%` : String(v));
 
 /** ▲/▼ chip. `upIsGood` decides colour: more profit is good, more spending is not. */
 function DeltaChip({ d, upIsGood = true, unit = "money", vs }: { d?: Delta; upIsGood?: boolean; unit?: "money" | "count" | "points"; vs: string }) {
@@ -100,7 +100,7 @@ export default function Finance() {
 
       {/* Controls */}
       <View style={{ flexDirection: wide ? "row" : "column", gap: space(3), marginBottom: space(4), alignItems: wide ? "center" : "stretch" }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.pill, padding: space(1), alignSelf: "flex-start" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, padding: 2, alignSelf: "flex-start" }}>
           <Pressable onPress={() => goMonth(shift(month, -1))} hitSlop={8} accessibilityLabel="Previous month" style={{ padding: space(2) }}><CaretLeft size={18} color={color.ink} /></Pressable>
           <Text style={[type.label, { color: color.ink, minWidth: 140, textAlign: "center" }]}>{label(month)}</Text>
           <Pressable onPress={() => month < thisMonth && goMonth(shift(month, 1))} hitSlop={8} accessibilityLabel="Next month" style={{ padding: space(2), opacity: month < thisMonth ? 1 : 0.3 }}><CaretRight size={18} color={color.ink} /></Pressable>
@@ -137,7 +137,7 @@ export default function Finance() {
               {!wide ? <View style={{ width: space(2) }} /> : null}
             </ScrollView>
             <View style={{ gap: 2 }}>
-              <Text style={[type.small, { color: color.ink3 }]}>{m.title} · {label(focusMonth)}{focusMonth === thisMonth ? " so far" : ""}</Text>
+              <Text style={[type.small, { color: color.ink3 }]}>{m.title}, {label(focusMonth)}{focusMonth === thisMonth ? " so far" : ""}</Text>
               <Text style={{ fontSize: wide ? 44 : 38, fontWeight: "700", letterSpacing: -1.5, color: m.key === "profit" && (fv ?? 0) < 0 ? color.bad : color.ink }}>{fmt(fv, m.unit)}</Text>
               {diff !== null && fi > 0 ? (
                 <Text style={[type.label, { color: diff === 0 ? color.ink3 : (diff > 0) === m.good ? color.ok : color.bad }]}>
@@ -148,12 +148,12 @@ export default function Finance() {
             <AreaChart
               points={trend.map((t) => ({ key: t.month, label: label(t.month, true), value: t[m.key] as number | null }))}
               unit={m.unit} focus={focusMonth} onFocus={setFocus} onHover={setHover} progress={progress} height={wide ? 260 : 220}
-              tone={m.key === "spent" || m.key === "unpaid_now" ? "#55514a" : color.ink}
+              tone={m.key === "spent" || m.key === "unpaid_now" ? color.warn : color.accent}
             />
             {focusMonth !== c.month && !hover ? (
-              <Pressable onPress={() => goMonth(focusMonth)} style={{ flexDirection: "row", alignItems: "center", gap: space(2), alignSelf: "flex-start", backgroundColor: color.ink, borderRadius: radius.pill, paddingHorizontal: space(4), height: 40 }}>
-                <Text style={[type.label, { color: color.bg }]}>Open {label(focusMonth)} in full</Text>
-                <ArrowRight size={16} color={color.bg} />
+              <Pressable onPress={() => goMonth(focusMonth)} style={{ flexDirection: "row", alignItems: "center", gap: space(2), alignSelf: "flex-start", backgroundColor: color.accent, borderRadius: radius.md, paddingHorizontal: space(3.5), height: 38 }}>
+                <Text style={[type.label, { color: color.onAccent }]}>Open {label(focusMonth)} in full</Text>
+                <ArrowRight size={16} color={color.onAccent} />
               </Pressable>
             ) : null}
           </Card>
@@ -228,9 +228,9 @@ export default function Finance() {
             <Kpi width={w} title="Rent collection rate" value={pct(c.collection_rate_percent)} d={ch.collection_rate_percent} unit="points" vs={vs} hint={`${rupees(c.billed_paid)} of ${rupees(c.billed)} billed`} />
             <Kpi width={w} title="Still unpaid" value={rupees(c.unpaid_now)} d={ch.unpaid_now} upIsGood={false} vs={vs} hint="Bills up to this month" />
             <Kpi width={w} title="Residents" value={String(c.residents)} d={ch.residents} unit="count" vs={vs} hint={c.is_current ? "Living here today" : "At month end"} />
-            <Kpi width={w} title="Net growth" value={`${c.net_growth > 0 ? "+" : ""}${c.net_growth}`} d={ch.net_growth} unit="count" vs={vs} hint={`${c.joined} joined · ${c.left} left`} />
+            <Kpi width={w} title="Net growth" value={`${c.net_growth > 0 ? "+" : ""}${c.net_growth}`} d={ch.net_growth} unit="count" vs={vs} hint={`${c.joined} joined, ${c.left} left`} />
             <Kpi width={w} title="Occupancy" value={pct(c.occupancy_percent)} d={ch.occupancy_percent} unit="points" vs={vs} hint={`${c.residents} of ${c.beds} beds`} />
-            <Kpi width={w} title="Revenue per resident" value={c.revenue_per_resident !== null ? rupees(c.revenue_per_resident) : "–"} d={ch.revenue_per_resident} vs={vs} />
+            <Kpi width={w} title="Revenue per resident" value={c.revenue_per_resident !== null ? rupees(c.revenue_per_resident) : "-"} d={ch.revenue_per_resident} vs={vs} />
             <Kpi width={w} title="Deposits received" value={rupees(c.deposits_received)} d={ch.deposits_received} vs={vs} hint={c.deposits_refunded ? `${rupees(c.deposits_refunded)} refunded` : undefined} />
           </View>
           <Body muted style={{ marginTop: space(5), fontSize: 13 }}>

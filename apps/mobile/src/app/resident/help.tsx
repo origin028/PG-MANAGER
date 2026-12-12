@@ -17,7 +17,7 @@ export default function Help() {
   return (
     <Screen onRefresh={reload} refreshing={refreshing}>
       <Title sub="Something broken or not clean? Tell us and track it here.">Help</Title>
-      <Button title="Report an issue" icon={<Plus size={18} color={color.bg} weight="bold" />} onPress={() => router.push("/new-complaint")} />
+      <Button title="Report an issue" icon={<Plus size={18} color={color.onAccent} weight="bold" />} onPress={() => router.push("/new-complaint")} />
       <View style={{ height: space(5) }} />
       {loading ? <LoadingCards n={2} /> : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : data?.length ? (
         <View style={{ gap: space(3) }}>
@@ -29,7 +29,7 @@ export default function Help() {
                 <Text style={[type.label, { color: color.ink, fontSize: 16, flex: 1 }]}>{c.title}</Text>
                 <Badge label={pretty(c.status)} tone={statusTone(c.status)} />
               </View>
-              <Body muted>{pretty(c.category)} · {fmtDate(c.created_at)}</Body>
+              <Body muted>{pretty(c.category)}, {fmtDate(c.created_at)}</Body>
               {c.resolution_notes ? <Body>{c.resolution_notes}</Body> : null}
             </Card>
             </Reveal>
