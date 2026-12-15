@@ -1,11 +1,11 @@
 # Origin PG Management API - production image.
-FROM python:3.14-slim-bookworm AS builder
+FROM python:3.15-slim-bookworm AS builder
 WORKDIR /build
 COPY requirements.txt .
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
 
-FROM python:3.14-slim-bookworm AS runner
+FROM python:3.15-slim-bookworm AS runner
 RUN groupadd -g 10001 app && useradd -u 10001 -g app -m app \
     && apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
