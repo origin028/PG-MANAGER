@@ -46,6 +46,20 @@ class Payment(Base, UUIDMixin, TimestampMixin):
     )  # PENDING, SUCCESS, FAILED, REFUNDED
     receipt_url: Mapped[Optional[str]] = mapped_column(sa.String(512), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    utr_number: Mapped[Optional[str]] = mapped_column(sa.String(100), nullable=True, index=True)
+    transaction_screenshot: Mapped[Optional[str]] = mapped_column(sa.String(512), nullable=True)
+    verification_status: Mapped[str] = mapped_column(
+        sa.String(50), default="PENDING", nullable=False, index=True
+    )  # PENDING, SUBMITTED, UNDER_REVIEW, VERIFIED, REJECTED
+    verified_by: Mapped[Optional[uuid.UUID]] = mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    verified_at: Mapped[Optional[datetime]] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(sa.Text, nullable=True)
 
     @property
     def payment_method(self) -> str:

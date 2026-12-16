@@ -84,10 +84,10 @@ class Settings(BaseSettings):
     WHATSAPP_PAYMENT_TEMPLATE: str = ""
     WHATSAPP_RECEIPT_TEMPLATE: str = ""
 
-    UPI_PAYEE_VPA: str = "vyapar.178604511536@hdfcbank"
-    UPI_PAYEE_NAME: str = "SMART GROUP PG S"
-    UPI_MERCHANT_VPA: Optional[str] = "vyapar.178604511536@hdfcbank"
-    UPI_MERCHANT_NAME: Optional[str] = "SMART GROUP PG S"
+    UPI_PAYEE_VPA: str = "abhishekkawale06-1@okicici"
+    UPI_PAYEE_NAME: str = "SMART GROUP PG'S"
+    UPI_MERCHANT_VPA: Optional[str] = "abhishekkawale06-1@okicici"
+    UPI_MERCHANT_NAME: Optional[str] = "SMART GROUP PG'S"
     UPI_MERCHANT_CODE: Optional[str] = None
     UPI_BANK_NAME: Optional[str] = None
     UPI_BANK_TERMINAL_ID: Optional[str] = None
