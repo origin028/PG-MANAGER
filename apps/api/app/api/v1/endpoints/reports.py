@@ -23,6 +23,14 @@ from app.models.user import User
 from app.schemas.common import APIResponse
 
 # Beds that exist today: not removed, not in an archived room. Used by every occupancy figure.
+
+
+def _csv_safe(value: object) -> str:
+    """Neutralizes spreadsheet formula injection on exported CSV cells."""
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
 LIVE_BED = (Bed.is_deleted == False, Bed.is_active == True, Room.is_active == True)  # noqa: E712
 
 router = APIRouter()
@@ -355,14 +363,14 @@ def export_payments_csv(
         resident_user = resident.user if resident else None
         prop = db.get(Property, p.property_id)
         writer.writerow([
-            p.payment_number,
-            prop.name if prop else "",
-            resident_user.full_name if resident_user else "",
+            _csv_safe(p.payment_number),
+            _csv_safe(prop.name if prop else ""),
+            _csv_safe(resident_user.full_name if resident_user else ""),
             f"{float(p.amount):.2f}",
-            p.payment_mode,
-            p.status,
+            _csv_safe(p.payment_mode),
+            _csv_safe(p.status),
             p.paid_at.strftime("%Y-%m-%d %H:%M:%S") if p.paid_at else "",
-            receipt.receipt_number if receipt else "",
+            _csv_safe(receipt.receipt_number if receipt else ""),
         ])
 
     csv_data = output.getvalue()

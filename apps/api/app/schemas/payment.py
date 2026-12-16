@@ -102,6 +102,13 @@ class PaymentSummary(BaseModel):
     is_settled: Optional[bool] = None
     receipt_id: Optional[uuid.UUID] = None
     receipt_number: Optional[str] = None
+    room_number: Optional[str] = None
+    utr_number: Optional[str] = None
+    verification_status: Optional[str] = None
+    has_screenshot: bool = False
+    verified_by_name: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -189,6 +196,11 @@ class UpiPaymentStatusRead(BaseModel):
     paid_at: Optional[datetime] = None
     receipt_id: Optional[uuid.UUID] = None
     receipt_number: Optional[str] = None
+    utr_number: Optional[str] = None
+    verification_status: Optional[str] = None
+    has_screenshot: bool = False
+    verified_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
 
 
 class UpiPaymentResponseRequest(BaseModel):
@@ -431,3 +443,41 @@ class PaymentDetailRead(BaseModel):
     invoice_number: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UpiSubmitUtrRequest(BaseModel):
+    utr_number: str = Field(min_length=6, max_length=50, description="12-digit or bank-issued UPI UTR / transaction reference")
+    payment_method: Optional[str] = Field(None, max_length=60, description="GOOGLE_PAY, PHONEPE, PAYTM, UPI_QR, OTHER_UPI")
+    notes: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("utr_number")
+    @classmethod
+    def validate_utr(cls, v: str) -> str:
+        s = (v or "").strip()
+        if len(s) < 6:
+            raise ValueError("UTR / reference number must be at least 6 characters.")
+        return s
+
+
+class PaymentAdminStatsRead(BaseModel):
+    total_payments: int
+    successful_payments: int
+    pending_verification: int
+    rejected_payments: int
+    total_collected_rent: float
+    monthly_collection: float
+
+
+class StatementReconcileRequest(BaseModel):
+    property_id: uuid.UUID
+    csv_text: str = Field(min_length=10, description="Operator-exported bank statement CSV text")
+
+
+class StatementReconcileRead(BaseModel):
+    total_lines: int
+    reconciled: int
+    duplicates: int
+    conflicts: int
+    unmatched: int
+    ignored: int
+    lines: list[Dict[str, object]]
