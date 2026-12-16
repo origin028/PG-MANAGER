@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -361,6 +362,16 @@ def test_payment_verify_and_receipt_retrieval(client, monkeypatch):
     headers_1 = make_auth_header(ctx["res_1_user_id"])
     order_id = "order_checkout_verify_001"
     pay_id = "pay_checkout_verify_001"
+
+    class MockRazorpayClient:
+        def __init__(self, auth):
+            self.payment = self
+
+        def fetch(self, payment_id):
+            assert payment_id == pay_id
+            return {"order_id": order_id, "status": "captured", "amount": 850000}
+
+    monkeypatch.setitem(sys.modules, "razorpay", type("Razorpay", (), {"Client": MockRazorpayClient}))
 
     # 1. Test invalid signature rejected with 400 Bad Request
     bad_verify_payload = {

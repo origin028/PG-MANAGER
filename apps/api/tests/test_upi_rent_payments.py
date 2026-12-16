@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -16,6 +19,15 @@ from app.models.role import Role
 from app.models.room import Room
 from app.models.bed import Bed
 from app.models.user import User, UserPropertyAccess
+
+
+def make_bank_webhook_request(payload: dict, secret: str) -> tuple[bytes, dict]:
+    raw_body = json.dumps(payload).encode("utf-8")
+    signature = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return raw_body, {
+        "Content-Type": "application/json",
+        "X-Bank-Signature": signature,
+    }
 
 
 def make_token_header(user_id: uuid.UUID, role_name: str, company_id: uuid.UUID) -> dict:
@@ -546,10 +558,13 @@ class TestUpiRentPaymentFlow:
         assert bad_hook.status_code == 401
 
         # 2. Valid bank webhook settles payment
+        body, headers = make_bank_webhook_request(
+            {"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988"}, secret
+        )
         good_hook = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988"},
-            headers={"X-Bank-Signature": secret},
+            content=body,
+            headers=headers,
         )
         assert good_hook.status_code == 200
         assert "settled via direct bank webhook" in good_hook.json()["message"]
@@ -675,30 +690,51 @@ class TestUpiRentPaymentFlow:
         txn_ref = init_res.json()["data"]["transaction_ref"]
 
         # 1. Amount mismatch (expected 12000.00, received 500.00) rejected with 422
+        body, headers = make_bank_webhook_request(
+            {"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_1", "amount": 500.00}, secret
+        )
         bad_amt_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_1", "amount": 500.00},
-            headers={"X-Bank-Signature": secret},
+            content=body,
+            headers=headers,
         )
         assert bad_amt_res.status_code == 422
         msg1 = bad_amt_res.json().get("detail") or bad_amt_res.json().get("error", {}).get("message", "")
         assert "Amount mismatch" in msg1
 
         # 2. Currency mismatch (expected INR, received USD) rejected with 422
+        body, headers = make_bank_webhook_request(
+            {
+                "transaction_ref": txn_ref,
+                "bank_reference": "UTR_AMT_2",
+                "amount": 12000.00,
+                "currency": "USD",
+            },
+            secret,
+        )
         bad_curr_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_2", "amount": 12000.00, "currency": "USD"},
-            headers={"X-Bank-Signature": secret},
+            content=body,
+            headers=headers,
         )
         assert bad_curr_res.status_code == 422
         msg2 = bad_curr_res.json().get("detail") or bad_curr_res.json().get("error", {}).get("message", "")
         assert "Unsupported currency" in msg2
 
         # 3. Matching amount and currency succeeds
+        body, headers = make_bank_webhook_request(
+            {
+                "transaction_ref": txn_ref,
+                "bank_reference": "UTR_AMT_3",
+                "amount": 12000.00,
+                "currency": "INR",
+            },
+            secret,
+        )
         good_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_3", "amount": 12000.00, "currency": "INR"},
-            headers={"X-Bank-Signature": secret},
+            content=body,
+            headers=headers,
         )
         assert good_res.status_code == 200
 

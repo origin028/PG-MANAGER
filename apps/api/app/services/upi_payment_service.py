@@ -134,10 +134,10 @@ def build_upi_uri(
         ("pn", clean_pn),
         ("am", f"{amount:.2f}"),
         ("cu", "INR"),
+        ("tr", clean_tr),
         ("tn", safe_note),
     ]
     if has_mc:
-        params.append(("tr", clean_tr))
         params.append(("mc", merchant_code.strip()))
         params.append(("mode", "04"))
 
