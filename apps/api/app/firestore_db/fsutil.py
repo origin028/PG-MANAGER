@@ -49,7 +49,7 @@ def stream_all(query) -> Iterator:
 
 def newest_first_id() -> str:
     """Document id that sorts newest first, and ahead of the random (uuid4) ids older documents have."""
-    return f"-{10**13 - int(time.time() * 1000):013d}-{uuid.uuid4().hex[:16]}"
+    return f"-{10**17 - time.time_ns() // 1000:017d}-{uuid.uuid4().hex[:16]}"
 
 
 def newest(query, limit: int, after: Optional[str] = None) -> list[dict]:
