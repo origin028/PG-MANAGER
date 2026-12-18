@@ -3,22 +3,36 @@
 Queries here only use equality filters plus document-id order. Firestore serves those from its
 automatic single-field indexes, so nothing in this backend needs a composite index deployed.
 """
+import random
 import time
 import uuid
 from typing import Callable, Iterator, Optional, TypeVar
 
+from app.core.exceptions import ConflictError
 from app.firestore_db.client import db
 
 T = TypeVar("T")
 PAGE = 500
+MAX_TRIES = 12
 
 
 def run_transaction(body: Callable[..., T]) -> T:
-    """Runs body(txn) as one transaction, retried on contention. `body` must do all its reads before
-    its writes and have no side effects outside the transaction."""
+    """Runs body(txn) as one transaction. `body` must do all its reads before its writes and have no
+    side effects outside the transaction, because it is run again when another request got in first.
+
+    The client library retries without waiting (and not at all when a read is the part that lost), which
+    makes requests that arrive together keep colliding. The random pause lets them through one by one."""
+    from google.api_core.exceptions import Aborted
     from google.cloud import firestore
 
-    return firestore.transactional(body)(db().transaction(max_attempts=10))
+    for attempt in range(MAX_TRIES):
+        try:
+            return firestore.transactional(body)(db().transaction(max_attempts=1))
+        except (Aborted, ValueError) as exc:
+            if not isinstance(exc, Aborted) and not isinstance(exc.__cause__, Aborted):
+                raise
+        time.sleep(random.uniform(0, min(1.5, 0.05 * 2**attempt)))
+    raise ConflictError("Someone else is changing this right now. Please try again.")
 
 
 def stream_all(query) -> Iterator:

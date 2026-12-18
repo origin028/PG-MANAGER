@@ -1,4 +1,5 @@
 """Firestore backend: payments, bills and reports (audit findings 11, 18, 19, 20, 26, 34)."""
+import time
 import uuid
 
 import pytest
@@ -108,8 +109,21 @@ def test_overview_counts_every_resident(w):
 
 # --- 20 -----------------------------------------------------------------------------------------
 
+@pytest.fixture
+def slow_read(w, monkeypatch):
+    """Widens the gap between a route's first look at the payment and what it does next, so requests really overlap."""
+    real = w.repo.get_payment
+
+    def get_payment(payment_id):
+        p = real(payment_id)
+        time.sleep(0.4)
+        return p
+
+    monkeypatch.setattr(w.repo, "get_payment", get_payment)
+
+
 @pytest.mark.parametrize("route", ["admin-settle", "reconcile"])
-def test_overlapping_confirmations_credit_a_charge_once(w, route):
+def test_overlapping_confirmations_credit_a_charge_once(w, route, slow_read):
     r = w.resident()
     c = _charge(w, r, 2000)
     pid = _initiate(w, r, c["id"]).json()["data"]["payment_id"]
@@ -141,7 +155,7 @@ def test_collect_and_confirm_on_one_charge_keep_both_credits(w):
     assert _paid(c["id"]) == 700
 
 
-def test_cancel_racing_a_confirmation_never_undoes_it(w):
+def test_cancel_racing_a_confirmation_never_undoes_it(w, slow_read):
     r = w.resident()
     c = _charge(w, r)
     pid = _initiate(w, r, c["id"]).json()["data"]["payment_id"]
