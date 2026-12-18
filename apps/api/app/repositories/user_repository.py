@@ -1,3 +1,4 @@
+import re
 import uuid
 from typing import List, Optional, Tuple
 import sqlalchemy as sa
@@ -5,6 +6,20 @@ from sqlalchemy.orm import Session
 
 from app.models.user import User, RefreshToken, UserPropertyAccess
 from app.models.role import Role
+
+
+def canonical_identifier(identifier: str) -> str:
+    """The one spelling of a login name: lower-cased email/username, or the bare 10-digit phone."""
+    cleaned = (identifier or "").strip().lower()
+    if re.fullmatch(r"[0-9+\-\s().]+", cleaned):
+        from app.core.exceptions import BadRequestError
+        from app.services.otp_service import normalize_phone
+
+        try:
+            return normalize_phone(cleaned)
+        except BadRequestError:
+            pass
+    return cleaned
 
 
 class UserRepository:
@@ -29,22 +44,40 @@ class UserRepository:
         return self.db.scalar(sa.select(User).where(User.phone == phone))
 
     def get_by_identifier(self, identifier: str) -> Optional[User]:
-        cleaned = identifier.strip()
-        phones = {cleaned}
-        if "@" not in cleaned:
-            try:
-                from app.services.otp_service import normalize_phone
+        """Finds the one account a login name belongs to.
 
-                phones.add(normalize_phone(cleaned))
-            except Exception:
-                pass
-        stmt = sa.select(User).where(
-            sa.or_(
-                sa.func.lower(User.email) == cleaned.lower(),
-                User.phone.in_(phones),
+        Lookups run from most to least authoritative and stop at the first match, so a row that
+        merely looks like someone else's email or phone can never shadow the real owner.
+        """
+        name = canonical_identifier(identifier)
+        if not name:
+            return None
+        by_username = sa.func.lower(User.email) == name
+        if "@" in name:
+            lookups = [by_username]
+        else:
+            # Last: numbers saved before they were normalised, in the spelling typed or a common one.
+            spellings = {identifier.strip(), f"+91{name}", f"91{name}", f"0{name}"}
+            lookups = [User.phone == name, by_username, User.phone.in_(spellings)]
+        for condition in lookups:
+            user = self.db.scalar(sa.select(User).where(condition).order_by(User.created_at, User.id).limit(1))
+            if user:
+                return user
+        return None
+
+    def is_phone_taken(self, phone: str, exclude_user_id: uuid.UUID) -> bool:
+        """True if another account signs in with this (normalised) number, as phone or as username."""
+        return self.db.scalar(
+            sa.select(User.id)
+            .where(
+                sa.or_(
+                    User.phone.in_([phone, f"+91{phone}", f"91{phone}", f"0{phone}"]),
+                    sa.func.lower(User.email) == phone,
+                ),
+                User.id != exclude_user_id,
             )
-        )
-        return self.db.scalar(stmt)
+            .limit(1)
+        ) is not None
 
     def list_users(
         self,

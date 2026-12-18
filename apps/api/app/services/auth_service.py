@@ -13,9 +13,10 @@ from app.core.exceptions import (
     AuthenticationError,
     PGException,
     PermissionDeniedError,
+    TooManyRequestsError,
     ValidationError,
 )
-from app.core.rate_limit import clear_failures, lockout_seconds_remaining, record_failure
+from app.core.rate_limit import clear_failures, ip_bucket, lockout_seconds_remaining, record_failure
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -26,7 +27,7 @@ from app.core.security import (
 from app.models.device_token import DeviceToken
 from app.models.user import RefreshToken, User
 from app.repositories.property_repository import PropertyRepository
-from app.repositories.user_repository import UserRepository
+from app.repositories.user_repository import UserRepository, canonical_identifier
 from app.schemas.auth import TokenResponse
 from app.schemas.property import PropertySummary
 from app.schemas.user import RoleRead, UserProfile
@@ -38,6 +39,15 @@ _DUMMY_HASH = get_password_hash("not-a-real-password")
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def refresh_session_key(token: str) -> Optional[str]:
+    """Which sign-in a validly signed refresh token belongs to, for rate limiting; None for junk."""
+    try:
+        payload = decode_token(token)
+    except jwt.PyJWTError:
+        return None
+    return str(payload.get("sid") or payload["sub"]) if payload.get("type") == "refresh" else None
 
 
 def revoke_all_sessions(db: Session, user_id: uuid.UUID, keep_session_id: Optional[uuid.UUID] = None) -> None:
@@ -75,10 +85,16 @@ class AuthService:
         self.user_repo = UserRepository(db)
         self.prop_repo = PropertyRepository(db)
 
-    def authenticate_user(self, identifier: str, password: str) -> User:
-        lock_key = f"login:{(identifier or '').strip().lower()}"
+    def authenticate_user(self, identifier: str, password: str, ip_address: Optional[str] = None) -> User:
+        user = self.user_repo.get_by_identifier(identifier)
+        # Count by account, so every spelling of a phone (and the email) shares one budget. Wrong
+        # guesses lock out the address making them; only the far higher ceiling affects everyone.
+        account_key = f"login:{user.id if user else canonical_identifier(identifier)}"
+        client_key = f"{account_key}|{ip_bucket(ip_address)}"
         if settings.RATE_LIMIT_ENABLED:
-            wait = lockout_seconds_remaining(lock_key)
+            wait = lockout_seconds_remaining(client_key) or lockout_seconds_remaining(
+                account_key, settings.LOGIN_MAX_ATTEMPTS_PER_ACCOUNT
+            )
             if wait:
                 raise PGException(
                     status_code=429,
@@ -86,7 +102,6 @@ class AuthService:
                     code="ACCOUNT_LOCKED",
                     details={"retry_after_seconds": wait},
                 )
-        user = self.user_repo.get_by_identifier(identifier)
         # Always run a password check so response time does not reveal whether the account exists.
         hash_to_check = user.password_hash if user else _DUMMY_HASH
         password_ok = verify_password(password, hash_to_check)
@@ -95,11 +110,12 @@ class AuthService:
             self.db.refresh(user, with_for_update=True)
             password_ok = user.password_hash == hash_to_check
         if not user or not password_ok:
-            record_failure(lock_key)
+            record_failure(client_key)
+            record_failure(account_key)
             raise AuthenticationError("Invalid email/phone or password.")
         if not user.is_active:
             raise AuthenticationError("Account is inactive. Please contact the administrator.")
-        clear_failures(lock_key)
+        clear_failures(client_key)
         return user
 
     def validate_client_access(self, user: User, client_type: str) -> None:
@@ -187,7 +203,7 @@ class AuthService:
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
     ) -> TokenResponse:
-        user = self.authenticate_user(identifier, password)
+        user = self.authenticate_user(identifier, password, ip_address)
         self.validate_client_access(user, client_type)
         ensure_resident_approved(user)
         if user.role.name == "KITCHEN":
@@ -384,7 +400,12 @@ class AuthService:
         )
 
     def change_password(self, user: User, current_password: str, new_password: str, ip_address: Optional[str] = None, user_agent: Optional[str] = None, current_session_id: Optional[uuid.UUID] = None) -> None:
+        lock_key = f"password:{user.id}"
+        wait = lockout_seconds_remaining(lock_key) if settings.RATE_LIMIT_ENABLED else 0
+        if wait:
+            raise TooManyRequestsError(f"Too many failed attempts. Try again in {max(1, wait // 60)} minute(s).")
         if not verify_password(current_password, user.password_hash):
+            record_failure(lock_key)
             raise AuthenticationError("Incorrect current password.")
         if current_password == new_password:
             raise ValidationError("New password cannot be identical to current password.")

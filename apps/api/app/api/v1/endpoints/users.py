@@ -83,10 +83,12 @@ def update_current_user_profile(
             resident.full_name = clean_name
     if "avatar_url" in update_data:
         current_user.avatar_url = update_data["avatar_url"]
-    if "phone" in update_data and update_data["phone"]:
-        clean_phone = update_data["phone"].strip()
-        import sqlalchemy as sa
-        if db.scalar(sa.select(User.id).where(User.phone == clean_phone, User.id != current_user.id)):
+    # An unchanged number is left alone, so an old badly formatted one does not block other edits.
+    if update_data.get("phone") and update_data["phone"].strip() != current_user.phone:
+        from app.services.otp_service import normalize_phone
+
+        clean_phone = normalize_phone(update_data["phone"])
+        if UserRepository(db).is_phone_taken(clean_phone, current_user.id):
             from app.core.exceptions import ConflictError
             raise ConflictError("This phone number is already used by another account.")
         current_user.phone = clean_phone

@@ -2,7 +2,7 @@ import json
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from app.core.rate_limit import auth_throttle
+from app.core.rate_limit import auth_throttle, throttle_refresh
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from sqlalchemy.orm import Session
 import sqlalchemy as sa
@@ -56,7 +56,7 @@ from app.schemas.resident_registration import (
 )
 from app.schemas.user import UserProfile
 from app.services.audit_service import record_audit_log
-from app.services.auth_service import AuthService, revoke_all_sessions
+from app.services.auth_service import AuthService, refresh_session_key, revoke_all_sessions
 from app.services.file_service import FileService
 from app.services.otp_service import OTPService, hash_otp, normalize_phone
 
@@ -95,9 +95,11 @@ def login(
 @router.post("/refresh", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def refresh_token(
     payload: RefreshRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Refreshes access token using a valid, unrevoked refresh token."""
+    throttle_refresh(refresh_session_key(payload.refresh_token), request)
     service = AuthService(db)
     token_data = service.refresh(
         refresh_token_str=payload.refresh_token,
@@ -1190,7 +1192,7 @@ def admin_login(
     user_agent = request.headers.get("user-agent")
 
     auth_service = AuthService(db)
-    user = auth_service.authenticate_user(payload.email, payload.password)
+    user = auth_service.authenticate_user(payload.email, payload.password, ip_address)
 
     if user.role.name == "RESIDENT":
         raise PermissionDeniedError("Resident accounts must authenticate via the Resident Mobile App.")

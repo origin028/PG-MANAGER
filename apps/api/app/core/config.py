@@ -139,6 +139,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
+    # LOGIN_MAX_ATTEMPTS counts per account and address; this is the ceiling across all addresses.
+    LOGIN_MAX_ATTEMPTS_PER_ACCOUNT: int = 30
 
     # ---- Business rules ----------------------------------------------------
     DEPOSIT_REFUND_PERCENT: int = 50
