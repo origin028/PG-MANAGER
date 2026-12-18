@@ -11,6 +11,7 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.receipt import Receipt
 from app.models.webhook_event import ProcessedWebhookEvent
+from app.services.payment_state import FINAL_STATUSES, lock_invoice_and_payment, lock_payment, transition_payment
 
 logger = logging.getLogger(__name__)
 
@@ -81,24 +82,31 @@ class WebhookSettlementService:
             )
             return True, "Webhook event already processed.", existing_receipt
 
-        # 2. Lock the target payment row using PostgreSQL row lock
-        payment = self.db.scalar(
-            sa.select(Payment)
-            .where(Payment.gateway_order_id == provider_order_id)
-            .with_for_update()
+        # 2. Lock the invoice and payment rows, then work only from the reloaded state
+        payment_id = self.db.scalar(
+            sa.select(Payment.id).where(Payment.gateway_order_id == provider_order_id)
         )
-        if not payment:
+        invoice, payment = lock_invoice_and_payment(self.db, payment_id) if payment_id else (None, None)
+        if not payment or payment.gateway_order_id != provider_order_id:
             # Payment record not found for provider order ID
             return False, f"No payment request found for gateway order {provider_order_id}.", None
 
-        # If payment is already marked SUCCESS:
-        if payment.status == "SUCCESS":
-            existing_receipt = self.db.scalar(
-                sa.select(Receipt).where(Receipt.payment_id == payment.id)
-            )
+        # Already settled. A receipt proves the invoice was credited even if an older
+        # version of the app later overwrote the status, so never credit it twice.
+        existing_receipt = self.db.scalar(
+            sa.select(Receipt).where(Receipt.payment_id == payment.id)
+        )
+        if payment.status in FINAL_STATUSES or existing_receipt:
+            if payment.status not in FINAL_STATUSES:
+                transition_payment(payment, "SUCCESS")
+            if payment.gateway_payment_id != provider_payment_id:
+                logger.warning(
+                    "Payment %s is already settled with reference %s; provider also reported %s.",
+                    payment.payment_number, payment.gateway_payment_id, provider_payment_id,
+                )
             if event_id and not self.is_event_processed(event_id):
                 self.record_processed_event("RAZORPAY", event_id, "payment.captured")
-                self.db.commit()
+            self.db.commit()
             return True, "Payment already settled successfully.", existing_receipt
 
         # 3. Amount verification
@@ -111,10 +119,7 @@ class WebhookSettlementService:
                 None,
             )
 
-        # 4. Lock the invoice row atomically
-        invoice = self.db.scalar(
-            sa.select(Invoice).where(Invoice.id == payment.invoice_id).with_for_update()
-        )
+        # 4. Check the invoice (locked above)
         if not invoice:
             return False, f"Invoice {payment.invoice_id} associated with payment not found.", None
 
@@ -146,7 +151,7 @@ class WebhookSettlementService:
 
         # 5. Handle settlement updates within transaction
         now = datetime.now(timezone.utc)
-        payment.status = "SUCCESS"
+        transition_payment(payment, "SUCCESS")
         payment.gateway_payment_id = provider_payment_id
         payment.paid_at = now
         if payment_method:
@@ -198,23 +203,22 @@ class WebhookSettlementService:
         if event_id and self.is_event_processed(event_id):
             return True, "Webhook event already processed."
 
-        payment = self.db.scalar(
-            sa.select(Payment)
-            .where(Payment.gateway_order_id == provider_order_id)
-            .with_for_update()
+        payment_id = self.db.scalar(
+            sa.select(Payment.id).where(Payment.gateway_order_id == provider_order_id)
         )
-        if not payment:
+        payment = lock_payment(self.db, payment_id) if payment_id else None
+        if not payment or payment.gateway_order_id != provider_order_id:
             return False, f"No payment request found for gateway order {provider_order_id}."
 
         # Never downgrade a previously successful payment to FAILED!
-        if payment.status == "SUCCESS":
+        if payment.status in FINAL_STATUSES:
             if event_id:
                 self.record_processed_event("RAZORPAY", event_id, "payment.failed")
                 self.db.commit()
             return True, "Ignored failure event for already succeeded payment."
 
         # Mark payment as FAILED
-        payment.status = "FAILED"
+        transition_payment(payment, "FAILED")
         if provider_payment_id:
             payment.gateway_payment_id = provider_payment_id
 

@@ -9,6 +9,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import HTTPException, status
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -18,6 +19,15 @@ from app.models.payment import Payment
 from app.models.property import Property
 from app.models.receipt import Receipt
 from app.models.resident import Resident
+from app.models.webhook_event import ProcessedWebhookEvent
+from app.services.payment_state import (
+    FINAL_STATUSES,
+    OPEN_STATUSES,
+    lock_invoice,
+    lock_invoice_and_payment,
+    lock_payment,
+    transition_payment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,9 +249,7 @@ class UpiPaymentService:
             is_merchant = bool(merchant_code)
 
         # 2. Lock invoice row and validate ownership
-        invoice = self.db.scalar(
-            sa.select(Invoice).where(Invoice.id == invoice_id).with_for_update()
-        )
+        invoice = lock_invoice(self.db, invoice_id)
         if not invoice:
             raise NotFoundError("Invoice not found.")
 
@@ -269,13 +277,19 @@ class UpiPaymentService:
         # 4. Check idempotency: reuse existing payment if same idempotency key provided
         if idempotency_key:
             existing = self.db.scalar(
-                sa.select(Payment).where(
+                sa.select(Payment)
+                .where(
                     Payment.invoice_id == invoice.id,
                     Payment.idempotency_key == idempotency_key,
                 )
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
             if existing:
-                if existing.status in ("PAID", "SUCCESS"):
+                already_receipted = self.db.scalar(
+                    sa.select(Receipt.id).where(Receipt.payment_id == existing.id)
+                )
+                if existing.status in FINAL_STATUSES or already_receipted:
                     raise ConflictError("This payment attempt has already been settled.")
                 if existing.status not in ("FAILED", "CANCELLED"):
                     if Decimal(str(existing.amount)) != outstanding:
@@ -317,7 +331,7 @@ class UpiPaymentService:
                     existing.gateway_payment_id = None
                     existing.gateway_signature = initial_sig
                     existing.paid_at = None
-                    existing.status = "PENDING"
+                    transition_payment(existing, "PENDING")
                     existing.amount = outstanding
                     existing.reservation_expires_at = now + timedelta(minutes=30)
                     self.db.commit()
@@ -479,7 +493,7 @@ class UpiPaymentService:
         Transitions PENDING -> PENDING_VERIFICATION.
         Strict rule: Returning from a UPI app must NEVER automatically mark payment as PAID.
         """
-        payment = self.db.get(Payment, payment_id)
+        _, payment = lock_invoice_and_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment not found.")
 
@@ -488,7 +502,7 @@ class UpiPaymentService:
 
         # If currently PENDING, update to PENDING_VERIFICATION
         if payment.status == "PENDING":
-            payment.status = "PENDING_VERIFICATION"
+            transition_payment(payment, "PENDING_VERIFICATION")
             self.db.commit()
             self.db.refresh(payment)
 
@@ -513,20 +527,21 @@ class UpiPaymentService:
         Idempotent: if already cancelled, returns cleanly.
         Defensively handles notification failure so cancellation is never reported as failed.
         """
-        payment = self.db.get(Payment, payment_id)
+        payment = lock_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment not found.")
 
         if payment.resident_id != resident.id:
             raise PermissionDeniedError("Access denied.")
 
-        if payment.status in ("PAID", "SUCCESS"):
+        if payment.status in FINAL_STATUSES:
             raise ConflictError("Cannot cancel an already settled payment.")
 
-        if payment.status == "CANCELLED":
+        if payment.status not in OPEN_STATUSES:
+            # Already cancelled, failed or expired: nothing left to cancel.
             return payment
 
-        payment.status = "CANCELLED"
+        transition_payment(payment, "CANCELLED")
         self.db.commit()
         self.db.refresh(payment)
 
@@ -565,9 +580,7 @@ class UpiPaymentService:
         """
         from app.services.audit_service import record_audit_log
 
-        payment = self.db.scalar(
-            sa.select(Payment).where(Payment.id == payment_id).with_for_update()
-        )
+        _, payment = lock_invoice_and_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment not found.")
 
@@ -593,14 +606,14 @@ class UpiPaymentService:
         normalized = (status_str or "UNKNOWN").strip().upper()
 
         # Never downgrade an already settled payment
-        if payment.status not in ("PAID", "SUCCESS"):
+        if payment.status not in FINAL_STATUSES:
             if normalized in ("FAILURE", "FAILED", "NETWORK_ERROR"):
-                payment.status = "FAILED"
+                transition_payment(payment, "FAILED")
             elif normalized in ("CANCELLED", "CANCELED", "USER_CANCELLED"):
-                payment.status = "CANCELLED"
+                transition_payment(payment, "CANCELLED")
             else:
                 # SUCCESS, SUBMITTED, PENDING, UNKNOWN -> fail closed in PENDING_VERIFICATION
-                payment.status = "PENDING_VERIFICATION"
+                transition_payment(payment, "PENDING_VERIFICATION")
 
             existing_meta = parse_upi_client_metadata(payment.gateway_signature)
             meta_payload = {
@@ -685,7 +698,7 @@ class UpiPaymentService:
         Uses BaseUpiVerificationProvider interface. If real bank/UPI status API is not configured,
         fails closed, keeps payment in PENDING_VERIFICATION, and reports the required bank integration.
         """
-        payment = self.db.get(Payment, payment_id)
+        _, payment = lock_invoice_and_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment not found.")
 
@@ -704,7 +717,7 @@ class UpiPaymentService:
 
         # Transition to PENDING_VERIFICATION if still PENDING
         if payment.status == "PENDING":
-            payment.status = "PENDING_VERIFICATION"
+            transition_payment(payment, "PENDING_VERIFICATION")
             self.db.commit()
             self.db.refresh(payment)
 
@@ -732,32 +745,41 @@ class UpiPaymentService:
         event_id: Optional[str] = None,
         admin_user: Optional[Any] = None,
         notes: Optional[str] = None,
+        transaction_ref: Optional[str] = None,
+        confirmed_amount: Optional[Decimal] = None,
     ) -> Tuple[Payment, Optional[Receipt], bool]:
         """
         Atomically settles a trusted/verified UPI payment, updates invoice balance and status,
         and issues an immutable digital receipt.
         Guarantees idempotency and prevents duplicate receipts.
+
+        ``transaction_ref`` and ``confirmed_amount`` are what the bank reported; when given they
+        are compared with the locked payment. ``event_id`` is recorded in the same transaction.
         """
         from app.services.audit_service import record_audit_log
 
-        # 1. Lock payment row
-        payment = self.db.scalar(
-            sa.select(Payment).where(Payment.id == payment_id).with_for_update()
-        )
+        # 1. Lock the invoice and payment rows
+        invoice, payment = lock_invoice_and_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment record not found.")
 
-        # 2. Idempotency check: if already settled, return existing receipt without duplicate settlement
-        if payment.status in ("PAID", "SUCCESS"):
-            existing_receipt = self.db.scalar(
-                sa.select(Receipt).where(Receipt.payment_id == payment.id)
-            )
+        if transaction_ref is not None and payment.gateway_order_id != transaction_ref:
+            raise ConflictError("Payment attempt was restarted with a new transaction reference.")
+
+        # 2. Idempotency check: if already settled, return existing receipt without duplicate settlement.
+        # A receipt proves the invoice was credited, even if an older version of the app later
+        # overwrote the status, so restore the status and never credit the invoice again.
+        existing_receipt = self.db.scalar(
+            sa.select(Receipt).where(Receipt.payment_id == payment.id)
+        )
+        if payment.status in FINAL_STATUSES or existing_receipt:
+            if payment.status not in FINAL_STATUSES:
+                transition_payment(payment, "PAID")
+            self._record_bank_event(event_id)
+            self.db.commit()
             return payment, existing_receipt, False
 
-        # 3. Lock invoice row
-        invoice = self.db.scalar(
-            sa.select(Invoice).where(Invoice.id == payment.invoice_id).with_for_update()
-        )
+        # 3. Check the invoice (locked above)
         if not invoice:
             raise NotFoundError(f"Invoice {payment.invoice_id} associated with payment not found.")
 
@@ -776,6 +798,10 @@ class UpiPaymentService:
             raise ConflictError("Invoice has already been fully settled.")
 
         paid_amount_decimal = Decimal(str(payment.amount))
+        if confirmed_amount is not None and confirmed_amount != paid_amount_decimal:
+            raise ConflictError(
+                f"Amount mismatch: received {confirmed_amount}, expected {paid_amount_decimal}."
+            )
         if current_paid + paid_amount_decimal > invoice_total:
             raise ConflictError(
                 f"Settlement amount {paid_amount_decimal} exceeds invoice outstanding balance {invoice_total - current_paid}."
@@ -800,7 +826,7 @@ class UpiPaymentService:
 
         # 4. Settle payment
         now = datetime.now(timezone.utc)
-        payment.status = "PAID"
+        transition_payment(payment, "PAID")
         payment.gateway_payment_id = clean_bank_ref
         payment.paid_at = now
 
@@ -814,30 +840,28 @@ class UpiPaymentService:
         elif new_paid > Decimal("0.00"):
             invoice.status = "PARTIALLY_PAID"
 
-        # 6. Issue exactly one Receipt (preventing duplicates)
-        existing_receipt = self.db.scalar(
-            sa.select(Receipt).where(Receipt.payment_id == payment.id)
+        # 6. Issue exactly one Receipt
+        receipt = Receipt(
+            payment_id=payment.id,
+            invoice_id=invoice.id,
+            receipt_number=f"RCT-UPI-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}",
+            amount=paid_amount_decimal,
+            issued_at=now,
+            whatsapp_status="PENDING",
+            whatsapp_attempts=0,
         )
-        if not existing_receipt:
-            receipt_number = f"RCT-UPI-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
-            receipt = Receipt(
-                payment_id=payment.id,
-                invoice_id=invoice.id,
-                receipt_number=receipt_number,
-                amount=paid_amount_decimal,
-                issued_at=now,
-                whatsapp_status="PENDING",
-                whatsapp_attempts=0,
-            )
-            self.db.add(receipt)
-        else:
-            receipt = existing_receipt
+        self.db.add(receipt)
+        self._record_bank_event(event_id)
 
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            # Another payment claimed the same bank reference at the same moment.
+            self.db.rollback()
+            raise ConflictError(f"Bank reference '{clean_bank_ref}' has already been credited.") from exc
         self.db.refresh(payment)
         self.db.refresh(invoice)
-        if receipt:
-            self.db.refresh(receipt)
+        self.db.refresh(receipt)
 
         # 7. Record authoritative audit log
         try:
@@ -881,6 +905,23 @@ class UpiPaymentService:
 
         return payment, receipt, True
 
+    def _record_bank_event(self, event_id: Optional[str]) -> None:
+        """Marks a bank notification as processed, inside the caller's transaction."""
+        if not event_id:
+            return
+        seen = self.db.scalar(
+            sa.select(ProcessedWebhookEvent.id).where(ProcessedWebhookEvent.event_id == event_id)
+        )
+        if not seen:
+            self.db.add(
+                ProcessedWebhookEvent(
+                    provider="UPI_BANK",
+                    event_id=event_id,
+                    event_type="UPI_CREDIT_NOTIFICATION",
+                    status="PROCESSED",
+                )
+            )
+
     def reject_pending_payment(
         self,
         payment_id: uuid.UUID,
@@ -890,16 +931,14 @@ class UpiPaymentService:
         """Marks an unverified/pending UPI payment as FAILED after admin statement review."""
         from app.services.audit_service import record_audit_log
 
-        payment = self.db.scalar(
-            sa.select(Payment).where(Payment.id == payment_id).with_for_update()
-        )
+        payment = lock_payment(self.db, payment_id)
         if not payment:
             raise NotFoundError("Payment record not found.")
 
-        if payment.status in ("PAID", "SUCCESS"):
+        if payment.status in FINAL_STATUSES:
             raise ConflictError("Cannot reject an already settled payment.")
 
-        payment.status = "FAILED"
+        transition_payment(payment, "FAILED")
         self.db.commit()
         self.db.refresh(payment)
 
