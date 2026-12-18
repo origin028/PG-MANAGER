@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, setSessionExpiredHandler, tokenStore } from "./api";
+import { atMost, clearLocalUserData } from "./cleanup";
+import { ownerPushToken } from "./push";
 
 export type Role = "resident" | "owner" | "kitchen";
 export type Me = { id: string; full_name: string; email?: string; phone?: string; role: { name: string; display_name?: string } };
@@ -29,7 +31,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    setSessionExpiredHandler(() => setMe(null));
+    setSessionExpiredHandler(() => { clearLocalUserData().finally(() => setMe(null)); });
     (async () => {
       if (await tokenStore.get()) await loadMe();
       setReady(true);
@@ -47,8 +49,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       async signOut() {
         const t = await tokenStore.get();
-        if (t) await api("/auth/logout", { method: "POST", json: { refresh_token: t.refresh } }).catch(() => {});
+        // While the session still works: revoke it, and tell the server to stop alerting this phone.
+        // Older servers ignore device_token.
+        if (t) await atMost(5000, api("/auth/logout", { method: "POST", json: { refresh_token: t.refresh, device_token: ownerPushToken() ?? undefined } }));
         await tokenStore.clear();
+        await clearLocalUserData();
         setMe(null);
       },
     }),

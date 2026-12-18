@@ -49,12 +49,17 @@ async function refresh(): Promise<boolean> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refresh_token: t.refresh, client_type: t.clientType }),
   }).catch(() => null);
-  if (!res?.ok) {
+  // No signal or a struggling server is not an expired session: keep the tokens (and the user's data).
+  if (!res) throw new ApiError(0, "NETWORK", "Can't reach the server. Check your internet connection.");
+  if (res.status >= 500 || res.status === 429 || res.status === 408) throw new ApiError(res.status, "SERVER_BUSY", "The server is busy. Please try again in a moment.");
+  const d = res.ok ? (await res.json()).data : null;
+  // Signed out (or signed in as someone else) while this was in flight: leave that session alone.
+  if ((await store.get())?.refresh !== t.refresh) return false;
+  if (!d) {
     await store.clear();
     onExpired?.();
     return false;
   }
-  const d = (await res.json()).data;
   await store.set({ access: d.access_token, refresh: d.refresh_token, clientType: t.clientType });
   return true;
 }
@@ -109,7 +114,8 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
       refreshing ??= refresh().finally(() => (refreshing = null));
       if (await refreshing) res = await send();
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
     throw new ApiError(0, "NETWORK", "Can't reach the server. Check your internet connection.");
   }
   const body = await res.json().catch(() => null);

@@ -49,7 +49,12 @@ function Gate() {
     };
     const ok = (list: string[]) => list.some((p) => pathname === p || pathname.startsWith(`${p}/`));
     const signedOutHome = IS_ADMIN_APP ? "/owner-login" : "/welcome";
-    if (!mode) { if (!ok(allowed.signedOut)) router.replace(signedOutHome); }
+    if (!mode) {
+      if (ok(allowed.signedOut)) return;
+      // Close every open screen: left in the stack, they would show the next person this one's data.
+      if (router.canDismiss()) router.dismissAll();
+      router.replace(signedOutHome);
+    }
     else if (!ok(allowed[mode] ?? [])) router.replace(mode === "resident" ? "/resident" : mode === "kitchen" ? "/kitchen" : mode === "owner" ? "/owner" : signedOutHome);
   }, [ready, mode, pathname, router]);
 

@@ -13,7 +13,7 @@ const selection = {
   get: () => selected,
   set: (id: string | null) => {
     selected = id;
-    try { if (id) globalThis.sessionStorage?.setItem(KEY, id); } catch { /* storage may be blocked */ }
+    try { if (id) globalThis.sessionStorage?.setItem(KEY, id); else globalThis.sessionStorage?.removeItem(KEY); } catch { /* storage may be blocked */ }
     listeners.forEach((l) => l());
   },
   subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -24,17 +24,32 @@ let propsLoading = true;
 const propsListeners = new Set<() => void>();
 const notifyProps = () => propsListeners.forEach((l) => l());
 
+let epoch = 0; // bumped on sign-out, so a slow reply can't put the last owner's PGs back
+
+/** Forget the signed-in owner's PGs (sign-out, session expiry). */
+export function resetOwnerState() {
+  epoch++;
+  propsCache = [];
+  propsLoading = true;
+  selection.set(null);
+  notifyProps();
+}
+
 export async function reloadProperties() {
+  const started = epoch;
   try {
     const d = await api<Property[] | { items: Property[] }>("/properties");
+    if (started !== epoch) return;
     const list = Array.isArray(d) ? d : (d?.items ?? []);
     propsCache = list;
     if (!selection.get() || !list.some((p) => p.id === selection.get())) selection.set(list[0]?.id ?? null);
   } catch {
-    propsCache = [];
+    if (started === epoch) propsCache = [];
   } finally {
-    propsLoading = false;
-    notifyProps();
+    if (started === epoch) {
+      propsLoading = false;
+      notifyProps();
+    }
   }
 }
 

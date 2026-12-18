@@ -4,6 +4,19 @@ import { Platform } from "react-native";
 import { API_URL, freshAccess } from "./api";
 import { DEMO } from "@/demo"; // DEMO-MODE
 
+/** Receipts and exports we saved, plus the photo copies (ID cards, selfies) the pickers leave behind. */
+const CACHE_DIRS = ["downloads", "ImagePicker", "ImageManipulator"];
+
+export function clearDownloads() {
+  if (Platform.OS === "web") return;
+  for (const name of CACHE_DIRS) {
+    try {
+      const dir = new Directory(Paths.cache, name);
+      if (dir.exists) dir.delete();
+    } catch { /* a file still in use is cleared next time */ }
+  }
+}
+
 /**
  * Downloads a protected file (receipt PDF, CSV export) with the user's token.
  * Browser: saves it like any download. Phone: saves to cache and opens the share sheet

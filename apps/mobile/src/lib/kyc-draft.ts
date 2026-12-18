@@ -1,7 +1,7 @@
 /** Local-only draft of the "Finish your KYC" form, so closing the app mid-fill and reopening it
  * picks back up where they left off, instead of starting over. Never sent anywhere; cleared once
  * the real submission succeeds. Scoped by phone so a different resident on the same device/browser
- * never sees someone else's half-finished draft. */
+ * never sees someone else's half-finished draft, and wiped on sign-out (lib/cleanup.ts). */
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 
