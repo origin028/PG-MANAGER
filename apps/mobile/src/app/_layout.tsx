@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ToastHost } from "@/components/motion";
+import { OwnerLock } from "@/components/owner-lock";
 import { WebShell } from "@/components/web-shell";
 import { useWide } from "@/lib/layout";
 import { onPortalOff } from "@/lib/api";
@@ -88,7 +89,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <SessionProvider>
         <ThemeProvider>
-          <Themed />
+          {/* Above Themed, which remounts on a theme change: that must not re-lock the app. */}
+          <OwnerLock>
+            <Themed />
+          </OwnerLock>
         </ThemeProvider>
       </SessionProvider>
     </SafeAreaProvider>
