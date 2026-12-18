@@ -2,27 +2,29 @@
 (matches apps/mobile's join.tsx). Admin registration-by-email and the OTP resident *login* path
 are out of scope for the demo path: residents sign in with a password instead (also supported
 by /login below), which the join/approve flow already sets at approval time."""
+import re
 import secrets
 from typing import Optional
 import uuid
-from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError, TooManyRequestsError
-from app.core.rate_limit import hit
-from app.core.security import create_access_token, create_refresh_token, decode_token
+from app.core.exceptions import AuthenticationError, BadRequestError, ConflictError, PGException, TooManyRequestsError
+from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
+from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, refuse_unless_current_resident, security
 from app.firestore_db.notifications import notify_admin_first_login, notify_admin_new_signup, send_registration_received_email
 from app.integrations.email import get_email_provider, mask_email
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenResponse
 from app.schemas.common import APIResponse
 from app.schemas.user import PropertySummary, RoleRead, UserProfile
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(auth_throttle)])
 
 
 class RegisterOtpVerify(BaseModel):
@@ -52,24 +54,76 @@ def _profile(doc: dict) -> UserProfile:
     )
 
 
-def _tokens(doc: dict) -> TokenResponse:
-    access = create_access_token(subject=doc["id"], claims={"role": doc["role_name"]})
-    refresh = create_refresh_token(subject=doc["id"])
+def _tokens(doc: dict, session: Optional[dict]) -> TokenResponse:
+    if not session:
+        raise AuthenticationError("Your session has ended. Please sign in again.")
+    access = create_access_token(subject=doc["id"], claims={"role": doc["role_name"], "sid": session["sid"]})
+    refresh = create_refresh_token(subject=doc["id"], claims=session)
     return TokenResponse(access_token=access, refresh_token=refresh, token_type="bearer",
                           expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=_profile(doc))
 
 
+def _locked(wait: int) -> PGException:
+    return PGException(status_code=429, message=f"Too many failed attempts. Try again in {max(1, wait // 60)} minute(s).",
+                       code="ACCOUNT_LOCKED", details={"retry_after_seconds": wait})
+
+
+def _verify_account_password(user: dict, password: str) -> bool:
+    """Password check with a per-account limit. The attempt is counted before the check, so parallel
+    guesses can't slip past the limit, and the count is wiped by a correct password."""
+    bucket = f"login:{user['id']}"
+    if settings.RATE_LIMIT_ENABLED:
+        wait = repo.count_attempt(bucket, settings.LOGIN_MAX_ATTEMPTS, settings.LOGIN_LOCKOUT_MINUTES * 60)
+        if wait:
+            raise _locked(wait)
+    if not verify_password(password, user["password_hash"]):
+        return False
+    if settings.RATE_LIMIT_ENABLED:
+        repo.clear_attempts(bucket)
+    return True
+
+
+def _refuse_default_password(user: dict, password: str) -> None:
+    """The old bootstrap gave the owner "admin", and residents used to start with their own mobile
+    number: both are public knowledge, so they prove nothing and no longer open the account."""
+    if not repo.is_default_password(user, password):
+        return
+    if user.get("role_name") != "RESIDENT":
+        how = "Reset it with apps/api/scripts/reset_firestore_password.py."
+    elif user.get("email"):
+        how = "Sign in with the code we email you, or tap 'Forgot password' to choose a new one."
+    else:
+        how = "Ask your PG to set a new password for you."
+    raise PGException(status_code=403, code="PASSWORD_RESET_REQUIRED",
+                      message=f"This account still has its original password, which is no longer accepted. {how}")
+
+
 @router.post("/login", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def login(payload: LoginRequest):
-    doc = repo.authenticate(payload.identifier, payload.password)
+    wrong = AuthenticationError("Incorrect email/phone or password.")
+    lock_key = f"login:{repo.normalize_identifier(payload.identifier)}"
+    if settings.RATE_LIMIT_ENABLED and (wait := lockout_seconds_remaining(lock_key)):
+        raise _locked(wait)
+    doc = repo.get_user_by_email(payload.identifier)
     if not doc:
-        raise AuthenticationError("Incorrect email/phone or password.")
-    if doc.get("role_name") == "RESIDENT":
-        resident = repo.get_resident_by_user_id(doc["id"])
-        if resident and not resident.get("first_login_notified"):
-            notify_admin_first_login(resident)
-            repo.mark_first_login_notified(resident["id"])
-    return APIResponse(success=True, message="Signed in.", data=_tokens(doc))
+        repo.authenticate(payload.identifier, payload.password)  # takes as long as a real check
+        record_failure(lock_key)
+        raise wrong
+    if not _verify_account_password(doc, payload.password) or not doc.get("is_active"):
+        record_failure(lock_key)
+        raise wrong
+    clear_failures(lock_key)
+    _refuse_default_password(doc, payload.password)
+    resident = refuse_unless_current_resident(doc)
+    tokens = _tokens(doc, repo.start_session(doc))
+    _note_first_login(resident)
+    return APIResponse(success=True, message="Signed in.", data=tokens)
+
+
+def _note_first_login(resident: Optional[dict]) -> None:
+    if resident and not resident.get("first_login_notified"):
+        notify_admin_first_login(resident)
+        repo.mark_first_login_notified(resident["id"])
 
 
 @router.post("/refresh", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
@@ -83,11 +137,27 @@ def refresh_token(payload: RefreshRequest):
     doc = repo.get_user(claims["sub"])
     if not doc or not doc.get("is_active"):
         raise AuthenticationError("Account is no longer active.")
-    return APIResponse(success=True, message="Refreshed.", data=_tokens(doc))
+    refuse_unless_current_resident(doc)
+    if not claims.get("sid") and doc["role_name"] != "RESIDENT" and repo.has_published_password(doc):
+        raise AuthenticationError("Please sign in again.")  # a session opened with the published password
+    return APIResponse(success=True, message="Refreshed.", data=_tokens(doc, repo.rotate_session(claims)))
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = None
 
 
 @router.post("/logout", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
-def logout():
+def logout(payload: Optional[LogoutRequest] = None,
+           credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)):
+    """Ends the session behind whichever tokens are sent. Always succeeds: the app signs out regardless."""
+    for token in (payload.refresh_token if payload else None, credentials.credentials if credentials else None):
+        try:
+            claims = decode_token(token) if token else None
+        except Exception:
+            continue
+        if claims:
+            repo.end_session(claims)
     return APIResponse(success=True, message="Signed out.", data={})
 
 
@@ -104,13 +174,36 @@ class ChangePasswordRequest(BaseModel):
 
 @router.post("/change-password", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depends(get_current_fs_user)):
-    from app.core.security import verify_password
-
+    """Ends every session, this one included: the reason to change a password is often that someone
+    else has the session. The reply carries new tokens so this device can carry on."""
     doc = repo.get_user(current_user.id)
-    if not doc or not verify_password(payload.current_password, doc["password_hash"]):
+    if not doc or not _verify_account_password(doc, payload.current_password):
         raise AuthenticationError("Current password is incorrect.")
+    repo.ensure_password_allowed(doc, payload.new_password)
     repo.set_user_password(current_user.id, payload.new_password)
-    return APIResponse(success=True, message="Password changed.", data={})
+    repo.write_audit("PASSWORD_CHANGED", company_id=doc["company_id"], resource_id=doc["id"], actor={"id": doc["id"], "name": doc.get("full_name")})
+    fresh = repo.get_user(current_user.id)
+    tokens = _tokens(fresh, repo.start_session(fresh))
+    return APIResponse(success=True, message="Password changed.", data={
+        "access_token": tokens.access_token, "refresh_token": tokens.refresh_token,
+        "token_type": "bearer", "expires_in": tokens.expires_in})
+
+
+def _mail_wait(email: str) -> int:
+    """Codes per inbox, whatever phone or screen asked for them. Protects the inbox and the mail quota.
+    The sign-in and reset screens stay silent when it is reached: an error there would reveal that the
+    account exists."""
+    return repo.count_attempt(f"otp-mail:{email}", 6, 3600) if settings.RATE_LIMIT_ENABLED else 0
+
+
+def _limit_code_guesses(key: str, user: Optional[dict] = None) -> None:
+    """Guesses per account across codes, so asking for a new code doesn't buy more of them. Known
+    accounts are counted in Firestore too, which survives a restart."""
+    wait = hit(key, 5, 900)
+    if not wait and user and settings.RATE_LIMIT_ENABLED:
+        wait = repo.count_attempt(f"otp-guess:{user['id']}", 10, 3600)
+    if wait:
+        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
 
 
 class PasswordOtpRequest(BaseModel):
@@ -137,7 +230,7 @@ def request_password_change_otp(payload: PasswordOtpRequest):
     # never be reachable through this self-service flow -- only residents sign themselves up,
     # so only residents may set/reset a password this way. Staying silent (same generic
     # response either way) keeps this screen from revealing who has which kind of account.
-    if user and user.get("is_active") and user.get("role_name") == "RESIDENT":
+    if user and user.get("is_active") and user.get("role_name") == "RESIDENT" and not _mail_wait(norm_email):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(norm_email, otp, expires_minutes=15)
         get_email_provider().send_email(
@@ -151,24 +244,16 @@ def request_password_change_otp(payload: PasswordOtpRequest):
 @router.post("/change-password/reset-with-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def reset_password_with_otp(payload: PasswordResetWithOtp):
     norm_email = payload.email.strip().lower()
-    wait = hit(f"fs-pwd-otp-verify:{norm_email}", 5, 900)
-    if wait:
-        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
-    record = repo.get_password_otp(norm_email)
-    if not record or not secrets.compare_digest(str(record.get("otp") or ""), payload.otp):
-        raise AuthenticationError("Incorrect or expired code.")
-    try:
-        expires = datetime.fromisoformat(record["expires_at"]) if record.get("expires_at") else None
-    except ValueError:
-        expires = None
-    if not expires or datetime.now(timezone.utc) > expires:
-        repo.clear_password_otp(norm_email)
-        raise AuthenticationError("Incorrect or expired code.")
     user = repo.get_user_by_email(norm_email)
-    if not user or user.get("role_name") != "RESIDENT":
+    _limit_code_guesses(f"fs-pwd-otp-verify:{norm_email}", user)
+    if not user or not user.get("is_active") or user.get("role_name") != "RESIDENT":
+        raise AuthenticationError("Incorrect or expired code.")
+    repo.ensure_password_allowed(user, payload.new_password)
+    if not repo.consume_password_otp(norm_email, payload.otp):
         raise AuthenticationError("Incorrect or expired code.")
     repo.set_user_password(user["id"], payload.new_password)
-    repo.clear_password_otp(norm_email)
+    repo.clear_attempts(f"login:{user['id']}")
+    repo.write_audit("PASSWORD_RESET_BY_CODE", company_id=user["company_id"], resource_id=user["id"])
     return APIResponse(success=True, message="Password updated.", data={})
 
 
@@ -179,19 +264,37 @@ def resident_join_properties():
     return [{"id": p["id"], "name": p["name"], "city": p.get("city")} for p in props]
 
 
+REGISTRATION_FIELDS = ("primary_phone", "email", "full_name", "property_id", "date_of_birth", "gender", "occupation",
+                       "emergency_contact")
+
+
+def _joinable_property(property_id: str) -> dict:
+    prop = repo.get_property(property_id) if re.fullmatch(r"[\w-]{1,64}", property_id) else None
+    if not prop or not prop.get("company_id") or prop.get("is_active") is False:
+        raise BadRequestError("Pick the home you are joining.")
+    return prop
+
+
 @router.post("/resident/register/otp/request", status_code=status.HTTP_200_OK)
 async def request_resident_registration_otp(request: Request):
     """Multipart form (matches join.tsx's FormData, KYC doc files included but not stored in
     this demo path — see module docstring). Emails a 6-digit code to the address given."""
     form = await request.form()
-    data = {k: v for k, v in form.items() if isinstance(v, str)}
+    data = {k: " ".join(v.split()) for k, v in form.items() if k in REGISTRATION_FIELDS and isinstance(v, str)}
     phone = "".join(ch for ch in str(data.get("primary_phone", "")) if ch.isdigit())[-10:]
     email = str(data.get("email", "")).strip().lower()
-    if len(phone) != 10 or "@" not in email:
+    if len(phone) != 10 or not re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", email) or len(email) > 254:
         raise BadRequestError("A valid phone number and email are required.")
+    if not 2 <= len(data.get("full_name", "")) <= 150 or any(len(v) > 255 for v in data.values()):
+        raise BadRequestError("Enter your full name, and keep each answer under 255 characters.")
+    if any(c in v for v in data.values() for c in "<>"):
+        raise BadRequestError("Please remove the < and > characters.")
+    await run_in_threadpool(_joinable_property, data.get("property_id", ""))
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
+    if wait := _mail_wait(email):
+        raise TooManyRequestsError(f"Too many codes requested. Try again in {wait // 60 + 1} minutes.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email})
     get_email_provider().send_email(email, "Your Smart Group PGs verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
@@ -201,29 +304,21 @@ async def request_resident_registration_otp(request: Request):
 @router.post("/resident/register/otp/verify", status_code=status.HTTP_200_OK)
 def verify_resident_registration_otp(payload: RegisterOtpVerify):
     phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
-    wait = hit(f"fs-reg-otp-verify:{phone}", 5, 900)
-    if wait:
-        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
-    pending = repo.get_pending_registration(phone)
-    if not pending or not secrets.compare_digest(str(pending.get("otp") or ""), payload.otp):
+    _limit_code_guesses(f"fs-reg-otp-verify:{phone}")
+    d = repo.consume_pending_registration(phone, payload.otp)
+    if not d:
         raise AuthenticationError("Incorrect or expired code.")
-    created_at = pending.get("created_at")
-    try:
-        created = datetime.fromisoformat(created_at) if created_at else None
-    except ValueError:
-        created = None
-    if not created or datetime.now(timezone.utc) - created > timedelta(minutes=15):
-        repo.clear_pending_registration(phone)
-        raise AuthenticationError("Incorrect or expired code.")
-    d = pending["data"]
-    prop = repo.get_property(d.get("property_id", "")) or {}
+    if repo.identifier_in_use(phone):
+        raise ConflictError("This mobile number is already registered. Please log in instead.")
+    if repo.identifier_in_use(d["email"]):
+        raise ConflictError("This email address is already registered.")
+    prop = _joinable_property(d.get("property_id", ""))
     resident = repo.request_resident_signup(
-        company_id=prop.get("company_id", ""), property_id=d.get("property_id", ""),
+        company_id=prop["company_id"], property_id=prop["id"],
         property_name=prop.get("name", ""), full_name=d.get("full_name", ""), phone=phone, email=d.get("email"),
         extra={"date_of_birth": d.get("date_of_birth"), "gender": d.get("gender"),
                "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact")},
     )
-    repo.clear_pending_registration(phone)
     send_registration_received_email(resident)
     notify_admin_new_signup(resident)
     return APIResponse(success=True, message="Registered. Pending owner approval.", data={"resident_id": resident["id"]})
@@ -260,7 +355,7 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     user = _resident_user_by_phone(phone)
     masked = None
-    if user:
+    if user and not _mail_wait(user["email"]):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(f"login-{phone}", otp, expires_minutes=10)
         get_email_provider().send_email(user["email"], "Your Smart Group PGs sign-in code",
@@ -273,20 +368,11 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
 @router.post("/resident/login/otp/verify", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def verify_resident_login_otp(payload: ResidentOtpVerify):
     phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
-    wait = hit(f"fs-login-otp-verify:{phone}", 5, 900)
-    if wait:
-        raise TooManyRequestsError(f"Too many attempts. Please wait {wait // 60 + 1} minutes and request a new code.")
-    key = f"login-{phone}"
-    record = repo.get_password_otp(key)
-    try:
-        expires = datetime.fromisoformat(record["expires_at"]) if record and record.get("expires_at") else None
-    except ValueError:
-        expires = None
-    if not record or not expires or datetime.now(timezone.utc) > expires \
-            or not secrets.compare_digest(str(record.get("otp") or ""), payload.otp.strip()):
-        raise AuthenticationError("Incorrect or expired code.")
     user = _resident_user_by_phone(phone)
-    if not user:
+    _limit_code_guesses(f"fs-login-otp-verify:{phone}", user)
+    if not user or not repo.consume_password_otp(f"login-{phone}", payload.otp):
         raise AuthenticationError("Incorrect or expired code.")
-    repo.clear_password_otp(key)
-    return APIResponse(success=True, message="Signed in.", data=_tokens(user))
+    resident = refuse_unless_current_resident(user)
+    tokens = _tokens(user, repo.start_session(user))
+    _note_first_login(resident)
+    return APIResponse(success=True, message="Signed in.", data=tokens)

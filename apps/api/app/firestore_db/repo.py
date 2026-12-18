@@ -2,10 +2,17 @@
 of document reads for its screen (no joins): residents, payments and beds carry denormalized copies
 of the fields their list screens show (room number, resident name, ...).
 """
+import hashlib
+import hmac
+import re
+import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Callable, Iterable, Optional
 
+from app.core.config import settings
+from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.core.security import get_password_hash, verify_password
 from app.firestore_db.client import db
 
@@ -27,22 +34,157 @@ def _with_id(snap) -> dict:
     return d
 
 
+def run_txn(fn: Callable) -> Any:
+    """Runs fn(txn) as one Firestore transaction (all reads must come before the writes)."""
+    from google.cloud import firestore
+
+    try:
+        return firestore.transactional(fn)(db().transaction(max_attempts=10))
+    except ValueError as exc:
+        if str(exc).startswith("Failed to commit transaction"):
+            raise ConflictError("Someone else is changing this right now. Please try again.") from exc
+        raise
+
+
+def _apply(txn, ops: list[tuple]) -> None:
+    for op, ref, *data in ops:
+        getattr(txn, op)(ref, *data)
+
+
+def write_audit(action: str, *, company_id: Optional[str], resource_id: str, actor: Optional[dict] = None,
+                details: Optional[dict] = None, txn=None) -> None:
+    """Append-only trail of who changed access, credentials or money."""
+    ref = db().collection("audit_logs").document(new_id())
+    doc = {"action": action, "company_id": company_id, "resource_id": resource_id,
+           "actor_id": (actor or {}).get("id"), "actor_name": (actor or {}).get("name"),
+           "details": details or {}, "created_at": now_iso()}
+    txn.set(ref, doc) if txn else ref.set(doc)
+
+
 # ---------------------------------------------------------------------------
 # users / auth
 # ---------------------------------------------------------------------------
 
-def _index_user(user_id: str, doc: dict) -> None:
-    for ident in filter(None, [doc.get("email"), doc.get("phone"), doc.get("username")]):
-        db().collection("login_index").document(ident).set({"user_id": user_id})
+# login_index maps every sign-in identifier (email, phone, username) to the one account that owns it.
+# It is a single namespace across all companies, so an entry may only be written through
+# claim_login_identifiers/_plan_claims, which refuse an identifier that belongs to someone else.
+
+IDENTIFIER_TAKEN = "Another account already uses this mobile number, email or username."
+MAX_SESSIONS = 20
+MAX_REVOKED_JTIS = 100
+KNOWN_DEFAULT_PASSWORDS = {"admin"}  # shipped by the old bootstrap script
 
 
-def create_user(
-    *, company_id: str, role_name: str, full_name: str, password: str,
-    email: Optional[str] = None, phone: Optional[str] = None, username: Optional[str] = None,
-    property_ids: Optional[list] = None, is_active: bool = True, is_verified: bool = True,
-) -> dict:
-    uid = new_id()
-    doc = {
+def normalize_phone(raw: Optional[str]) -> Optional[str]:
+    """Last 10 digits of a mobile number ("+91 98765 43210" -> "9876543210"); None if it isn't one."""
+    digits = re.sub(r"\D", "", raw or "")
+    return digits[-10:] if len(digits) >= 10 else None
+
+
+def normalize_identifier(raw: str) -> str:
+    s = (raw or "").strip().lower()
+    if re.fullmatch(r"\+?[\d\s().-]+", s):
+        return normalize_phone(s) or s
+    return s
+
+
+def _doc_key(raw: str) -> str:
+    """A Firestore document id for arbitrary text ("/" would otherwise address another document)."""
+    if not raw or "/" in raw or raw in (".", "..") or raw.startswith("__") or len(raw.encode()) > 700:
+        return "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+    return raw
+
+
+def _index_refs(identifier: str) -> list:
+    """The entry for an identifier, plus the un-normalized spelling older versions stored."""
+    keys = [_doc_key(normalize_identifier(identifier))]
+    legacy = _doc_key((identifier or "").strip().lower())
+    if legacy not in keys:
+        keys.append(legacy)
+    return [db().collection("login_index").document(k) for k in keys]
+
+
+def _claim_is_stale(txn, claim: dict) -> bool:
+    """True when the account behind an index entry is gone, or is a resident who no longer lives
+    anywhere, so the person (or the number's next owner) can be registered again."""
+    if claim.get("kitchen_staff_id"):
+        return not db().collection("kitchen_staff").document(claim["kitchen_staff_id"]).get(transaction=txn).exists
+    if not claim.get("user_id"):
+        return True
+    snap = db().collection("users").document(claim["user_id"]).get(transaction=txn)
+    if not snap.exists:
+        return True
+    if (snap.to_dict() or {}).get("role_name") != "RESIDENT":
+        return False
+    homes = db().collection("residents").where("user_id", "==", claim["user_id"]).stream(transaction=txn)
+    return not any((h.to_dict() or {}).get("status") in (*LIVE_STATUSES, "PENDING_APPROVAL") for h in homes)
+
+
+def _plan_claims(txn, owner: dict, identifiers: Iterable[Optional[str]], release: Iterable[Optional[str]] = ()) -> list[tuple]:
+    """Reads only: checks every identifier is free (or already ours) and returns the writes to make."""
+    ops: dict[str, tuple] = {}
+    for ident in filter(None, identifiers):
+        refs = _index_refs(ident)
+        for ref in refs:
+            snap = ref.get(transaction=txn)
+            if snap.exists:
+                if snap.to_dict() != owner and not _claim_is_stale(txn, snap.to_dict() or {}):
+                    raise ConflictError(IDENTIFIER_TAKEN)
+                if ref is not refs[0]:
+                    ops[ref.id] = ("delete", ref)
+        ops[refs[0].id] = ("set", refs[0], owner)
+    for ident in filter(None, release):
+        for ref in _index_refs(ident):
+            if ref.id not in ops:
+                snap = ref.get(transaction=txn)
+                if snap.exists and snap.to_dict() == owner:
+                    ops[ref.id] = ("delete", ref)
+    return list(ops.values())
+
+
+def claim_login_identifiers(owner: dict, identifiers: Iterable[Optional[str]], release: Iterable[Optional[str]] = (),
+                            also: Iterable[tuple] = ()) -> None:
+    """Atomically points sign-in identifiers at `owner` ({"user_id": id} or {"kitchen_staff_id": id}).
+    Raises ConflictError if any belongs to another account, in any company. `release` gives up old
+    identifiers; `also` is extra writes ("set"|"update"|"delete", ref[, data]) for the same transaction,
+    so an account and its sign-in are created together or not at all."""
+    identifiers, release, also = list(identifiers), list(release), list(also)
+    run_txn(lambda txn: _apply(txn, _plan_claims(txn, owner, identifiers, release) + also))
+
+
+def repoint_login(identifier: str, user_id: str) -> None:
+    """Operator repair only (scripts/reset_firestore_password.py): takes an identifier back from a
+    duplicate account. Request handlers must use claim_login_identifiers."""
+    first, *legacy = _index_refs(identifier)
+    first.set({"user_id": user_id})
+    for ref in legacy:
+        ref.delete()
+
+
+def find_login(identifier: str) -> Optional[dict]:
+    """The index entry for an identifier: {"user_id": ...} or {"kitchen_staff_id": ...}."""
+    for ref in _index_refs(identifier):
+        snap = ref.get()
+        if snap.exists:
+            return snap.to_dict()
+    return None
+
+
+def identifier_in_use(identifier: str) -> bool:
+    def run(txn):
+        try:
+            _plan_claims(txn, {}, [identifier])
+            return False
+        except ConflictError:
+            return True
+
+    return run_txn(run)
+
+
+def _user_doc(*, company_id: str, role_name: str, full_name: str, password: str, email: Optional[str] = None,
+              phone: Optional[str] = None, username: Optional[str] = None, property_ids: Optional[list] = None,
+              is_active: bool = True, is_verified: bool = True) -> dict:
+    return {
         "company_id": company_id, "role_name": role_name, "full_name": full_name.strip(),
         "email": email.strip().lower() if email else None,
         "phone": phone.strip() if phone else None,
@@ -50,9 +192,21 @@ def create_user(
         "password_hash": get_password_hash(password),
         "is_active": is_active, "is_verified": is_verified,
         "property_ids": property_ids or [], "created_at": now_iso(),
+        "token_version": 0, "sessions": {},
     }
-    db().collection("users").document(uid).set(doc)
-    _index_user(uid, doc)
+
+
+def create_user(
+    *, company_id: str, role_name: str, full_name: str, password: str,
+    email: Optional[str] = None, phone: Optional[str] = None, username: Optional[str] = None,
+    property_ids: Optional[list] = None, is_active: bool = True, is_verified: bool = True,
+) -> dict:
+    """Raises ConflictError, creating nothing, if the email, phone or username is already taken."""
+    uid = new_id()
+    doc = _user_doc(company_id=company_id, role_name=role_name, full_name=full_name, password=password, email=email,
+                    phone=phone, username=username, property_ids=property_ids, is_active=is_active, is_verified=is_verified)
+    claim_login_identifiers({"user_id": uid}, [doc["email"], doc["phone"], doc["username"]],
+                            also=[("set", db().collection("users").document(uid), dict(doc))])
     doc["id"] = uid
     return doc
 
@@ -63,40 +217,238 @@ def get_user(user_id: str) -> Optional[dict]:
 
 
 def authenticate(identifier: str, password: str) -> Optional[dict]:
-    idx = db().collection("login_index").document(identifier.strip().lower()).get()
-    if not idx.exists:
-        return None
-    user = get_user(idx.to_dict()["user_id"])
-    if not user or not user.get("is_active") or not verify_password(password, user["password_hash"]):
-        return None
-    return user
+    user = get_user_by_email(identifier)
+    # Always run one password check, so timing does not reveal whether the account exists.
+    ok = verify_password(password, (user or {}).get("password_hash") or _dummy_hash())
+    return user if user and ok and user.get("is_active") else None
+
+
+_DUMMY_HASH: Optional[str] = None
+
+
+def _dummy_hash() -> str:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = get_password_hash(secrets.token_urlsafe(16))
+    return _DUMMY_HASH
+
+
+def is_default_password(user: dict, password: str) -> bool:
+    """Passwords this product once handed out itself: "admin", and a resident's own mobile number."""
+    if password.strip().lower() in KNOWN_DEFAULT_PASSWORDS:
+        return True
+    phone = normalize_phone(user.get("phone"))
+    return bool(user.get("role_name") == "RESIDENT" and phone and normalize_phone(password) == phone
+                and re.fullmatch(r"[+\d\s().-]+", password.strip()))
+
+
+def has_published_password(user: dict) -> bool:
+    """Whether the account's current password is still one that was published with the product."""
+    return any(verify_password(p, user.get("password_hash") or "") for p in KNOWN_DEFAULT_PASSWORDS)
+
+
+def ensure_password_allowed(user: dict, password: str) -> None:
+    known = {normalize_identifier(v) for v in (user.get("email"), user.get("phone"), user.get("username")) if v}
+    if is_default_password(user, password) or normalize_identifier(password) in known:
+        raise BadRequestError("That password is too easy to guess. Don't use your mobile number, email or username.")
 
 
 def sync_login_identifiers(user_id: str, *, email: Optional[str], phone: Optional[str]) -> None:
     """Keep a login's email/phone (and the sign-in index) in step with its resident record."""
-    user = get_user(user_id)
-    if not user:
-        return
+    def run(txn):
+        _apply(txn, _plan_identifier_change(txn, user_id, email=email, phone=phone))
+
+    run_txn(run)
+
+
+def _plan_identifier_change(txn, user_id: str, *, email: Optional[str], phone: Optional[str]) -> list[tuple]:
+    ref = db().collection("users").document(user_id)
+    snap = ref.get(transaction=txn)
+    if not snap.exists:
+        return []
+    user = snap.to_dict()
     email = (email or "").strip().lower() or None
-    phone = (phone or "").strip() or None
-    for old, new in ((user.get("email"), email), (user.get("phone"), phone)):
-        if old and old != new:
-            idx = db().collection("login_index").document(old).get()
-            if idx.exists and (idx.to_dict() or {}).get("user_id") == user_id:
-                idx.reference.delete()
-    db().collection("users").document(user_id).update({"email": email, "phone": phone})
-    _index_user(user_id, {"email": email, "phone": phone, "username": user.get("username")})
+    phone = normalize_phone(phone) or (phone or "").strip() or None
+    # Only what changed is claimed: an untouched identifier must not block an unrelated edit.
+    claim = [new for old, new in ((user.get("email"), email), (user.get("phone"), phone)) if new != old]
+    release = [old for old, new in ((user.get("email"), email), (user.get("phone"), phone)) if old and new != old]
+    return _plan_claims(txn, {"user_id": user_id}, claim, release) + [("update", ref, {"email": email, "phone": phone})]
 
 
 def set_user_password(user_id: str, password: str) -> None:
-    db().collection("users").document(user_id).update({"password_hash": get_password_hash(password)})
+    """Also ends every session, so a stolen token does not outlive the password it came from."""
+    db().collection("users").document(user_id).update({
+        "password_hash": get_password_hash(password), "password_changed_at": now_iso(), **_revoke_patch(),
+    })
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
-    idx = db().collection("login_index").document(email.strip().lower()).get()
-    if not idx.exists:
-        return None
-    return get_user(idx.to_dict()["user_id"])
+    """By any sign-in identifier: login_index is keyed by email, phone and username alike."""
+    user_id = (find_login(email) or {}).get("user_id")
+    return get_user(user_id) if user_id else None
+
+
+# --- sessions -------------------------------------------------------------
+# Each sign-in is an entry in the user document's `sessions` map ({sid: {jti, exp}}), so checking it
+# costs no extra read. Tokens carry the sid; the refresh token's jti changes on every refresh.
+# Tokens issued before sessions existed have no sid: they count as version 0 and stop working as soon
+# as `token_version` moves, which every credential change does.
+
+def _revoke_patch() -> dict:
+    from google.cloud import firestore
+
+    return {"token_version": firestore.Increment(1), "sessions": {}}
+
+
+def revoke_sessions(user_id: str) -> None:
+    db().collection("users").document(user_id).update(_revoke_patch())
+
+
+def _live_sessions(user: dict) -> dict:
+    now = time.time()
+    return {sid: v for sid, v in (user.get("sessions") or {}).items() if v.get("exp", 0) > now}
+
+
+def token_is_current(user: dict, claims: dict) -> bool:
+    if claims.get("sid"):
+        return claims["sid"] in _live_sessions(user)
+    return not user.get("token_version") and claims.get("jti") not in (user.get("revoked_jtis") or [])
+
+
+def _add_session(user: dict) -> tuple[dict, str, str]:
+    sid, jti = uuid.uuid4().hex, uuid.uuid4().hex
+    live = sorted(_live_sessions(user).items(), key=lambda kv: kv[1]["exp"])[-(MAX_SESSIONS - 1):]
+    exp = int(time.time()) + settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
+    return {**dict(live), sid: {"jti": jti, "exp": exp}}, sid, jti
+
+
+def start_session(user: dict) -> Optional[dict]:
+    """Returns {"sid", "jti"} for a user who has just proved who they are, or None if their
+    credentials were changed or the account was closed while they did."""
+    ref = db().collection("users").document(user["id"])
+
+    def run(txn):
+        fresh = ref.get(transaction=txn).to_dict() or {}
+        if not fresh.get("is_active") or (fresh.get("token_version") or 0) != (user.get("token_version") or 0):
+            return None
+        sessions, sid, jti = _add_session(fresh)
+        txn.update(ref, {"sessions": sessions, "last_login_at": now_iso()})
+        return {"sid": sid, "jti": jti}
+
+    return run_txn(run)
+
+
+def rotate_session(claims: dict) -> Optional[dict]:
+    """Swaps a refresh token for the next one. Returns {"sid", "jti"}, or None if it is not valid.
+    Replaying a token that was already swapped means a copy is in circulation: every session ends."""
+    ref = db().collection("users").document(str(claims.get("sub")))
+
+    def run(txn):
+        snap = ref.get(transaction=txn)
+        user = snap.to_dict() or {}
+        if not snap.exists or not user.get("is_active"):
+            return None
+        sid, jti = claims.get("sid"), claims.get("jti")
+        if not sid:  # issued before sessions existed: good for one swap
+            used = user.get("revoked_jtis") or []
+            if user.get("token_version"):
+                return None
+            if not jti or jti in used:
+                txn.update(ref, _revoke_patch())
+                return None
+            sessions, sid, new_jti = _add_session(user)
+            txn.update(ref, {"sessions": sessions, "revoked_jtis": (used + [jti])[-MAX_REVOKED_JTIS:]})
+            return {"sid": sid, "jti": new_jti}
+        sessions = _live_sessions(user)
+        if sid not in sessions:
+            return None
+        if sessions[sid]["jti"] != jti:
+            txn.update(ref, _revoke_patch())
+            return None
+        new_jti = uuid.uuid4().hex
+        sessions[sid] = {"jti": new_jti, "exp": int(time.time()) + settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400}
+        txn.update(ref, {"sessions": sessions})
+        return {"sid": sid, "jti": new_jti}
+
+    return run_txn(run)
+
+
+def end_session(claims: dict) -> None:
+    """Sign-out for the session an access or refresh token belongs to."""
+    ref = db().collection("users").document(str(claims.get("sub")))
+
+    def run(txn):
+        snap = ref.get(transaction=txn)
+        if not snap.exists:
+            return
+        user = snap.to_dict()
+        if claims.get("sid"):
+            if claims["sid"] in (user.get("sessions") or {}):
+                txn.update(ref, {"sessions": {k: v for k, v in _live_sessions(user).items() if k != claims["sid"]}})
+        elif claims.get("jti") and claims["jti"] not in (user.get("revoked_jtis") or []):
+            txn.update(ref, {"revoked_jtis": ((user.get("revoked_jtis") or []) + [claims["jti"]])[-MAX_REVOKED_JTIS:]})
+
+    run_txn(run)
+
+
+# --- attempt counters and one-time codes ----------------------------------
+# Kept in Firestore because Cloud Run recycles instances, which would reset an in-memory count.
+
+def count_attempt(bucket: str, limit: int, window_seconds: int) -> int:
+    """Counts one attempt. Returns 0 if it is allowed, otherwise the seconds until the next one is."""
+    ref = db().collection("auth_counters").document(hashlib.sha256(bucket.encode()).hexdigest())
+
+    def run(txn):
+        now = time.time()
+        cur = ref.get(transaction=txn).to_dict() or {}
+        if cur.get("resets_at", 0) <= now:
+            cur = {"count": 0, "resets_at": now + window_seconds}
+        if cur["count"] >= limit:
+            return max(1, int(cur["resets_at"] - now))
+        txn.set(ref, {"count": cur["count"] + 1, "resets_at": cur["resets_at"],
+                      "delete_after": datetime.fromtimestamp(cur["resets_at"], timezone.utc)})
+        return 0
+
+    return run_txn(run)
+
+
+def clear_attempts(bucket: str) -> None:
+    db().collection("auth_counters").document(hashlib.sha256(bucket.encode()).hexdigest()).delete()
+
+
+OTP_MAX_ATTEMPTS = 5
+
+
+def _hash_otp(key: str, otp: str) -> str:
+    # Keyed, because a bare hash of six digits can be reversed by trying them all.
+    return hmac.new(settings.SECRET_KEY.encode(), f"otp:{key}:{otp.strip()}".encode(), hashlib.sha256).hexdigest()
+
+
+def _consume_otp(ref, key: str, otp: str, max_age_minutes: Optional[int] = None) -> Optional[dict]:
+    """Returns the stored record once for the right, unexpired code and deletes it. A wrong guess
+    counts against the code, which dies after OTP_MAX_ATTEMPTS."""
+    def run(txn):
+        snap = ref.get(transaction=txn)
+        rec = snap.to_dict() if snap.exists else None
+        if not rec:
+            return None
+        try:
+            expires = datetime.fromisoformat(rec["expires_at"]) if rec.get("expires_at") \
+                else datetime.fromisoformat(rec["created_at"]) + timedelta(minutes=max_age_minutes or 0)
+        except (KeyError, TypeError, ValueError):
+            expires = None
+        if not expires or datetime.now(timezone.utc) > expires or rec.get("attempts", 0) >= OTP_MAX_ATTEMPTS:
+            txn.delete(ref)
+            return None
+        # Codes mailed before this version are stored in the clear; they expire within INVITE_CODE_HOURS.
+        stored = rec.get("otp_hash") or (_hash_otp(key, str(rec["otp"])) if rec.get("otp") else "")
+        if not hmac.compare_digest(stored, _hash_otp(key, otp)):
+            txn.update(ref, {"attempts": rec.get("attempts", 0) + 1})
+            return None
+        txn.delete(ref)
+        return rec
+
+    return run_txn(run)
 
 
 def save_password_otp(email: str, otp: str, expires_minutes: int) -> None:
@@ -105,19 +457,19 @@ def save_password_otp(email: str, otp: str, expires_minutes: int) -> None:
     any unused prior code for that email, same as the Postgres path's OTPVerification table."""
     norm = email.strip().lower()
     now = datetime.now(timezone.utc)
-    db().collection("password_otps").document(norm).set({
-        "otp": otp, "created_at": now.isoformat(),
+    db().collection("password_otps").document(_doc_key(norm)).set({
+        "otp_hash": _hash_otp(norm, otp), "attempts": 0, "created_at": now.isoformat(),
         "expires_at": (now + timedelta(minutes=expires_minutes)).isoformat(),
     })
 
 
-def get_password_otp(email: str) -> Optional[dict]:
-    snap = db().collection("password_otps").document(email.strip().lower()).get()
-    return snap.to_dict() if snap.exists else None
+def consume_password_otp(email: str, otp: str) -> bool:
+    norm = email.strip().lower()
+    return _consume_otp(db().collection("password_otps").document(_doc_key(norm)), norm, otp) is not None
 
 
 def clear_password_otp(email: str) -> None:
-    db().collection("password_otps").document(email.strip().lower()).delete()
+    db().collection("password_otps").document(_doc_key(email.strip().lower())).delete()
 
 
 # ---------------------------------------------------------------------------
@@ -311,31 +663,126 @@ def company_bed_capacity(company_id: str) -> dict:
 # residents
 # ---------------------------------------------------------------------------
 
+LIVE_STATUSES = ("ACTIVE", "NOTICE_PERIOD")
+KYC_OVERDUE, PAUSED_BY_OWNER = "KYC_OVERDUE", "OWNER"
+BED_TAKEN = "That bed is no longer free. Pick another."
+
+
+def _parse_dt(value: Any) -> Optional[datetime]:
+    try:
+        dt = datetime.fromisoformat(value) if isinstance(value, str) else value
+        return dt.replace(tzinfo=timezone.utc) if dt and not dt.tzinfo else dt
+    except (TypeError, ValueError):
+        return None
+
+
+def _with_portal(r: dict) -> dict:
+    """Adds the KYC countdown and, once it has run out, shows app access as paused. Same rules as the
+    Postgres portal_service. Worked out on read, so it is exact and needs no scheduled job. Residents
+    added before there was a deadline have no kyc_due_at and are never paused by it."""
+    due = _parse_dt(r.get("kyc_due_at"))
+    r["kyc_days_left"] = None
+    if not due or r.get("kyc_status") == "VERIFIED":
+        r["kyc_due_at"] = None
+        return r
+    left = (due - datetime.now(timezone.utc)).total_seconds()
+    r["kyc_days_left"] = max(0, int(-(-left // 86400)))
+    if left <= 0 and r.get("status") in LIVE_STATUSES and r.get("portal_enabled", True):
+        r["portal_enabled"], r["portal_reason"] = False, KYC_OVERDUE
+    return r
+
+
+def _kyc_due_at(company_id: str) -> str:
+    company = db().collection("companies").document(company_id).get().to_dict() or {}
+    return (datetime.now(timezone.utc) + timedelta(days=max(1, int(company.get("kyc_deadline_days") or 7)))).isoformat()
+
+
+def _plan_bed(txn, resident: dict, bed_id: str, room_id: Optional[str] = None) -> tuple[dict, list[tuple]]:
+    """The one place a bed is given to a resident. Reads only: checks the bed exists, is in use, is free,
+    and belongs to the resident's own home and company, then returns (resident fields, writes).
+    `resident` needs id, company_id, property_id and, for a move, its current status and bed_id."""
+    ref = db().collection("beds").document(_doc_key(bed_id))
+    bed = ref.get(transaction=txn).to_dict()
+    if not bed or bed.get("is_active") is False or bed.get("property_id") != resident["property_id"]:
+        raise BadRequestError(BED_TAKEN)
+    prop = db().collection("properties").document(bed["property_id"]).get(transaction=txn).to_dict()
+    if not prop or prop.get("company_id") != resident["company_id"] or prop.get("is_active") is False:
+        raise BadRequestError(BED_TAKEN)
+    if room_id and room_id != bed.get("room_id"):
+        raise BadRequestError("That bed is not in the selected room.")
+    room = db().collection("rooms").document(bed["room_id"]).get(transaction=txn).to_dict()
+    if not room or room.get("is_active") is False:
+        raise BadRequestError(BED_TAKEN)
+    if bed.get("status") != "AVAILABLE" or _others_in_bed(txn, bed_id, resident["id"]):
+        raise BadRequestError(BED_TAKEN)
+    ops = [("update", ref, {"status": "OCCUPIED"})]
+    if resident.get("status") in LIVE_STATUSES and resident.get("bed_id") != bed_id:
+        ops += _plan_bed_release(txn, resident)
+    return {"room_id": bed["room_id"], "room_number": bed.get("room_number"),
+            "bed_id": bed_id, "bed_number": bed.get("bed_number")}, ops
+
+
+def _others_in_bed(txn, bed_id: str, resident_id: str) -> bool:
+    q = db().collection("residents").where("bed_id", "==", bed_id)
+    return any(s.id != resident_id and (s.to_dict() or {}).get("status") in LIVE_STATUSES for s in q.stream(transaction=txn))
+
+
+def _plan_bed_release(txn, resident: dict) -> list[tuple]:
+    """Frees the resident's bed, unless an old double booking means someone else still lives in it."""
+    if not resident.get("bed_id"):
+        return []
+    ref = db().collection("beds").document(_doc_key(resident["bed_id"]))
+    if not ref.get(transaction=txn).exists or _others_in_bed(txn, resident["bed_id"], resident["id"]):
+        return []
+    return [("update", ref, {"status": "AVAILABLE"})]
+
+
+def _resident_login_doc(resident: dict, password: str) -> dict:
+    return _user_doc(company_id=resident["company_id"], role_name="RESIDENT", full_name=resident["full_name"],
+                     email=resident.get("email"), phone=resident.get("phone"), password=password,
+                     property_ids=[resident["property_id"]])
+
+
 def onboard_resident(*, company_id: str, property_id: str, property_name: str, full_name: str,
                       phone: str, email: Optional[str], extra: dict) -> dict:
-    """Owner-created resident: active immediately (mirrors POST /residents onboard_resident)."""
-    rid = new_id()
+    """Owner-created resident: active immediately (mirrors POST /residents onboard_resident).
+    The resident, their login and their bed are written together or not at all. The login gets a random
+    password nobody is told: they set their own from the emailed code, or the owner sets one.
+    Raises ConflictError for a phone/email already in use, BadRequestError for a bed that isn't free."""
+    phone = normalize_phone(phone)
+    if not phone:
+        raise BadRequestError("Enter a valid 10-digit mobile number.")
+    rid, uid = new_id(), new_id()
     doc = {
         "company_id": company_id, "property_id": property_id, "property_name": property_name,
-        "user_id": None, "full_name": full_name.strip(), "phone": phone.strip(),
+        "user_id": uid, "full_name": full_name.strip(), "phone": phone,
         "email": (email or "").strip().lower() or None,
         "room_id": None, "room_number": None, "bed_id": None, "bed_number": None,
-        "monthly_rent": float(extra.get("monthly_rent") or 0), "security_deposit": float(extra.get("security_deposit") or 0),
+        # security_deposit is what is actually held, and moves only through the deposit ledger.
+        "monthly_rent": float(extra.get("monthly_rent") or 0), "security_deposit": 0.0,
+        "deposit_agreed": float(extra.get("security_deposit") or 0),
         "check_in_date": extra.get("check_in_date"), "status": "ACTIVE", "approval_status": "APPROVED",
-        "kyc_status": "PENDING", "portal_enabled": True, "rent_due_day": 5,
+        "kyc_status": "PENDING", "kyc_due_at": _kyc_due_at(company_id), "portal_enabled": True, "rent_due_day": 5,
         "date_of_birth": extra.get("date_of_birth"), "gender": extra.get("gender"), "occupation": extra.get("occupation"),
         "emergency_contact_name": extra.get("emergency_contact_name"), "emergency_contact_phone": extra.get("emergency_contact_phone"),
         "created_at": now_iso(), "updated_at": now_iso(),
     }
-    if extra.get("room_id") and extra.get("bed_id"):
-        bed = get_bed(extra["bed_id"])
-        if bed:
-            doc.update(room_id=extra["room_id"], room_number=bed.get("room_number"), bed_id=extra["bed_id"], bed_number=bed.get("bed_number"))
-            set_bed_status(extra["bed_id"], "OCCUPIED")
-    db().collection("residents").document(rid).set(doc)
+    user = _resident_login_doc(doc, secrets.token_urlsafe(16))
+
+    def run(txn):
+        ops = _plan_claims(txn, {"user_id": uid}, [doc["phone"], doc["email"]])
+        placed: dict = {}
+        if extra.get("bed_id"):
+            placed, bed_ops = _plan_bed(txn, {"id": rid, "company_id": company_id, "property_id": property_id},
+                                        extra["bed_id"], extra.get("room_id"))
+            ops += bed_ops
+        _apply(txn, ops + [("set", db().collection("users").document(uid), user),
+                           ("set", db().collection("residents").document(rid), {**doc, **placed})])
+        return placed
+
+    doc.update(run_txn(run))
     doc["id"] = rid
-    link_resident_login(rid, doc["phone"])
-    return doc
+    return _with_portal(doc)
 
 
 def request_resident_signup(*, company_id: str, property_id: str, property_name: str, full_name: str,
@@ -365,39 +812,49 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
 # ---------------------------------------------------------------------------
 
 def save_pending_registration(phone: str, otp: str, data: dict) -> None:
-    db().collection("pending_registrations").document(phone).set({"otp": otp, "data": data, "created_at": now_iso()})
+    db().collection("pending_registrations").document(_doc_key(phone)).set(
+        {"otp_hash": _hash_otp(phone, otp), "attempts": 0, "data": data, "created_at": now_iso()})
 
 
-def get_pending_registration(phone: str) -> Optional[dict]:
-    snap = db().collection("pending_registrations").document(phone).get()
-    return snap.to_dict() if snap.exists else None
+def consume_pending_registration(phone: str, otp: str) -> Optional[dict]:
+    """The submitted form, once, for the right code within 15 minutes."""
+    rec = _consume_otp(db().collection("pending_registrations").document(_doc_key(phone)), phone, otp, max_age_minutes=15)
+    return rec["data"] if rec else None
 
 
 def clear_pending_registration(phone: str) -> None:
-    db().collection("pending_registrations").document(phone).delete()
+    db().collection("pending_registrations").document(_doc_key(phone)).delete()
 
 
 def link_resident_login(resident_id: str, password: str) -> dict:
-    """Creates (or resets) a password login for an existing resident, e.g. so the owner can hand
-    out credentials, or a freshly-approved self-registered resident can sign in."""
+    """Sets the password on a current resident's login (creating the login if it is missing), e.g. so
+    the owner can hand out credentials. Only ever touches a RESIDENT account of the same company."""
     resident = get_resident(resident_id)
     if not resident:
         raise ValueError("resident not found")
+    if resident.get("status") not in LIVE_STATUSES:
+        raise BadRequestError("Only a current resident can have a login.")
     if resident.get("user_id"):
-        set_user_password(resident["user_id"], password)
-        return get_user(resident["user_id"])
-    user = create_user(company_id=resident["company_id"], role_name="RESIDENT", full_name=resident["full_name"],
-                        email=resident.get("email"), phone=resident.get("phone"), password=password,
-                        property_ids=[resident["property_id"]])
-    db().collection("residents").document(resident_id).update({"user_id": user["id"]})
-    return user
+        user = get_user(resident["user_id"])
+        if not user or user.get("role_name") != "RESIDENT" or user.get("company_id") != resident["company_id"]:
+            raise BadRequestError("This resident has no login of their own.")
+        ensure_password_allowed(user, password)
+        set_user_password(user["id"], password)
+        return get_user(user["id"])
+    user = _resident_login_doc(resident, password)
+    ensure_password_allowed(user, password)
+    uid = new_id()
+    claim_login_identifiers({"user_id": uid}, [user["phone"], user["email"]], also=[
+        ("set", db().collection("users").document(uid), dict(user)),
+        ("update", db().collection("residents").document(resident_id), {"user_id": uid})])
+    return {**user, "id": uid}
 
 
 def list_residents(property_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
     q = db().collection("residents").where("property_id", "==", property_id)
     if status:
         q = q.where("status", "==", status)
-    return [_with_id(d) for d in q.limit(limit).stream()]
+    return [_with_portal(_with_id(d)) for d in q.limit(limit).stream()]
 
 
 def list_pending_approvals(property_id: str) -> list[dict]:
@@ -406,48 +863,223 @@ def list_pending_approvals(property_id: str) -> list[dict]:
 
 def get_resident(resident_id: str) -> Optional[dict]:
     snap = db().collection("residents").document(resident_id).get()
-    return _with_id(snap) if snap.exists else None
+    return _with_portal(_with_id(snap)) if snap.exists else None
 
 
 def get_resident_by_user_id(user_id: str) -> Optional[dict]:
     q = db().collection("residents").where("user_id", "==", user_id).limit(1)
     docs = list(q.stream())
-    return _with_id(docs[0]) if docs else None
+    return _with_portal(_with_id(docs[0])) if docs else None
 
 
-def approve_resident(resident_id: str, *, room_id: str, bed_id: str, monthly_rent: float, rent_due_day: int) -> dict:
-    bed = get_bed(bed_id)
+def _resident_in_txn(txn, resident_id: str) -> tuple[Any, dict]:
+    ref = db().collection("residents").document(resident_id)
+    snap = ref.get(transaction=txn)
+    if not snap.exists:
+        raise NotFoundError("Resident not found.")
+    return ref, _with_id(snap)
+
+
+def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Optional[str], monthly_rent: float, rent_due_day: int) -> dict:
+    """Pending sign-up -> resident with a bed and a login, all in one transaction."""
+    if not bed_id:
+        raise BadRequestError("Pick a room and bed first.")
+    pending = get_resident(resident_id)
+    if not pending:
+        raise NotFoundError("Resident not found.")
+    uid = new_id()
+    user = _resident_login_doc(pending, secrets.token_urlsafe(16))
     patch = {
-        "status": "ACTIVE", "approval_status": "APPROVED",
-        "room_id": room_id, "room_number": bed.get("room_number") if bed else None,
-        "bed_id": bed_id, "bed_number": bed.get("bed_number") if bed else None,
-        "monthly_rent": monthly_rent, "rent_due_day": rent_due_day,
+        "status": "ACTIVE", "approval_status": "APPROVED", "monthly_rent": monthly_rent, "rent_due_day": rent_due_day,
         "check_in_date": datetime.now(timezone.utc).date().isoformat(), "updated_at": now_iso(),
+        "kyc_due_at": _kyc_due_at(pending["company_id"]),
     }
-    db().collection("residents").document(resident_id).update(patch)
-    set_bed_status(bed_id, "OCCUPIED")
-    doc = get_resident(resident_id) or {}
-    if doc:
-        link_resident_login(resident_id, doc["phone"])
-        doc = get_resident(resident_id) or doc
-    doc["kyc_days_left"] = 7
-    return doc
+
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        if r.get("status") != "PENDING_APPROVAL":
+            raise BadRequestError("This sign-up has already been dealt with.")
+        ops: list[tuple] = []
+        login = {}
+        if not r.get("user_id"):
+            ops += _plan_claims(txn, {"user_id": uid}, [user["phone"], user["email"]])
+            ops.append(("set", db().collection("users").document(uid), user))
+            login = {"user_id": uid}
+        placed, bed_ops = _plan_bed(txn, r, bed_id, room_id)
+        _apply(txn, ops + bed_ops + [("update", ref, {**patch, **placed, **login})])
+
+    run_txn(run)
+    return get_resident(resident_id) or {}
 
 
 def reject_resident(resident_id: str, reason: str) -> dict:
-    db().collection("residents").document(resident_id).update(
-        {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason, "updated_at": now_iso()}
-    )
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        if r.get("status") != "PENDING_APPROVAL":
+            raise BadRequestError("This sign-up has already been dealt with.")
+        txn.update(ref, {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason, "updated_at": now_iso()})
+
+    run_txn(run)
     return get_resident(resident_id) or {}
 
 
-def record_deposit(resident_id: str, amount: float) -> None:
-    db().collection("residents").document(resident_id).update({"security_deposit": amount, "updated_at": now_iso()})
+# --- deposit ledger ---------------------------------------------------------
+# Append-only entries in deposit_ledger. The resident's security_deposit is the running balance,
+# written only in the same transaction as the entry that changes it.
+
+DEPOSIT_SIGN = {"DEPOSIT_OPENING": 1, "DEPOSIT_RECEIVED": 1, "DEPOSIT_INCREASED": 1, "DEPOSIT_REDUCED": -1,
+                "DEPOSIT_REFUNDED": -1, "DEPOSIT_FORFEITED": -1, "DEPOSIT_DEDUCTED": -1}
 
 
-def set_resident_access(resident_id: str, enabled: bool) -> dict:
-    db().collection("residents").document(resident_id).update({"portal_enabled": enabled, "updated_at": now_iso()})
+def _paise(amount: Any) -> int:
+    return int(round(float(amount or 0) * 100))
+
+
+def _plan_deposit(resident: dict, entries: list[tuple[str, int, Optional[str]]], actor: Optional[dict]) -> tuple[dict, list[tuple]]:
+    """(resident fields, writes) for ledger entries given as (type, paise, note)."""
+    held, at, ops = _paise(resident.get("security_deposit")), datetime.now(timezone.utc), []
+    if held and not resident.get("deposit_ledger_started"):
+        # Recorded before the ledger existed: carry the single figure over as the first entry.
+        entries, held = [("DEPOSIT_OPENING", held, "Balance before the deposit history began"), *entries], 0
+    for i, (kind, paise, note) in enumerate(entries):
+        held += DEPOSIT_SIGN[kind] * paise
+        ops.append(("set", db().collection("deposit_ledger").document(new_id()), {
+            "resident_id": resident["id"], "company_id": resident["company_id"], "property_id": resident.get("property_id"),
+            "type": kind, "amount": paise / 100, "note": note, "balance_after": held / 100,
+            "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
+            "created_at": (at + timedelta(microseconds=i)).isoformat()}))
+    return {"security_deposit": held / 100, "deposit_ledger_started": True}, ops
+
+
+def record_deposit(resident_id: str, amount: float, *, note: Optional[str] = None, actor: Optional[dict] = None) -> dict:
+    """Adds money received to the deposit held (it never replaces it)."""
+    paise = _paise(amount)
+    if paise <= 0:
+        raise BadRequestError("Enter the amount received.")
+
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        if r.get("status") not in LIVE_STATUSES:
+            raise BadRequestError("A deposit can only be recorded for a current resident.")
+        fields, ops = _plan_deposit(r, [("DEPOSIT_RECEIVED", paise, note)], actor)
+        _apply(txn, ops + [("update", ref, {**fields, "updated_at": now_iso()})])
+        write_audit("DEPOSIT_RECEIVED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
+                    details={"amount": paise / 100, "deposit_held": fields["security_deposit"]}, txn=txn)
+        return {"deposit_held": fields["security_deposit"], "entry_id": ops[-1][1].id}
+
+    return run_txn(run)
+
+
+def list_deposit_entries(resident: dict) -> list[dict]:
+    q = db().collection("deposit_ledger").where("resident_id", "==", resident["id"])
+    out = sorted((_with_id(d) for d in q.stream()), key=lambda e: e["created_at"])
+    held = float(resident.get("security_deposit") or 0)
+    if not out and held and not resident.get("deposit_ledger_started"):
+        out = [{"type": "DEPOSIT_OPENING", "amount": held, "note": "Current balance",
+                "created_at": resident.get("updated_at") or resident.get("created_at")}]
+    return out
+
+
+def set_resident_access(resident_id: str, enabled: bool, *, actor: Optional[dict] = None) -> dict:
+    """Owner's on/off switch. Off also ends the resident's sessions: they can sign in again only to see
+    why, finish KYC or find who to call. On gives a fresh KYC deadline if the old one has passed."""
+    r = get_resident(resident_id)
+    if not r or r.get("status") not in LIVE_STATUSES:
+        raise BadRequestError("App access can only be changed for a current resident.")
+    patch: dict = {"portal_enabled": enabled, "portal_reason": None if enabled else PAUSED_BY_OWNER, "updated_at": now_iso()}
+    if enabled and r["kyc_days_left"] == 0:
+        patch["kyc_due_at"] = _kyc_due_at(r["company_id"])
+    db().collection("residents").document(resident_id).update(patch)
+    if not enabled and r.get("user_id"):
+        revoke_sessions(r["user_id"])
+    write_audit("RESIDENT_ACCESS_ON" if enabled else "RESIDENT_ACCESS_OFF", company_id=r["company_id"], resource_id=resident_id, actor=actor)
     return get_resident(resident_id) or {}
+
+
+def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None) -> dict:
+    """The owner's edit form: details, sign-in phone/email, bed move and deposit correction, all or nothing."""
+    patch = {k: v for k, v in patch.items() if v is not None}
+
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        fields, ops = dict(patch), []
+        bed_id, room_id = fields.pop("bed_id", None), fields.pop("room_id", None)
+        if "email" in fields:
+            fields["email"] = fields["email"].strip().lower() or None
+        if "phone" in fields:
+            fields["phone"] = normalize_phone(fields["phone"])
+            if not fields["phone"]:
+                raise BadRequestError("Enter a valid 10-digit mobile number.")
+        if r.get("user_id") and ("email" in fields or "phone" in fields):
+            email, phone = fields.get("email", r.get("email")), fields.get("phone", r.get("phone"))
+            if r.get("status") in LIVE_STATUSES:
+                ops += _plan_identifier_change(txn, r["user_id"], email=email, phone=phone)
+        if bed_id and bed_id != r.get("bed_id"):
+            if r.get("status") not in LIVE_STATUSES:
+                raise BadRequestError("Only a current resident can be given a bed.")
+            placed, bed_ops = _plan_bed(txn, r, bed_id, room_id)
+            fields.update(placed)
+            ops += bed_ops
+        if "security_deposit" in fields:
+            change = _paise(fields.pop("security_deposit")) - _paise(r.get("security_deposit"))
+            if change:
+                if r.get("status") not in LIVE_STATUSES:
+                    raise BadRequestError("The deposit can only be changed for a current resident.")
+                kind = "DEPOSIT_INCREASED" if change > 0 else "DEPOSIT_REDUCED"
+                held, deposit_ops = _plan_deposit(r, [(kind, abs(change), "Corrected in the resident's details")], actor)
+                fields.update(held)
+                ops += deposit_ops
+                write_audit("DEPOSIT_CORRECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
+                            details={"from": r.get("security_deposit"), "to": held["security_deposit"]}, txn=txn)
+        _apply(txn, ops + [("update", ref, {**fields, "updated_at": now_iso()})])
+
+    run_txn(run)
+    return get_resident(resident_id) or {}
+
+
+def checkout_resident(resident_id: str, *, deductions: float, force: bool = False, actor: Optional[dict] = None) -> dict:
+    """Moves a resident out: settles the deposit in the ledger, frees the bed, closes the login and
+    releases its phone/email so the person can be registered again. Half the deposit is refundable;
+    `deductions` (dues + damage) come out of that half first."""
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        if r.get("status") == "CHECKED_OUT":
+            raise BadRequestError("Resident has already been checked out.")
+        if r.get("status") not in LIVE_STATUSES:
+            raise BadRequestError("Only a current resident can be checked out.")
+        held, owed = _paise(r.get("security_deposit")), _paise(deductions)
+        refundable = held // 2
+        covered = min(refundable, owed)
+        if owed > covered and not force:
+            raise ConflictError(
+                f"Resident has an outstanding balance of Rs {(owed - covered) / 100:,.2f} exceeding the refundable "
+                f"deposit. Collect the outstanding dues, or check out anyway to record the balance as owed."
+            )
+        ops = _plan_bed_release(txn, r)
+        if r.get("user_id"):
+            user_ref = db().collection("users").document(r["user_id"])
+            snap = user_ref.get(transaction=txn)
+            user = snap.to_dict() if snap.exists else None
+            if user and user.get("role_name") == "RESIDENT":
+                ops += _plan_claims(txn, {"user_id": r["user_id"]}, [], release=[user.get("email"), user.get("phone"), user.get("username")])
+                ops.append(("update", user_ref, {"is_active": False, **_revoke_patch()}))
+        entries = [(k, p, n) for k, p, n in (
+            ("DEPOSIT_FORFEITED", held - refundable, "Kept under the move-out policy"),
+            ("DEPOSIT_DEDUCTED", covered, "Unpaid dues and damage"),
+            ("DEPOSIT_REFUNDED", refundable - covered, "Refund on move-out")) if p > 0]
+        fields, deposit_ops = _plan_deposit(r, entries, actor)
+        today = datetime.now(timezone.utc).date().isoformat()
+        out = {"deposit_held": held / 100, "refund": (refundable - covered) / 100, "still_owed": (owed - covered) / 100,
+               "check_out_date": today, "bed_id": r.get("bed_id"), "bed_number": r.get("bed_number"),
+               "bed_released": bool(r.get("bed_id"))}
+        _apply(txn, ops + deposit_ops + [("update", ref, {
+            **fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
+            "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
+            "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()})])
+        write_audit("RESIDENT_CHECKOUT", company_id=r["company_id"], resource_id=resident_id, actor=actor, details=out, txn=txn)
+        return out
+
+    return run_txn(run)
 
 
 def update_resident(resident_id: str, patch: dict) -> dict:

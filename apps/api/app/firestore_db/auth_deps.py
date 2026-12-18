@@ -6,14 +6,18 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 import jwt
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, PortalOffError
 from app.core.security import decode_token
 from app.firestore_db import repo
 
 security = HTTPBearer(auto_error=False)
+
+# What a resident may still use while their app access is off (same list as the Postgres portal_service):
+# enough to see why, send KYC and find who to call.
+LOCKED_ALLOWED = ("/api/v1/auth/", "/api/v1/resident/portal", "/api/v1/resident/kyc", "/api/v1/resident/property-contacts")
 
 
 class FSUser(SimpleNamespace):
@@ -33,7 +37,23 @@ def _to_fs_user(doc: dict) -> FSUser:
     )
 
 
-def get_current_fs_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)) -> FSUser:
+def refuse_unless_current_resident(user_doc: dict) -> Optional[dict]:
+    """For a RESIDENT login, returns the resident record, refusing anyone who hasn't moved in or has
+    moved out. Used at sign-in, refresh and on every request. Other roles pass through (None)."""
+    if user_doc.get("role_name") != "RESIDENT":
+        return None
+    resident = repo.get_resident_by_user_id(user_doc["id"])
+    state = (resident or {}).get("status")
+    if state == "PENDING_APPROVAL":
+        raise PermissionDeniedError("Your account registration is pending admin approval.")
+    if state == "REJECTED":
+        raise PermissionDeniedError("Your account registration was rejected by the property administrator.")
+    if state not in repo.LIVE_STATUSES:
+        raise AuthenticationError("Account has been deactivated. Please contact administrator.")
+    return resident
+
+
+def get_current_fs_user(request: Request, credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)) -> FSUser:
     if not credentials or not credentials.credentials:
         raise AuthenticationError("Authorization header with Bearer token is required.")
     try:
@@ -52,7 +72,17 @@ def get_current_fs_user(credentials: Optional[HTTPAuthorizationCredentials] = De
         raise AuthenticationError("User associated with token does not exist.")
     if not doc.get("is_active"):
         raise AuthenticationError("Account has been deactivated. Please contact administrator.")
-    return _to_fs_user(doc)
+    if not repo.token_is_current(doc, payload):
+        raise AuthenticationError("Your session has ended. Please sign in again.")
+    user = _to_fs_user(doc)
+    user.claims = payload
+    user.resident = refuse_unless_current_resident(doc)
+    if user.resident and not user.resident.get("portal_enabled", True) and not request.url.path.startswith(LOCKED_ALLOWED):
+        raise PortalOffError(
+            "Your app access is paused until your KYC is verified." if user.resident.get("portal_reason") == repo.KYC_OVERDUE
+            else "Your app access has been paused by your PG. Please contact them."
+        )
+    return user
 
 
 def require_fs_roles(*allowed_roles: str) -> Callable[[FSUser], FSUser]:
@@ -62,3 +92,12 @@ def require_fs_roles(*allowed_roles: str) -> Callable[[FSUser], FSUser]:
         return current_user
 
     return checker
+
+
+def require_active_resident(current_user: FSUser = Depends(get_current_fs_user)) -> FSUser:
+    """For /resident/* routes: a resident who lives here now (ACTIVE or serving notice) and whose app
+    access is on; `current_user.resident` is their record. With access off they get 403 PORTAL_OFF
+    everywhere except LOCKED_ALLOWED, so this is safe on the portal and KYC routes too."""
+    if not current_user.resident:
+        raise PermissionDeniedError("Only resident accounts can access this resource.")
+    return current_user

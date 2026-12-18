@@ -2,12 +2,13 @@
 owner app's "Onboard a new resident" card and the Approve screen use. KYC document upload/verify
 and self-service OTP registration are out of scope for the demo path (see CHANGES_SUMMARY follow-up)."""
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import BadRequestError, ConflictError, EmailDeliveryError, NotFoundError, TooManyRequestsError
+from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
@@ -21,8 +22,8 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
 class DepositRequest(BaseModel):
-    amount: float = Field(ge=0)
-    note: Optional[str] = None
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    note: Optional[str] = Field(default=None, max_length=255)
 
 
 class ResidentAccessRequest(BaseModel):
@@ -40,11 +41,15 @@ class ResidentPatchRequest(BaseModel):
     full_name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
-    monthly_rent: Optional[float] = None
-    security_deposit: Optional[float] = None
+    monthly_rent: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
+    security_deposit: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
     # "Assign bed" / "Move bed": the handler validates the bed and frees the old one.
     room_id: Optional[str] = None
     bed_id: Optional[str] = None
+
+
+def _actor(user: FSUser) -> dict:
+    return {"id": user.id, "name": user.full_name}
 
 
 def _detail(doc: dict) -> ResidentDetailRead:
@@ -144,25 +149,8 @@ def get_resident_detail(resident_id: str, current_user: FSUser = Depends(require
 
 @router.patch("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
 def update_resident_details(resident_id: str, payload: ResidentPatchRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    current = _own_resident(resident_id, current_user)
-    patch = payload.model_dump(exclude_none=True)
-    for k in ("room_id", "bed_id"):
-        if k in patch:
-            patch[k] = str(patch[k])
-    new_bed = patch.get("bed_id")
-    if new_bed and new_bed != current.get("bed_id"):
-        bed = repo.get_bed(new_bed)
-        if not bed or bed.get("property_id") != current["property_id"] or bed.get("status") != "AVAILABLE":
-            raise BadRequestError("That bed is no longer free. Pick another.")
-        patch.update(room_id=bed["room_id"], room_number=bed.get("room_number"), bed_number=bed.get("bed_number"))
-        if current.get("bed_id"):
-            repo.set_bed_status(current["bed_id"], "AVAILABLE")
-        repo.set_bed_status(new_bed, "OCCUPIED")
-    if "email" in patch:
-        patch["email"] = patch["email"].strip().lower() or None
-    doc = repo.update_resident(resident_id, patch)
-    if current.get("user_id") and ("email" in patch or "phone" in patch):
-        repo.sync_login_identifiers(current["user_id"], email=doc.get("email"), phone=doc.get("phone"))
+    _own_resident(resident_id, current_user)
+    doc = repo.edit_resident(resident_id, payload.model_dump(exclude_none=True), actor=_actor(current_user))
     return APIResponse(success=True, message="Resident updated.", data=_detail(doc))
 
 
@@ -171,7 +159,8 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
                                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
     doc = repo.approve_resident(
-        resident_id, room_id=str(payload.room_id), bed_id=str(payload.bed_id),
+        resident_id, room_id=str(payload.room_id) if payload.room_id else None,
+        bed_id=str(payload.bed_id) if payload.bed_id else None,
         monthly_rent=float(payload.monthly_rent or 0), rent_due_day=int(payload.rent_due_day or 5),
     )
     doc["invite_sent"] = send_resident_welcome_email(doc)
@@ -193,15 +182,16 @@ def get_deposit(resident_id: str, current_user: FSUser = Depends(require_fs_role
     refund = held / 2
     return APIResponse(success=True, message="Deposit.", data={
         "deposit_held": held, "refund_if_moving_out_today": refund, "retained_by_policy": held - refund,
-        "entries": [{"type": "deposit", "amount": held, "note": "Current balance", "at": doc.get("updated_at") or doc.get("created_at")}] if held else [],
+        "entries": [{"type": e["type"], "amount": e["amount"], "note": e.get("note"), "at": e["created_at"]}
+                    for e in repo.list_deposit_entries(doc)],
     })
 
 
 @router.post("/{resident_id}/deposit", status_code=status.HTTP_200_OK)
 def record_deposit(resident_id: str, payload: DepositRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
-    repo.record_deposit(resident_id, payload.amount)
-    return APIResponse(success=True, message="Deposit recorded.", data={})
+    data = repo.record_deposit(resident_id, float(payload.amount), note=payload.note, actor=_actor(current_user))
+    return APIResponse(success=True, message="Deposit recorded.", data=data)
 
 
 @router.get("/{resident_id}/kyc-document/{doc_type}")
@@ -220,21 +210,22 @@ def get_resident_kyc_document(resident_id: str, doc_type: str, current_user: FSU
 @router.post("/{resident_id}/access", status_code=status.HTTP_200_OK)
 def set_resident_access(resident_id: str, payload: ResidentAccessRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
-    doc = repo.set_resident_access(resident_id, payload.enabled)
+    doc = repo.set_resident_access(resident_id, payload.enabled, actor=_actor(current_user))
     return APIResponse(success=True, message="Access updated.", data=_detail(doc))
 
 
 @router.post("/{resident_id}/set-password", status_code=status.HTTP_200_OK, summary="Owner sets or resets a resident's login password directly")
 def set_resident_password(resident_id: str, payload: SetPasswordRequest, request: Request,
                            current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    """No-email path for lost-password recovery. Residents already get a working password at
-    onboarding/approval time (their own phone number — see repo.onboard_resident/approve_resident);
-    this is for when that needs to change."""
+    """No-email path for lost-password recovery. Residents choose their own password
+    from the emailed code; this is for those without email, or who lost it. Ends their old sessions."""
     wait = hit(f"fs-set-password:{current_user.id}", 10, 3600)
     if wait:
         raise TooManyRequestsError(f"Too many password resets. Try again in {wait // 60 + 1} minutes.")
-    _own_resident(resident_id, current_user)
-    repo.link_resident_login(resident_id, payload.password)
+    resident = _own_resident(resident_id, current_user)
+    user = repo.link_resident_login(resident_id, payload.password)
+    repo.clear_attempts(f"login:{user['id']}")
+    repo.write_audit("RESIDENT_PASSWORD_SET", company_id=resident["company_id"], resource_id=resident_id, actor=_actor(current_user))
     return APIResponse(success=True, message="Password set.", data={})
 
 
@@ -243,6 +234,8 @@ def resend_invite(resident_id: str, current_user: FSUser = Depends(require_fs_ro
     doc = _own_resident(resident_id, current_user)
     if not doc.get("email"):
         raise BadRequestError("This resident has no email on file.")
+    if not doc.get("user_id") or doc.get("status") not in repo.LIVE_STATUSES:
+        raise BadRequestError("Only a current resident can be invited.")
     sent = send_resident_welcome_email(doc)
     if not sent:
         raise EmailDeliveryError("Failed to send the invite email. Check the email provider configuration.")
@@ -257,7 +250,8 @@ class KycActionRequest(BaseModel):
 def verify_resident_kyc(resident_id: str, payload: KycActionRequest = KycActionRequest(),
                          current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
-    patch = {"kyc_status": "VERIFIED", "verified_at": datetime.now(timezone.utc).isoformat()}
+    # kyc_due_at "" clears the deadline, which also reopens access that was paused for missing KYC.
+    patch = {"kyc_status": "VERIFIED", "kyc_due_at": "", "verified_at": datetime.now(timezone.utc).isoformat()}
     if payload.notes:
         patch["kyc_notes"] = payload.notes.strip()
     doc = repo.update_resident(resident_id, patch)
@@ -276,7 +270,7 @@ def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_use
 
 
 class CheckoutRequest(BaseModel):
-    damage_charges: float = Field(default=0, ge=0)
+    damage_charges: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
     force_checkout: bool = False
 
 
@@ -294,30 +288,14 @@ def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: 
     unpaid_dues = round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0)
                             for b in ops.resident_open_bills(doc, repo.list_payments_for_resident(resident_id))
                             if b["status"] != "PAID"), 2)
-    held = float(doc.get("security_deposit") or 0)
-    refundable_share = held / 2
-    total_deductions = unpaid_dues + payload.damage_charges
-    net_payable_by_resident = max(0.0, total_deductions - refundable_share)
-    refund_amount = max(0.0, refundable_share - total_deductions)
-    if net_payable_by_resident > 0 and not payload.force_checkout:
-        raise ConflictError(
-            f"Resident has an outstanding balance of Rs {net_payable_by_resident:,.2f} exceeding the refundable "
-            f"deposit. Collect the outstanding dues, or check out anyway to record the balance as owed."
-        )
-    bed_id = doc.get("bed_id")
-    bed_number = doc.get("bed_number")
-    if bed_id:
-        repo.set_bed_status(bed_id, "AVAILABLE")
-    today = datetime.now(timezone.utc).date().isoformat()
-    repo.update_resident(resident_id, {
-        "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
-        "bed_id": None, "room_id": None, "bed_number": None, "room_number": None,
-    })
-    repo.set_resident_access(resident_id, False)
+    out = repo.checkout_resident(resident_id, deductions=unpaid_dues + payload.damage_charges,
+                                 force=payload.force_checkout, actor=_actor(current_user))
+    bed_id = out["bed_id"]
     return APIResponse(success=True, message="Resident checked out and bed released.", data={
-        "resident_id": resident_id, "status": "CHECKED_OUT", "check_out_date": today, "actual_check_out_date": today,
-        "bed_released": bool(bed_id), "bed_id": bed_id, "bed_number": bed_number, "vacated_bed_id": bed_id,
-        "security_deposit": held, "damage_charges": payload.damage_charges, "unpaid_invoices_total": unpaid_dues,
-        "outstanding_dues": unpaid_dues, "deposit_refund_amount": refund_amount,
-        "net_payable_by_resident": net_payable_by_resident,
+        "resident_id": resident_id, "status": "CHECKED_OUT", "check_out_date": out["check_out_date"],
+        "actual_check_out_date": out["check_out_date"],
+        "bed_released": out["bed_released"], "bed_id": bed_id, "bed_number": out["bed_number"], "vacated_bed_id": bed_id,
+        "security_deposit": out["deposit_held"], "damage_charges": payload.damage_charges, "unpaid_invoices_total": unpaid_dues,
+        "outstanding_dues": unpaid_dues, "deposit_refund_amount": out["refund"],
+        "net_payable_by_resident": out["still_owed"],
     })

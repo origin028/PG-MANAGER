@@ -1,31 +1,61 @@
-"""One-time seed for DATA_BACKEND=firestore: a company, the owner login ("admin"/"admin" per the
-user's explicit instruction for this demo), one property, a few rooms/beds, and a sample kitchen
-scan feed so the owner's screens aren't empty on first login. Safe to re-run: skips what exists.
+"""One-time seed for DATA_BACKEND=firestore: a company, the owner login, one property, a few rooms/beds
+and sample residents so the owner's screens aren't empty on first login.
 
-    GOOGLE_CLOUD_PROJECT=originpg python scripts/bootstrap_firestore.py
+    GOOGLE_CLOUD_PROJECT=originpg BOOTSTRAP_OWNER_PASSWORD=... python scripts/bootstrap_firestore.py
+
+BOOTSTRAP_OWNER_PASSWORD (12+ characters) is the owner's first password. Leave it out and a strong one is
+generated and printed, once. BOOTSTRAP_OWNER_EMAIL is optional.
+
+Safe to re-run: if the database already has any owner or manager login it changes nothing at all. To get
+back into an existing account use scripts/reset_firestore_password.py.
 """
 import os
+import secrets
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.firestore_db import repo  # noqa: E402
 
-OWNER_EMAIL = "admin@originliving.app"
-OWNER_PASSWORD = "admin"
+DEFAULT_OWNER_EMAIL = "admin@originliving.app"
+
+
+def _existing_owner(email: str):
+    """Any staff login at all, or any account already using this email: then this is not a fresh database."""
+    for role in ("SUPER_ADMIN", "PROPERTY_MANAGER"):
+        for snap in repo.db().collection("users").where("role_name", "==", role).limit(1).stream():
+            return {**snap.to_dict(), "id": snap.id}
+    return repo.get_user_by_email(email)
+
+
+def _owner_password() -> tuple[str, bool]:
+    given = os.environ.get("BOOTSTRAP_OWNER_PASSWORD", "")
+    if not given:
+        return secrets.token_urlsafe(18), True
+    if len(given) < 12 or len(set(given)) < 5:
+        raise SystemExit("BOOTSTRAP_OWNER_PASSWORD must be at least 12 characters and not repetitive.")
+    return given, False
 
 
 def main() -> None:
-    existing = repo.authenticate(OWNER_EMAIL, OWNER_PASSWORD)
+    email = (os.environ.get("BOOTSTRAP_OWNER_EMAIL") or DEFAULT_OWNER_EMAIL).strip().lower()
+    existing = _existing_owner(email)
     if existing:
-        print(f"Owner already exists: {OWNER_EMAIL}")
+        print("An owner login already exists. Nothing was changed.")
+        if repo.has_published_password(existing):
+            print("WARNING: it still has the old published password, which the API now refuses. "
+                  "Set a new one with scripts/reset_firestore_password.py.")
         return
 
-    company = repo.create_company(name="Smart Group Living", code="ORIGIN", email=OWNER_EMAIL, phone="9999999999")
+    password, generated = _owner_password()
+    company = repo.create_company(name="Smart Group Living", code="ORIGIN", email=email, phone="")
     prop = repo.create_property(company_id=company["id"], name="Smart Group Living PG", code="ORIGIN-1", city="Bengaluru")
     owner = repo.create_user(company_id=company["id"], role_name="SUPER_ADMIN", full_name="Admin",
-                              email=OWNER_EMAIL, phone="9999999999", password=OWNER_PASSWORD,
-                              property_ids=[prop["id"]])
+                              email=email, password=password, property_ids=[prop["id"]])
+    # Straight away, so a failure in the sample data below can't lose the only copy.
+    print(f"Created company '{company['name']}' and owner login {email}")
+    if generated:
+        print(f"Owner password (shown only this once, change it after signing in): {password}")
 
     rooms_beds = [("101", 2, 8000), ("102", 2, 8000), ("103", 3, 7500), ("201", 2, 8500)]
     beds = []
@@ -39,7 +69,6 @@ def main() -> None:
     sample = [("Aditi Sharma", "9876500001"), ("Rohan Verma", "9876500002")]
     for i, (name, phone) in enumerate(sample):
         bed = beds[i]
-        repo.set_bed_status(bed["id"], "OCCUPIED")
         resident = repo.onboard_resident(
             company_id=company["id"], property_id=prop["id"], property_name=prop["name"],
             full_name=name, phone=phone, email=None,
@@ -55,11 +84,8 @@ def main() -> None:
         {"name": "Rohan Verma", "room": "101", "meal": "DINNER", "served_at": "2026-11-30T19:38:00+05:30"},
     ])
 
-    print(f"Created company '{company['name']}', property '{prop['name']}', owner login {OWNER_EMAIL} / {OWNER_PASSWORD}")
     print(f"Owner id: {owner['id']}  Property id: {prop['id']}")
-    print("Resident logins (identifier / password is each resident's own phone number):")
-    for name, phone in sample:
-        print(f"  {name}: {phone} / {phone}")
+    print("Sample residents have no usable password; set one from the owner app if you want to sign in as them.")
 
 
 if __name__ == "__main__":

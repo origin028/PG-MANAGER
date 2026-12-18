@@ -26,6 +26,8 @@ BUSINESS_NAME = os.environ.get("SEED_ADMIN_BUSINESS_NAME", "Origin Living")
 def main() -> None:
     if not ADMIN_PASSWORD:
         raise SystemExit("Set SEED_ADMIN_PASSWORD before running this script.")
+    if len(ADMIN_PASSWORD) < 12 or ADMIN_USERNAME.lower() in ADMIN_PASSWORD.lower():
+        raise SystemExit("SEED_ADMIN_PASSWORD must be at least 12 characters and not contain the username.")
 
     existing = repo.db().collection("login_index").document(ADMIN_USERNAME).get()
     if existing.exists:
