@@ -2,7 +2,7 @@ import json
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from app.core.rate_limit import auth_throttle, throttle_refresh
+from app.core.rate_limit import auth_throttle, client_ip, throttle_refresh
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from sqlalchemy.orm import Session
 import sqlalchemy as sa
@@ -184,11 +184,12 @@ def change_user_password(
 @router.post("/change-password/request-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def request_password_change_otp(
     payload: PasswordChangeOtpRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Dispatches a 6-digit OTP to the registered administrator email for password reset/change."""
     service = OTPService(db)
-    result = service.request_password_change_otp(email=payload.email)
+    result = service.request_password_change_otp(email=payload.email, client=client_ip(request))
     return APIResponse(
         success=True,
         message="Verification code sent to registered email.",
@@ -199,11 +200,12 @@ def request_password_change_otp(
 @router.post("/change-password/verify-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def verify_password_change_otp(
     payload: PasswordChangeOtpVerifyRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Verifies the 6-digit OTP for password change without consuming it."""
     service = OTPService(db)
-    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=False)
+    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=False, client=client_ip(request))
     return APIResponse(
         success=True,
         message="Verification code validated successfully.",
@@ -219,7 +221,7 @@ def reset_password_with_otp(
 ):
     """Verifies OTP, consumes it, and securely updates the user's password."""
     service = OTPService(db)
-    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=True)
+    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=True, client=client_ip(request))
 
     user.password_hash = get_password_hash(payload.new_password)
     user.is_verified = True
@@ -824,6 +826,7 @@ def verify_resident_registration_otp(
 )
 def request_resident_login_otp(
     payload: ResidentLoginOTPRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
@@ -833,7 +836,7 @@ def request_resident_login_otp(
     Never sends OTP through SMS or WhatsApp.
     """
     service = OTPService(db)
-    result = service.request_login_otp(payload.phone)
+    result = service.request_login_otp(payload.phone, client=client_ip(request))
     return APIResponse(
         success=True,
         message=f"Verification code sent to registered email ({result['email_masked']}).",
@@ -863,7 +866,7 @@ def verify_resident_login_otp(
     No resident password is required or accepted.
     """
     otp_service = OTPService(db)
-    user = otp_service.verify_login_otp(payload.phone, payload.otp, consume=True)
+    user = otp_service.verify_login_otp(payload.phone, payload.otp, consume=True, client=client_ip(request))
 
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")

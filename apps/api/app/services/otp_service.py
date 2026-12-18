@@ -3,7 +3,7 @@ import hmac
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.core.exceptions import (
     TooManyRequestsError,
 )
 from app.core.logging import logger
+from app.core.rate_limit import hit
 from app.integrations.email import get_email_provider, mask_email
 from app.integrations.sms import get_sms_provider
 from app.models.otp_verification import OTPVerification
@@ -50,10 +51,22 @@ class OTPService:
     COOLDOWN_SECONDS = 60
     EXPIRY_MINUTES = 10
     MAX_ATTEMPTS = 3
+    # Login and password codes can be requested and guessed at by strangers; see _match_code.
+    MAX_CLIENTS_PER_CODE = 3
+    CODES_PER_HOUR_PER_CLIENT = 4
+    CODES_PER_HOUR = 12
 
     def __init__(self, db: Session):
         self.db = db
         self.email_service = EmailService()
+
+    def _code_request_allowed(self, purpose: str, target: str, client: Optional[str]) -> bool:
+        """Caps how many codes one stranger, and everyone together, can have mailed to one account."""
+        if not settings.RATE_LIMIT_ENABLED:
+            return True
+        if client and hit(f"otp:{purpose}:{target}|{client}", self.CODES_PER_HOUR_PER_CLIENT, 3600):
+            return False
+        return not hit(f"otp:{purpose}:{target}", self.CODES_PER_HOUR, 3600)
 
     def request_registration_otp(
         self,
@@ -176,7 +189,7 @@ class OTPService:
         """
         return self._verify_otp(phone=phone, otp=otp, purpose="RESIDENT_REGISTRATION", consume=consume)
 
-    def request_login_otp(self, phone: str) -> Dict[str, any]:
+    def request_login_otp(self, phone: str, client: Optional[str] = None) -> Dict[str, any]:
         """
         Finds registered resident by mobile number, retrieves registered email,
         enforces cooldown, generates OTP, and dispatches OTP strictly via email.
@@ -233,6 +246,8 @@ class OTPService:
             raise TooManyRequestsError(
                 f"Please wait {retry_after} seconds before requesting a new login OTP."
             )
+        if not self._code_request_allowed("RESIDENT_LOGIN", norm_phone, client):
+            raise TooManyRequestsError("Too many codes requested. Use the last code we emailed you, or try again later.")
 
         # 3. Generate 6-digit secure OTP & salt
         raw_otp = str(secrets.randbelow(900000) + 100000)
@@ -275,15 +290,17 @@ class OTPService:
             self.db.rollback()
             raise
 
-        # 5. Invalidate prior unverified login OTPs for this phone
+        # 5. Retire expired login OTPs. A live one stays valid: this request may not be the resident's.
         self.db.execute(
             sa.update(OTPVerification)
             .where(
                 OTPVerification.phone == norm_phone,
                 OTPVerification.purpose == "RESIDENT_LOGIN",
                 OTPVerification.is_verified == False,
+                OTPVerification.expires_at < now,
             )
             .values(is_verified=True)
+            .execution_options(synchronize_session=False)
         )
 
         self.db.add(otp_record)
@@ -298,12 +315,12 @@ class OTPService:
             "is_mock": getattr(provider, "is_mock", False),
         }
 
-    def verify_login_otp(self, phone: str, otp: str, consume: bool = True) -> User:
+    def verify_login_otp(self, phone: str, otp: str, consume: bool = True, client: Optional[str] = None) -> User:
         """
         Validates login OTP against stored hash, consumes OTP, and returns authenticated resident User.
         """
         norm_phone = normalize_phone(phone)
-        self._verify_otp(phone=norm_phone, otp=otp, purpose="RESIDENT_LOGIN", consume=consume)
+        self._verify_otp(phone=norm_phone, otp=otp, purpose="RESIDENT_LOGIN", consume=consume, client=client)
 
         user = self.db.scalar(
             sa.select(User).where(User.phone == norm_phone)
@@ -334,12 +351,11 @@ class OTPService:
 
         return user
 
-    def _verify_otp(self, phone: str, otp: str, purpose: str, consume: bool = True) -> bool:
+    def _verify_otp(self, phone: str, otp: str, purpose: str, consume: bool = True, client: Optional[str] = None) -> bool:
         """Core verification logic with attempt limits and constant-time HMAC check."""
         norm_phone = normalize_phone(phone)
-        now = datetime.now(timezone.utc)
 
-        otp_record = self.db.scalar(
+        records = self.db.scalars(
             sa.select(OTPVerification)
             .where(
                 OTPVerification.phone == norm_phone,
@@ -348,40 +364,14 @@ class OTPService:
             )
             .order_by(OTPVerification.created_at.desc())
             .with_for_update()
-        )
+        ).all()
+        return self._match_code(records, otp, consume, client, noun="OTP", request_noun="verification code", wrong="verification code")
 
-        if not otp_record:
-            raise BadRequestError("OTP has expired or does not exist. Please request a new verification code.")
-
-        record_exp = otp_record.expires_at.replace(tzinfo=timezone.utc) if otp_record.expires_at.tzinfo is None else otp_record.expires_at
-        if record_exp < now:
-            raise BadRequestError("OTP has expired. Please request a new verification code.")
-
-        if otp_record.attempts >= otp_record.max_attempts:
-            raise BadRequestError("Maximum verification attempts exceeded. Please request a new verification code.")
-
-        candidate_digest = hash_otp(otp_record.salt, otp.strip())
-        is_dev = bool(getattr(settings, "DEBUG", False))  # DEBUG alone: it already fails closed in production (see config.py), unlike matching ENVIRONMENT strings such as "demo".
-        if not hmac.compare_digest(candidate_digest, otp_record.otp_hash) and not (is_dev and otp.strip() == "123456"):
-            otp_record.attempts += 1
-            self.db.commit()
-            remaining = max(0, otp_record.max_attempts - otp_record.attempts)
-            if remaining == 0:
-                raise BadRequestError("Maximum verification attempts exceeded. This OTP has been invalidated.")
-            raise BadRequestError(f"Invalid verification code. {remaining} attempt(s) remaining.")
-
-        if consume:
-            otp_record.is_verified = True
-            self.db.commit()
-
-        return True
-
-    def _verify_email_otp(self, email: str, otp: str, purpose: str, consume: bool = True) -> bool:
+    def _verify_email_otp(self, email: str, otp: str, purpose: str, consume: bool = True, client: Optional[str] = None) -> bool:
         """Email-based OTP verification with attempt limits and constant-time HMAC check."""
         norm_email = email.strip().lower()
-        now = datetime.now(timezone.utc)
 
-        otp_record = self.db.scalar(
+        records = self.db.scalars(
             sa.select(OTPVerification)
             .where(
                 OTPVerification.email == norm_email,
@@ -390,30 +380,57 @@ class OTPService:
             )
             .order_by(OTPVerification.created_at.desc())
             .with_for_update()
-        )
+        ).all()
+        return self._match_code(records, otp, consume, client, noun="Super Key", request_noun="Super Key", wrong="Super Key")
 
-        if not otp_record:
-            raise BadRequestError("Super Key has expired or does not exist. Please request a new verification code.")
+    def _match_code(
+        self, records: Sequence[OTPVerification], otp: str, consume: bool, client: Optional[str],
+        noun: str, request_noun: str, wrong: str,
+    ) -> bool:
+        """Checks a code against every live one, with a separate attempt budget for each client.
 
-        record_exp = otp_record.expires_at.replace(tzinfo=timezone.utc) if otp_record.expires_at.tzinfo is None else otp_record.expires_at
-        if record_exp < now:
-            raise BadRequestError("Super Key has expired. Please request a new verification code.")
+        Anyone who knows a phone or email can send wrong guesses and request new codes. So a wrong
+        guess only uses up the sender's own ``max_attempts`` (a code still dies after
+        ``max_attempts * MAX_CLIENTS_PER_CODE`` wrong guesses in total, which bounds brute force),
+        and a newer code does not cancel the one the real owner is typing in.
+        """
+        now = datetime.now(timezone.utc)
+        if not records:
+            raise BadRequestError(f"{noun} has expired or does not exist. Please request a new verification code.")
+        live = [r for r in records if (r.expires_at.replace(tzinfo=timezone.utc) if r.expires_at.tzinfo is None else r.expires_at) >= now]
+        if not live:
+            raise BadRequestError(f"{noun} has expired. Please request a new verification code.")
 
-        if otp_record.attempts >= otp_record.max_attempts:
-            raise BadRequestError("Maximum verification attempts exceeded. Please request a new Super Key.")
+        who = hashlib.sha256((client or "").encode("utf-8")).hexdigest()[:16]
 
-        candidate_digest = hash_otp(otp_record.salt, otp.strip())
+        def left(r: OTPVerification) -> int:
+            if not client:  # callers that do not identify the client share the code's single budget
+                return r.max_attempts - r.attempts
+            mine = r.max_attempts - (r.client_attempts or {}).get(who, 0)
+            return min(mine, r.max_attempts * self.MAX_CLIENTS_PER_CODE - r.attempts)
+
+        usable = [r for r in live if left(r) > 0]
+        if not usable:
+            raise BadRequestError(f"Maximum verification attempts exceeded. Please request a new {request_noun}.")
+
         is_dev = bool(getattr(settings, "DEBUG", False))  # DEBUG alone: it already fails closed in production (see config.py), unlike matching ENVIRONMENT strings such as "demo".
-        if not hmac.compare_digest(candidate_digest, otp_record.otp_hash) and not (is_dev and otp.strip() == "123456"):
-            otp_record.attempts += 1
+        matches = [hmac.compare_digest(hash_otp(r.salt, otp.strip()), r.otp_hash) for r in usable]
+        if not any(matches) and not (is_dev and otp.strip() == "123456"):
+            for r in usable:
+                r.attempts += 1
+                if client:
+                    counts = dict(r.client_attempts or {})
+                    counts[who] = counts.get(who, 0) + 1
+                    r.client_attempts = counts
+            remaining = max(0, *(left(r) for r in usable))
             self.db.commit()
-            remaining = max(0, otp_record.max_attempts - otp_record.attempts)
             if remaining == 0:
-                raise BadRequestError("Maximum verification attempts exceeded. This Super Key has been invalidated.")
-            raise BadRequestError(f"Invalid Super Key. {remaining} attempt(s) remaining.")
+                raise BadRequestError(f"Maximum verification attempts exceeded. This {noun} has been invalidated.")
+            raise BadRequestError(f"Invalid {wrong}. {remaining} attempt(s) remaining.")
 
         if consume:
-            otp_record.is_verified = True
+            for r in records:
+                r.is_verified = True
             self.db.commit()
 
         return True
@@ -595,7 +612,7 @@ class OTPService:
 
         return user
 
-    def request_password_change_otp(self, email: str, admin_name: Optional[str] = None) -> Dict[str, any]:
+    def request_password_change_otp(self, email: str, admin_name: Optional[str] = None, client: Optional[str] = None) -> Dict[str, any]:
         """Dispatches 6-digit Password Change OTP to admin email with rate limiting and secure hashing."""
         norm_email = email.strip().lower()
         now = datetime.now(timezone.utc)
@@ -630,6 +647,8 @@ class OTPService:
             elapsed = (now - rec_created).total_seconds()
             if elapsed < self.COOLDOWN_SECONDS:
                 return generic  # a code was just sent; answer the same way as for unknown emails
+        if not self._code_request_allowed("PASSWORD_CHANGE", norm_email, client):
+            return generic
 
         # 3. Generate 6-digit secure code & salt
         raw_otp = str(secrets.randbelow(900000) + 100000)
@@ -660,15 +679,17 @@ class OTPService:
             self.db.rollback()
             raise
 
-        # 5. Invalidate prior unverified password change OTPs for this email
+        # 5. Retire expired codes. Live ones (an invite, say) stay valid: anyone can make this request.
         self.db.execute(
             sa.update(OTPVerification)
             .where(
                 OTPVerification.email == norm_email,
                 OTPVerification.purpose == "PASSWORD_CHANGE",
                 OTPVerification.is_verified == False,
+                OTPVerification.expires_at < now,
             )
             .values(is_verified=True)
+            .execution_options(synchronize_session=False)
         )
 
         self.db.add(otp_record)
@@ -718,10 +739,10 @@ class OTPService:
             logger.exception("Could not send the login invite email.")
             return False
 
-    def verify_password_change_otp(self, email: str, otp: str, consume: bool = True) -> User:
+    def verify_password_change_otp(self, email: str, otp: str, consume: bool = True, client: Optional[str] = None) -> User:
         """Validates Password Change OTP, consumes code, and returns verified User."""
         norm_email = email.strip().lower()
-        self._verify_email_otp(email=norm_email, otp=otp, purpose="PASSWORD_CHANGE", consume=consume)
+        self._verify_email_otp(email=norm_email, otp=otp, purpose="PASSWORD_CHANGE", consume=consume, client=client)
 
         user = self.db.scalar(sa.select(User).where(sa.func.lower(User.email) == norm_email))
         if not user:
