@@ -361,6 +361,8 @@ def test_access_off_blocks_the_app_but_still_shows_why(api, repo, home, owner):
     assert api.post("/api/v1/resident/exit-request", headers=hdr).status_code == 403
     for path in ("portal", "kyc", "property-contacts"):
         assert api.get(f"/api/v1/resident/{path}", headers=hdr).status_code == 200, path
+    portal = api.get("/api/v1/resident/portal", headers=hdr).json()["data"]
+    assert (portal["enabled"], portal["reason"]) == (False, "OWNER")
     api.post(f"/api/v1/residents/{rid}/access", headers=owner, json={"enabled": True})
     assert api.get("/api/v1/resident/probe", headers=hdr).json() == {"id": rid}
 
