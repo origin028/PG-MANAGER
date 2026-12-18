@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
 from app.firestore_db import ops, repo
@@ -17,6 +18,7 @@ from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
 
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
+ID_PATTERN = r"^[A-Za-z0-9-]{1,64}$"  # `after` cursors: the last id of the page before
 invoices_router = APIRouter()
 leads_router = APIRouter()
 public_router = APIRouter()
@@ -38,7 +40,7 @@ class BillCreate(BaseModel):
     property_id: str
     resident_id: str
     invoice_type: str = "RENT"
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, allow_inf_nan=False)
     due_date: date
     billing_month: Optional[str] = None
     notes: Optional[str] = None
@@ -100,8 +102,9 @@ def register_device_token(payload: DeviceTokenIn, current_user: FSUser = Depends
 
 
 def list_notifications(unread_only: bool = Query(False), limit: int = Query(50, ge=1, le=100),
+                       after: Optional[str] = Query(None, pattern=ID_PATTERN),
                        current_user: FSUser = Depends(get_current_fs_user)):
-    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only)
+    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only, after)
     return APIResponse(success=True, message=f"{len(items)} notifications.", data=items)
 
 
@@ -116,7 +119,7 @@ def read_all(current_user: FSUser = Depends(get_current_fs_user)):
 
 
 def read_one(notification_id: str, current_user: FSUser = Depends(get_current_fs_user)):
-    if not ops.mark_read(notification_id, current_user.company_id):
+    if not ops.mark_read(notification_id, current_user.company_id, current_user.id, _is_owner(current_user)):
         raise NotFoundError("Notification not found.")
     return APIResponse(success=True, message="Marked as read.", data={"id": notification_id})
 
@@ -313,7 +316,7 @@ def _csv(rows: list[list], filename: str) -> Response:
     import io
 
     out = io.StringIO()
-    csv.writer(out).writerows(rows)
+    csv.writer(out).writerows([csv_safe(cell) for cell in row] for row in rows)
     return Response(content=out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
@@ -323,7 +326,7 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
     rows = [["Payment Number", "Property", "Resident Name", "Room", "Amount (INR)", "Payment Mode", "Status",
              "Month", "Paid Date", "Receipt Number", "Reference"]]
     for prop in props:
-        for p in repo.list_payments(prop["id"], limit=5000):
+        for p in repo.list_payments(prop["id"]):
             ok = p.get("status") == "SUCCESS"
             rows.append([p["id"][:8].upper(), prop.get("name", ""), p.get("resident_name") or "", p.get("room_number") or "",
                          f"{float(p['amount']):.2f}", p.get("method") or "", p.get("status") or "", p.get("billing_month") or "",
@@ -334,8 +337,8 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
 
 def export_occupancy(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = _own_property(property_id, current_user)
-    by_bed = {r["bed_id"]: r for r in repo.list_residents(property_id, limit=2000)
-              if r.get("bed_id") and r.get("status") in ops.LIVE_STATUSES}
+    by_bed = {r["bed_id"]: r for r in repo.residents_for_report(property_id, ops.LIVE_STATUSES)
+              if r.get("bed_id")}
     rows = [["Property", "Room Number", "Bed Number", "Bed Status", "Resident Name", "Resident Phone", "Check-in Date"]]
     beds = sorted(repo.list_beds_by_property(property_id), key=lambda b: (str(b.get("room_number")), str(b.get("bed_number"))))
     for b in beds:

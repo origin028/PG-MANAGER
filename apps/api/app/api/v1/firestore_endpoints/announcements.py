@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, require_active_resident, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -15,7 +15,7 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
 @router.get("/resident", status_code=status.HTTP_200_OK)
-def list_for_resident(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def list_for_resident(current_user: FSUser = Depends(require_active_resident)):
     r = repo.get_resident_by_user_id(current_user.id)
     if not r:
         return APIResponse(success=True, message="0 announcements.", data=[])

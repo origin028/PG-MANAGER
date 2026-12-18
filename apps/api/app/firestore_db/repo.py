@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from app.core.security import get_password_hash, verify_password
 from app.firestore_db.client import db
+from app.firestore_db.fsutil import stream_all
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -461,27 +462,53 @@ def update_resident(resident_id: str, patch: dict) -> dict:
 # payments
 # ---------------------------------------------------------------------------
 
-def create_payment(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
-                    room_number: Optional[str], amount: float, method: str = "UPI",
-                    status: str = "PENDING_VERIFICATION", billing_month: Optional[str] = None) -> dict:
-    pid = new_id()
-    doc = {
+def payment_doc(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
+                room_number: Optional[str], amount: float, method: str = "UPI",
+                status: str = "PENDING_VERIFICATION", billing_month: Optional[str] = None, **extra) -> dict:
+    """The stored shape of a payment, for callers that write it inside their own transaction."""
+    return {
         "company_id": company_id, "property_id": property_id, "resident_id": resident_id,
         "resident_name": resident_name, "room_number": room_number, "amount": float(amount),
         "method": method, "status": status, "billing_month": billing_month or datetime.now(timezone.utc).strftime("%Y-%m"),
-        "bank_reference": None, "notes": None, "created_at": now_iso(), "paid_at": None,
+        "bank_reference": None, "notes": None, "created_at": now_iso(), "paid_at": None, **extra,
     }
+
+
+def create_payment(**fields) -> dict:
+    pid = new_id()
+    doc = payment_doc(**fields)
     db().collection("payments").document(pid).set(doc)
     doc["id"] = pid
     return doc
 
 
-def list_payments(property_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
-    q = db().collection("payments").where("property_id", "==", property_id)
-    if status:
-        q = q.where("status", "==", status)
-    items = [_with_id(d) for d in q.limit(limit).stream()]
-    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)
+def _payments(**equals) -> list[dict]:
+    """Every payment matching the given fields (equality only, so no composite index is needed)."""
+    q = db().collection("payments")
+    for field, value in equals.items():
+        q = q.where(field, "==", value)
+    return [_with_id(d) for d in stream_all(q)]
+
+
+def list_payments(property_id: str, status: Optional[str] = None, limit: Optional[int] = None) -> list[dict]:
+    """Newest first. `limit` trims after sorting, so it always keeps the newest payments."""
+    items = _payments(property_id=property_id, **({"status": status} if status else {}))
+    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)[:limit]
+
+
+def list_payments_for_month(property_id: str, billing_month: str) -> list[dict]:
+    return _payments(property_id=property_id, billing_month=billing_month)
+
+
+def list_rent_payments(resident_id: str, billing_month: str) -> list[dict]:
+    return _payments(resident_id=resident_id, billing_month=billing_month)
+
+
+def list_payments_paid_since(company_id: str, since: str) -> list[dict]:
+    """The company's payments settled on or after an ISO date. Filters on paid_at alone because adding
+    company_id to the query would need a composite index; other companies' rows are dropped here."""
+    q = db().collection("payments").where("paid_at", ">=", since)
+    return [p for p in map(_with_id, q.stream()) if p.get("company_id") == company_id and p.get("status") == "SUCCESS"]
 
 
 def get_payment(payment_id: str) -> Optional[dict]:
@@ -490,64 +517,65 @@ def get_payment(payment_id: str) -> Optional[dict]:
 
 
 def list_payments_for_resident(resident_id: str) -> list[dict]:
-    q = db().collection("payments").where("resident_id", "==", resident_id)
-    items = [_with_id(d) for d in q.stream()]
-    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)
+    return sorted(_payments(resident_id=resident_id), key=lambda p: p.get("created_at") or "", reverse=True)
 
 
 def list_payments_by_company(company_id: str, status: Optional[str] = None) -> list[dict]:
-    q = db().collection("payments").where("company_id", "==", company_id)
-    if status:
-        q = q.where("status", "==", status)
-    return [_with_id(d) for d in q.stream()]
+    return _payments(company_id=company_id, **({"status": status} if status else {}))
 
 
 def update_payment(payment_id: str, patch: dict) -> dict:
+    """For details only. Status changes go through the transactions in ops.py."""
     ref = db().collection("payments").document(payment_id)
     ref.update(patch)
     return {"id": payment_id, **ref.get().to_dict()}
 
 
-def admin_settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> dict:
-    patch = {"status": "SUCCESS", "bank_reference": bank_reference, "notes": notes, "paid_at": now_iso()}
-    db().collection("payments").document(payment_id).update(patch)
-    return get_payment(payment_id) or {}
-
-
 def record_manual_payment(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
                            room_number: Optional[str], amount: float, notes: Optional[str] = None) -> dict:
     """Owner records a payment directly as settled (cash/bank transfer collected in person)."""
-    doc = create_payment(company_id=company_id, property_id=property_id, resident_id=resident_id,
+    return create_payment(company_id=company_id, property_id=property_id, resident_id=resident_id,
                           resident_name=resident_name, room_number=room_number, amount=amount,
-                          method="MANUAL", status="SUCCESS")
-    db().collection("payments").document(doc["id"]).update({"notes": notes, "paid_at": now_iso()})
-    doc["notes"], doc["paid_at"] = notes, now_iso()
-    return doc
+                          method="MANUAL", status="SUCCESS", notes=notes, paid_at=now_iso())
 
 
 # ---------------------------------------------------------------------------
 # reports
 # ---------------------------------------------------------------------------
 
+def residents_for_report(property_id: str, statuses: Optional[tuple] = None) -> list[dict]:
+    """Every resident of a home, optionally only those in the given statuses. Never truncated."""
+    q = db().collection("residents").where("property_id", "==", property_id)
+    queries = [q.where("status", "==", s) for s in statuses] if statuses else [q]
+    return [_with_id(d) for one in queries for d in stream_all(one)]
+
+
+OPEN_COMPLAINTS = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
+
+
 def homes_overview(company_id: str) -> dict:
-    """One Firestore read per collection (not per-row): counts are done in Python over the small
-    per-property document sets a single PG actually has, so this stays well inside the free tier."""
+    """The owner's home screen: opened often, so it reads only this month's settled payments and what is
+    open right now, not whole collections. Each of those reads is complete."""
     props = list_properties(company_id)
     month_start = datetime.now(timezone.utc).strftime("%Y-%m")
     open_by_property: dict[str, int] = {}
-    for c in list_complaints(company_id):
-        if c.get("status") in ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS"):
-            open_by_property[c.get("property_id")] = open_by_property.get(c.get("property_id"), 0) + 1
+    for st in OPEN_COMPLAINTS:
+        for c in stream_all(db().collection("complaints").where("company_id", "==", company_id).where("status", "==", st)):
+            pid = (c.to_dict() or {}).get("property_id")
+            open_by_property[pid] = open_by_property.get(pid, 0) + 1
+    collected_by_property: dict[str, float] = {}
+    for pay in list_payments_paid_since(company_id, month_start):
+        collected_by_property[pay.get("property_id")] = collected_by_property.get(pay.get("property_id"), 0) + pay["amount"]
     homes = []
     for p in props:
-        residents = list_residents(p["id"])
+        residents = residents_for_report(p["id"], ("ACTIVE", "NOTICE_PERIOD", "PENDING_APPROVAL"))
         active = [r for r in residents if r.get("status") in ("ACTIVE", "NOTICE_PERIOD")]
         pending = [r for r in residents if r.get("status") == "PENDING_APPROVAL"]
         beds = [_with_id(d) for d in db().collection("beds").where("property_id", "==", p["id"]).stream()]
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
-        payments = list_payments(p["id"])
-        collected = sum(pay["amount"] for pay in payments if pay.get("status") == "SUCCESS" and (pay.get("paid_at") or "") >= month_start)
-        pending_amt = sum(pay["amount"] for pay in payments if pay.get("status") == "PENDING_VERIFICATION")
+        waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
+        collected = collected_by_property.get(p["id"], 0)
+        pending_amt = sum(pay["amount"] for pay in waiting)
         room_ids = {b["room_id"] for b in beds}
         rooms_in_use = {b["room_id"] for b in occupied_beds}
         homes.append({
@@ -558,7 +586,7 @@ def homes_overview(company_id: str) -> dict:
             "residents": len(active), "on_notice": len([r for r in active if r.get("status") == "NOTICE_PERIOD"]),
             "collected_this_month": collected, "rent_due": pending_amt,
             "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
-            "upi_to_confirm": len([pay for pay in payments if pay.get("status") == "PENDING_VERIFICATION"]),
+            "upi_to_confirm": len(waiting),
         })
     total = lambda k: sum((h[k] or 0) for h in homes)  # noqa: E731
     t_beds, t_occ = total("beds"), total("occupied_beds")

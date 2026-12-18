@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 import jwt
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.exceptions import AuthenticationError, PermissionDeniedError
+from app.core.exceptions import AuthenticationError, PermissionDeniedError, PortalOffError
 from app.core.security import decode_token
 from app.firestore_db import repo
 
@@ -62,3 +62,17 @@ def require_fs_roles(*allowed_roles: str) -> Callable[[FSUser], FSUser]:
         return current_user
 
     return checker
+
+
+# Screens a resident still needs while their app access is paused (same list as services/portal_service.py).
+_ALLOWED_WHILE_PAUSED = ("/api/v1/resident/portal", "/api/v1/resident/kyc", "/api/v1/resident/property-contacts")
+
+
+def require_active_resident(request: Request, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))) -> FSUser:
+    """A resident who lives here now (ACTIVE or on notice) and whose app access is not paused."""
+    resident = repo.get_resident_by_user_id(current_user.id)
+    if not resident or resident.get("status") not in ("ACTIVE", "NOTICE_PERIOD"):
+        raise PermissionDeniedError("Your resident account is not active.")
+    if resident.get("portal_enabled") is False and not request.url.path.startswith(_ALLOWED_WHILE_PAUSED):
+        raise PortalOffError("Your app access has been paused by your PG. Please contact them.")
+    return current_user

@@ -21,7 +21,7 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
 @company_router.get("/bed-capacity", status_code=status.HTTP_200_OK)
-def get_bed_capacity(current_user: FSUser = Depends(get_current_fs_user)):
+def get_bed_capacity(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     return APIResponse(success=True, message="Bed capacity.", data=repo.company_bed_capacity(current_user.company_id))
 
 
@@ -58,9 +58,16 @@ def _own_property(property_id: str, current_user: FSUser) -> dict:
     return prop
 
 
+def _may_see(property_id: str, current_user: FSUser) -> bool:
+    """Owners see every PG of the company; residents only theirs; other staff the ones assigned to them, if any."""
+    if current_user.role_name in OWNER_ROLES:
+        return True
+    return property_id in current_user.property_ids or (current_user.role_name != "RESIDENT" and not current_user.property_ids)
+
+
 @properties_router.get("", status_code=status.HTTP_200_OK)
 def list_properties(current_user: FSUser = Depends(get_current_fs_user)):
-    props = repo.list_properties(current_user.company_id)
+    props = [p for p in repo.list_properties(current_user.company_id) if _may_see(p["id"], current_user)]
     return APIResponse(success=True, message=f"{len(props)} properties.", data=props)
 
 
@@ -82,6 +89,8 @@ def create_property(payload: PropertyCreateRequest, current_user: FSUser = Depen
 @properties_router.get("/{property_id}", status_code=status.HTTP_200_OK)
 def get_property(property_id: str, current_user: FSUser = Depends(get_current_fs_user)):
     prop = _own_property(property_id, current_user)
+    if not _may_see(property_id, current_user):
+        raise NotFoundError("Property not found.")
     return APIResponse(success=True, message="Property.", data=prop)
 
 
@@ -103,12 +112,12 @@ def deactivate_property(property_id: str, current_user: FSUser = Depends(require
 
 
 @reports_router.get("/homes", status_code=status.HTTP_200_OK)
-def get_homes_overview(current_user: FSUser = Depends(get_current_fs_user)):
+def get_homes_overview(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     return APIResponse(success=True, message="Homes overview.", data=repo.homes_overview(current_user.company_id))
 
 
 @reports_router.get("/occupancy", status_code=status.HTTP_200_OK)
-def get_occupancy_report(property_id: str, current_user: FSUser = Depends(get_current_fs_user)):
+def get_occupancy_report(property_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = repo.get_property(property_id)
     if not prop or prop.get("company_id") != current_user.company_id:
         raise NotFoundError("Property not found.")
@@ -122,7 +131,7 @@ def get_occupancy_report(property_id: str, current_user: FSUser = Depends(get_cu
 
 
 @reports_router.get("/financial", status_code=status.HTTP_200_OK)
-def get_financial_report(current_user: FSUser = Depends(get_current_fs_user)):
+def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Company-wide, not per-property -- matches manage/reports.tsx's useData("/reports/financial")
     call, which carries no property_id. No expense tracking exists in this deployment yet (the
     Expenses module is Postgres-only, not ported), so total_expenses/expense_count stay 0."""

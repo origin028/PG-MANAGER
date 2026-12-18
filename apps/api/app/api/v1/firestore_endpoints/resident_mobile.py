@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import ops, repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -31,7 +31,7 @@ def _my_resident(user: FSUser) -> dict:
 
 
 @router.get("/dashboard", status_code=status.HTTP_200_OK)
-def get_dashboard(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_dashboard(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     bills = ops.resident_open_bills(r, repo.list_payments_for_resident(r["id"]))
     due = round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0) for b in bills if b["status"] != "PAID"), 2)
@@ -45,7 +45,7 @@ def get_dashboard(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
 
 
 @router.get("/food-menu", status_code=status.HTTP_200_OK)
-def get_food_menu(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_food_menu(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     by_day: dict[str, list[dict]] = {}
     for item in repo.list_food_menu(r["property_id"]):
@@ -60,14 +60,14 @@ def get_food_menu(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
 
 
 @router.get("/meal-pass", status_code=status.HTTP_200_OK)
-def get_meal_pass(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_meal_pass(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     s = repo.get_kitchen_settings(r["property_id"])
     return APIResponse(success=True, message="Meal pass.", data={"enabled": s.get("enabled", False), "token": r["id"]})
 
 
 @router.get("/portal", status_code=status.HTTP_200_OK)
-def get_portal_status(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_portal_status(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     return APIResponse(success=True, message="Portal status.", data={
         "kyc_status": r.get("kyc_status", "PENDING"), "kyc_submitted": bool(r.get("kyc_submitted", False)),
@@ -76,7 +76,7 @@ def get_portal_status(current_user: FSUser = Depends(require_fs_roles("RESIDENT"
 
 
 @router.get("/invoices", status_code=status.HTTP_200_OK)
-def get_my_invoices(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_invoices(current_user: FSUser = Depends(require_active_resident)):
     """Synthesizes this month's rent invoice from the resident's monthly_rent -- there's no
     separate invoices collection in this demo path, so the "invoice" is just this month's rent,
     identified as "{resident_id}:{billing_month}" so /payments/upi/initiate can parse it back
@@ -99,7 +99,7 @@ def get_my_invoices(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))
 
 
 @router.get("/payments", status_code=status.HTTP_200_OK)
-def get_my_payments(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_payments(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     items = [{
         "id": p["id"], "payment_number": p["id"][:8].upper(), "amount": p["amount"], "status": p["status"],
@@ -114,13 +114,13 @@ def get_my_payments(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))
 
 
 @router.get("/complaints", status_code=status.HTTP_200_OK)
-def list_my_complaints(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def list_my_complaints(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     return APIResponse(success=True, message="Complaints.", data=repo.list_complaints_for_resident(r["id"]))
 
 
 @router.post("/complaints", status_code=status.HTTP_201_CREATED)
-def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"])
     c = repo.create_complaint(
@@ -135,7 +135,7 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
 
 
 @router.post("/complaints/upload-photo", status_code=status.HTTP_200_OK)
-async def upload_complaint_photo(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+async def upload_complaint_photo(current_user: FSUser = Depends(require_active_resident)):
     """No object storage is configured in this deployment (same disclosed gap as food-menu
     images) -- accepts the upload so the complaint flow doesn't 404, but the photo itself isn't
     persisted anywhere yet; only an empty path is returned."""
@@ -144,7 +144,7 @@ async def upload_complaint_photo(current_user: FSUser = Depends(require_fs_roles
 
 
 @router.get("/profile", status_code=status.HTTP_200_OK)
-def get_my_profile(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_profile(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"]) or {}
     return APIResponse(success=True, message="Profile.", data={
@@ -160,7 +160,7 @@ def get_my_profile(current_user: FSUser = Depends(require_fs_roles("RESIDENT")))
 
 
 @router.get("/deposit", status_code=status.HTTP_200_OK)
-def get_my_deposit(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_deposit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     held = float(r.get("security_deposit") or 0)
     return APIResponse(success=True, message="Deposit.", data={
@@ -169,14 +169,14 @@ def get_my_deposit(current_user: FSUser = Depends(require_fs_roles("RESIDENT")))
 
 
 @router.post("/exit-request", status_code=status.HTTP_200_OK)
-def request_exit(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def request_exit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     repo.update_resident(r["id"], {"status": "NOTICE_PERIOD"})
     return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
 
 
 @router.get("/settings", status_code=status.HTTP_200_OK)
-def get_my_settings(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_settings(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     return APIResponse(success=True, message="Settings.", data={"dark_mode": bool(r.get("dark_mode", False))})
 
@@ -186,14 +186,14 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.patch("/settings", status_code=status.HTTP_200_OK)
-def update_my_settings(payload: SettingsUpdateRequest, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def update_my_settings(payload: SettingsUpdateRequest, current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     repo.update_resident(r["id"], {"dark_mode": payload.dark_mode})
     return APIResponse(success=True, message="Settings updated.", data={"dark_mode": payload.dark_mode})
 
 
 @router.get("/kyc", status_code=status.HTTP_200_OK)
-def get_my_kyc(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_my_kyc(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     return APIResponse(success=True, message="KYC.", data={
         "full_name": r.get("full_name", ""), "phone": r.get("phone", ""), "email": r.get("email"),
@@ -209,7 +209,7 @@ def get_my_kyc(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
 
 
 @router.post("/kyc", status_code=status.HTTP_200_OK)
-async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require_active_resident)):
     """Multipart form (matches complete-kyc.tsx's FormData). ID photos are stored as base64 on
     their own Firestore doc (see repo.save_kyc_document) -- no object storage bucket is available
     for this deployment, so this is the zero-infrastructure fallback."""
@@ -247,7 +247,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
 
 
 @router.get("/property-contacts", status_code=status.HTTP_200_OK)
-def get_property_contacts(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
+def get_property_contacts(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"]) or {}
     staff = [s for s in repo.list_staff(current_user.company_id) if s.get("property_id") == r["property_id"]]
