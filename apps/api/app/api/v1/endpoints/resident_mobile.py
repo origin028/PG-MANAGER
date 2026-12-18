@@ -368,10 +368,10 @@ def get_my_deposit(
 ):
     """The resident's deposit held and what they would get back on moving out today (refund policy)."""
     from app.core.config import settings
-    from app.services.deposit_service import DepositService, compute_exit_settlement, money
+    from app.services.deposit_service import DepositService, compute_exit_settlement
 
     svc = DepositService(db)
-    held = svc.balance(active_resident.id) or money(active_resident.security_deposit)
+    held = svc.held(active_resident)
     preview = compute_exit_settlement(held)
     return APIResponse(
         success=True,

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.dependencies import accessible_property_ids, get_db, require_roles, verify_property_access
 from app.models.bed import Bed
@@ -354,16 +355,16 @@ def export_payments_csv(
         resident = db.get(Resident, p.resident_id)
         resident_user = resident.user if resident else None
         prop = db.get(Property, p.property_id)
-        writer.writerow([
+        writer.writerow([csv_safe(cell) for cell in (
             p.payment_number,
             prop.name if prop else "",
             resident_user.full_name if resident_user else "",
-            f"{float(p.amount):.2f}",
+            Decimal(str(p.amount)).quantize(Decimal("0.01")),
             p.payment_mode,
             p.status,
             p.paid_at.strftime("%Y-%m-%d %H:%M:%S") if p.paid_at else "",
             receipt.receipt_number if receipt else "",
-        ])
+        )])
 
     csv_data = output.getvalue()
     return Response(
@@ -464,7 +465,7 @@ def export_occupancy_csv(
         )
         res_user = resident.user if resident else None
 
-        writer.writerow([
+        writer.writerow([csv_safe(cell) for cell in (
             prop.name,
             room.room_number if room else "",
             bed.bed_number,
@@ -472,7 +473,7 @@ def export_occupancy_csv(
             res_user.full_name if res_user else "",
             res_user.phone if res_user else "",
             resident.check_in_date.isoformat() if resident and resident.check_in_date else "",
-        ])
+        )])
 
     csv_data = output.getvalue()
     return Response(
@@ -493,7 +494,7 @@ def get_monthly_finance(
     """Month vs previous month: money, billing, residents, occupancy, deposits, plus a 3-12 month trend."""
     from datetime import datetime as _dt
 
-    from app.services.finance_service import finance_report, scope_for
+    from app.services.finance_service import finance_report, scope_for_user
     from app.services.meal_service import tz
 
     try:
@@ -502,7 +503,7 @@ def get_monthly_finance(
         raise BadRequestError("month must be a real month, like 2026-11.")
     if property_id:
         verify_property_access(property_id, current_user, db)
-    data = finance_report(db, scope_for(db, current_user.company_id, property_id), m, months_of_trend=months)
+    data = finance_report(db, scope_for_user(db, current_user, property_id), m, months_of_trend=months)
     return APIResponse(success=True, message="Monthly finance.", data=data)
 
 

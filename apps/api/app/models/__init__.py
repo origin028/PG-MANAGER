@@ -27,6 +27,7 @@ from app.models.announcement import Announcement
 from app.models.deposit_ledger import DepositLedgerEntry
 from app.models.attendance import AttendanceLog
 from app.models.meal_serving import MealServing
+from app.models.license_activation import LicenseActivation
 
 __all__ = [
     "Base",
@@ -58,4 +59,5 @@ __all__ = [
     "PendingResidentRegistration",
     "FoodMenu",
     "ResidentPreference",
+    "LicenseActivation",
 ]

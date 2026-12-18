@@ -19,6 +19,8 @@ from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.lead import LeadConvertRequest, LeadConvertResponse, LeadCreate, LeadRead, LeadUpdate
 from app.services.audit_service import record_audit_log
+from app.services.bed_allocation_service import claim_bed, usable_room
+from app.services.deposit_service import DepositService
 from app.services.otp_service import normalize_phone
 
 router = APIRouter()
@@ -306,6 +308,39 @@ def delete_lead(
     )
 
 
+ACCOUNT_IN_USE = (
+    "This phone number or email already belongs to another account, so this lead cannot be converted with it. "
+    "Check the lead's phone and email, or find the person under Residents."
+)
+
+
+def _account_for_lead(db: Session, phone: str, email: Optional[str], company_id: uuid.UUID) -> Optional[User]:
+    """The account a converted lead should use, or None to create one.
+
+    A lead's phone and email are typed in by staff and prove nothing, so an existing account is used only when it is
+    clearly this person's own unused login: a live resident account of this company, with no resident record yet.
+    """
+    match = User.phone == phone
+    if email:
+        match = sa.or_(match, sa.func.lower(User.email) == email)
+    users = db.scalars(sa.select(User).where(match)).all()
+    if not users:
+        return None
+    user = users[0]
+    if (
+        len(users) > 1
+        or user.phone != phone
+        or user.company_id != company_id
+        or not user.role
+        or user.role.name != "RESIDENT"
+        or not user.is_active
+        or user.approval_status != "APPROVED"
+        or db.scalar(sa.select(Resident.id).where(Resident.user_id == user.id))
+    ):
+        raise ConflictError(ACCOUNT_IN_USE)
+    return user
+
+
 @router.post("/{lead_id}/convert", response_model=APIResponse[LeadConvertResponse], status_code=status.HTTP_200_OK)
 def convert_lead(
     lead_id: uuid.UUID,
@@ -317,7 +352,9 @@ def convert_lead(
     Converts a sales lead into an onboarded resident.
     Creates user and resident records, optionally assigns room/bed, and marks lead as CONVERTED.
     """
-    lead = db.get(Lead, lead_id)
+    lead = db.scalar(
+        sa.select(Lead).where(Lead.id == lead_id).with_for_update().execution_options(populate_existing=True)
+    )
     if not lead:
         raise NotFoundError("Lead not found.")
 
@@ -329,8 +366,7 @@ def convert_lead(
     clean_phone = normalize_phone(lead.phone)
     clean_email = lead.email.strip().lower() if lead.email else None
 
-    # Check if user already exists
-    user = db.scalar(sa.select(User).where(User.phone == clean_phone))
+    user = _account_for_lead(db, clean_phone, clean_email, current_user.company_id)
     if not user:
         resident_role = db.scalar(sa.select(Role).where(Role.name == "RESIDENT"))
         if not resident_role:
@@ -351,37 +387,36 @@ def convert_lead(
             approval_status="APPROVED",
         )
         db.add(user)
-        db.flush()
+        try:
+            db.flush()
+        except sa.exc.IntegrityError as exc:  # someone registered the same phone or email a moment ago
+            db.rollback()
+            raise ConflictError(ACCOUNT_IN_USE) from exc
 
-    # Check if resident profile already exists for this user
-    resident = db.scalar(sa.select(Resident).where(Resident.user_id == user.id))
-    if not resident:
-        req_rent = payload.monthly_rent if payload and payload.monthly_rent is not None else 6000.0
-        req_deposit = payload.security_deposit if payload and payload.security_deposit is not None else 6000.0
-        check_in = payload.check_in_date.date() if payload and payload.check_in_date else date.today()
+    req_rent = payload.monthly_rent if payload and payload.monthly_rent is not None else 6000.0
+    req_deposit = payload.security_deposit if payload and payload.security_deposit is not None else 6000.0
+    check_in = payload.check_in_date.date() if payload and payload.check_in_date else date.today()
 
-        room_id = payload.room_id if payload else None
-        bed_id = payload.bed_id if payload else None
+    room_id = payload.room_id if payload else None
+    bed_id = payload.bed_id if payload else None
+    if bed_id:
+        room_id = claim_bed(db, bed_id, lead.property_id, room_id=room_id).room_id
+    elif room_id:
+        usable_room(db, room_id, lead.property_id)
 
-        if bed_id:
-            bed = db.scalar(sa.select(Bed).where(Bed.id == bed_id).with_for_update())
-            if bed and bed.status == "AVAILABLE":
-                bed.status = "OCCUPIED"
-                room_id = bed.room_id
-
-        resident = Resident(
-            property_id=lead.property_id,
-            room_id=room_id,
-            bed_id=bed_id,
-            user_id=user.id,
-            check_in_date=check_in,
-            monthly_rent=req_rent,
-            security_deposit=req_deposit,
-            kyc_status="VERIFIED",
-            status="ACTIVE",
-        )
-        db.add(resident)
-        db.flush()
+    resident = Resident(
+        property_id=lead.property_id,
+        room_id=room_id,
+        bed_id=bed_id,
+        user_id=user.id,
+        check_in_date=check_in,
+        monthly_rent=req_rent,
+        kyc_status="VERIFIED",
+        status="ACTIVE",
+    )
+    DepositService(db).set_agreed(resident, req_deposit)
+    db.add(resident)
+    db.flush()
 
     # Update lead status
     lead.status = "CONVERTED"
