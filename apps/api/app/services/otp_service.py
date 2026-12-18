@@ -24,6 +24,7 @@ from app.integrations.sms import get_sms_provider
 from app.models.otp_verification import OTPVerification
 from app.models.user import User
 from app.services.email_service import EmailService
+from app.services.phone_claim_service import holders, is_provisional
 
 
 def normalize_phone(phone: str) -> str:
@@ -68,42 +69,8 @@ class OTPService:
         norm_phone = normalize_phone(phone)
         norm_email = email.strip().lower()
 
-        if not re.match(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$", norm_email):
-            raise BadRequestError("Invalid email address format.")
-
-        # Prevent duplicate registration with existing active verified account
-        existing_user = self.db.scalar(
-            sa.select(User).where(
-                sa.or_(
-                    User.phone == norm_phone,
-                    sa.func.lower(User.email) == norm_email,
-                )
-            )
-        )
-        if existing_user:
-            if existing_user.phone == norm_phone:
-                raise ConflictError("This mobile number is already registered. Please log in instead.")
-            else:
-                raise ConflictError("This email address is already registered.")
-
+        self.check_registration_allowed(norm_phone, norm_email)
         now = datetime.now(timezone.utc)
-
-        # Enforce cooldown rate-limiting between requests
-        recent_otp = self.db.scalar(
-            sa.select(OTPVerification)
-            .where(
-                OTPVerification.phone == norm_phone,
-                OTPVerification.purpose == "RESIDENT_REGISTRATION",
-                OTPVerification.created_at >= now - timedelta(seconds=self.COOLDOWN_SECONDS),
-            )
-            .order_by(OTPVerification.created_at.desc())
-        )
-        if recent_otp:
-            time_passed = (now - recent_otp.created_at.replace(tzinfo=timezone.utc)).total_seconds()
-            retry_after = max(1, int(self.COOLDOWN_SECONDS - time_passed))
-            raise TooManyRequestsError(
-                f"Please wait {retry_after} seconds before requesting a new OTP."
-            )
 
         # Generate 6-digit secure OTP & cryptographic salt
         raw_otp = str(secrets.randbelow(900000) + 100000)
@@ -123,7 +90,7 @@ class OTPService:
             is_verified=False,
         )
 
-        # Dispatch OTP strictly via email BEFORE saving to database
+        # Dispatch OTP strictly via email
         provider = get_email_provider()
         clean_env = getattr(settings, "ENVIRONMENT", "").strip().lower()
         if getattr(provider, "is_mock", False) and clean_env == "production":
@@ -136,6 +103,12 @@ class OTPService:
                 "Please configure EMAIL_PROVIDER=SMTP and SMTP credentials in the deployment environment."
             )
 
+        # Reserve the send first, so parallel requests cannot all pass the caps. A failed send gives
+        # the slot back and leaves no unusable code behind.
+        self._lock_registration_sends()
+        self._check_registration_email_caps(norm_email, now)
+        self.db.add(otp_record)
+        self.db.commit()
         try:
             self.email_service.send_registration_otp(
                 to_email=norm_email,
@@ -144,20 +117,22 @@ class OTPService:
             )
         except Exception:
             self.db.rollback()
+            self.db.delete(otp_record)
+            self.db.commit()
             raise
 
-        # Invalidate prior active unverified registration OTPs for this phone
+        # Invalidate this applicant's earlier codes (never those sent to somebody else's email)
         self.db.execute(
             sa.update(OTPVerification)
             .where(
                 OTPVerification.phone == norm_phone,
+                OTPVerification.email == norm_email,
                 OTPVerification.purpose == "RESIDENT_REGISTRATION",
                 OTPVerification.is_verified == False,
+                OTPVerification.id != otp_record.id,
             )
             .values(is_verified=True)
         )
-
-        self.db.add(otp_record)
         self.db.commit()
 
         provider = get_email_provider()
@@ -169,12 +144,112 @@ class OTPService:
             "is_mock": getattr(provider, "is_mock", False),
         }
 
+    def check_registration_allowed(self, norm_phone: str, norm_email: str) -> None:
+        """Cheap checks to run before any file is stored or email is sent."""
+        if not re.match(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$", norm_email):
+            raise BadRequestError("Invalid email address format.")
+        for user in holders(self.db, norm_phone, norm_email):
+            if is_provisional(user):
+                continue
+            if user.phone == norm_phone:
+                raise ConflictError("This mobile number is already registered. Please log in instead.")
+            raise ConflictError("This email address is already registered.")
+        self._check_registration_email_caps(norm_email, datetime.now(timezone.utc))
+
+    def _lock_registration_sends(self) -> None:
+        """One sign-up email is counted at a time (until commit), across every API process."""
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(sa.text("SELECT pg_advisory_xact_lock(7205201)"))
+
+    def _check_registration_email_caps(self, norm_email: str, now: datetime) -> None:
+        """Limits sign-up codes per inbox and overall. Counted in the database: no memory growth,
+        and restarts do not reset it. The overall cap keeps mail quota for logins and resets."""
+        sent = sa.select(OTPVerification.created_at).where(
+            OTPVerification.purpose == "RESIDENT_REGISTRATION", OTPVerification.email.is_not(None))
+
+        # name+anything@ is the same inbox, and Gmail also ignores dots.
+        local, domain = norm_email.split("@", 1)
+        local, address = local.split("+", 1)[0], OTPVerification.email
+        if domain in ("gmail.com", "googlemail.com"):
+            local, domain = local.replace(".", ""), domain.replace(".", "")
+            address = sa.func.replace(address, ".", "")
+        same_inbox = sent.where(sa.or_(
+            address == f"{local}@{domain}",
+            sa.and_(address.startswith(f"{local}+", autoescape=True), address.endswith(f"@{domain}", autoescape=True)),
+        ))
+
+        latest = self.db.scalar(same_inbox.where(
+            OTPVerification.created_at >= now - timedelta(seconds=self.COOLDOWN_SECONDS)
+        ).order_by(OTPVerification.created_at.desc()).limit(1))
+        if latest:
+            elapsed = (now - (latest if latest.tzinfo else latest.replace(tzinfo=timezone.utc))).total_seconds()
+            retry_after = max(1, int(self.COOLDOWN_SECONDS - elapsed))
+            raise TooManyRequestsError(f"Please wait {retry_after} seconds before requesting a new OTP.")
+
+        def count(query, hours: int) -> int:
+            recent = query.where(OTPVerification.created_at >= now - timedelta(hours=hours)).subquery()
+            return self.db.scalar(sa.select(sa.func.count()).select_from(recent)) or 0
+
+        if (count(same_inbox, 1) >= settings.SIGNUP_EMAILS_PER_INBOX_HOURLY
+                or count(same_inbox, 24) >= settings.SIGNUP_EMAILS_PER_INBOX_DAILY):
+            raise TooManyRequestsError("Too many codes were sent to this email address. Please try again later.")
+        if count(sent, 1) >= settings.SIGNUP_EMAILS_HOURLY or count(sent, 24) >= settings.SIGNUP_EMAILS_DAILY:
+            logger.error("[OTPService] The overall sign-up email limit was reached; new sign-ups are paused.")
+            raise TooManyRequestsError("Too many sign-ups right now. Please try again in an hour.")
+
     def verify_registration_otp(self, phone: str, otp: str, consume: bool = True) -> bool:
-        """
-        Validates registration OTP against secure salted hash in constant time.
-        Enforces maximum attempt thresholds and single-use invalidation.
-        """
-        return self._verify_otp(phone=phone, otp=otp, purpose="RESIDENT_REGISTRATION", consume=consume)
+        """Legacy phone-only sign-up: accepts only a code sent to the phone, never one that was emailed
+        (an emailed code proves nothing about the phone or email given to the legacy route)."""
+        self._match_registration_otp(phone, otp, OTPVerification.email.is_(None), consume)
+        return True
+
+    def verify_registration_email_otp(self, phone: str, otp: str, email: Optional[str] = None) -> str:
+        """Consumes an emailed sign-up code and returns the email address it was sent to.
+
+        Several people may have a sign-up waiting for the same phone; the code itself tells whose it
+        is. Passing the email limits the check, and the attempt counter, to that person's code."""
+        owner = OTPVerification.email == email.strip().lower() if email else OTPVerification.email.is_not(None)
+        return self._match_registration_otp(phone, otp, owner, consume=True).email
+
+    def _match_registration_otp(self, phone: str, otp: str, owner, consume: bool) -> OTPVerification:
+        now = datetime.now(timezone.utc)
+        records = self.db.scalars(
+            sa.select(OTPVerification)
+            .where(
+                OTPVerification.phone == normalize_phone(phone),
+                OTPVerification.purpose == "RESIDENT_REGISTRATION",
+                OTPVerification.is_verified == False,  # noqa: E712
+                owner,
+            )
+            .order_by(OTPVerification.created_at.desc())
+            .with_for_update()
+        ).all()
+        if not records:
+            raise BadRequestError("OTP has expired or does not exist. Please request a new verification code.")
+        live = [r for r in records
+                if (r.expires_at if r.expires_at.tzinfo else r.expires_at.replace(tzinfo=timezone.utc)) >= now]
+        if not live:
+            raise BadRequestError("OTP has expired. Please request a new verification code.")
+        usable = [r for r in live if r.attempts < r.max_attempts]
+        if not usable:
+            raise BadRequestError("Maximum verification attempts exceeded. Please request a new verification code.")
+
+        code = otp.strip()
+        match = next((r for r in usable if hmac.compare_digest(hash_otp(r.salt, code), r.otp_hash)), None)
+        if match is None and bool(getattr(settings, "DEBUG", False)) and code == "123456":  # same rule as _verify_otp
+            match = usable[0]
+        if match is None:
+            for r in usable:
+                r.attempts += 1
+            remaining = max(r.max_attempts - r.attempts for r in usable)
+            self.db.commit()
+            if remaining <= 0:
+                raise BadRequestError("Maximum verification attempts exceeded. This OTP has been invalidated.")
+            raise BadRequestError(f"Invalid verification code. {remaining} attempt(s) remaining.")
+        if consume:
+            match.is_verified = True
+            self.db.commit()
+        return match
 
     def request_login_otp(self, phone: str) -> Dict[str, any]:
         """

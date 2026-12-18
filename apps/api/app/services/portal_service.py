@@ -102,7 +102,11 @@ def days_left(resident: Resident, now: Optional[datetime] = None) -> Optional[in
 
 
 def kyc_submitted(resident: Resident) -> bool:
-    return bool(resident.resident_selfie_path and (resident.passport_path or (resident.aadhaar_front_path and resident.pan_card_path)))
+    """Only names issued by our own upload count; older sign-ups could store any text here."""
+    from app.services.file_service import is_stored_key as ok
+
+    return ok(resident.resident_selfie_path) and (
+        ok(resident.passport_path) or (ok(resident.aadhaar_front_path) and ok(resident.pan_card_path)))
 
 
 def state(resident: Resident, now: Optional[datetime] = None) -> dict:

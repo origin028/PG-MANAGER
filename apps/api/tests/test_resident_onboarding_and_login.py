@@ -290,8 +290,9 @@ def test_05_successful_registration_otp_verification(client: TestClient, seed_da
         assert resident is not None
         assert resident.status == "PENDING_APPROVAL"
         assert resident.emergency_contact == "Father - Mohan Verma - 9876543214"
-        assert resident.verification_method == "PASSPORT"
-        assert resident.passport_path == "uploads/kyc/dummy_passport.pdf"
+        # Paths sent as text are not documents: nothing was uploaded, so nothing is on file.
+        assert resident.verification_method is None
+        assert resident.passport_path is None and resident.resident_selfie_path is None
 
         # Staged pending record must be deleted
         pending = db.scalar(sa.select(PendingResidentRegistration).where(PendingResidentRegistration.phone == phone))

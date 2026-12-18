@@ -147,6 +147,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
+    # Sign-up code emails: per inbox, and for everyone together (protects the mail provider's quota).
+    SIGNUP_EMAILS_PER_INBOX_HOURLY: int = 5
+    SIGNUP_EMAILS_PER_INBOX_DAILY: int = 10
+    SIGNUP_EMAILS_HOURLY: int = 60
+    SIGNUP_EMAILS_DAILY: int = 200
 
     # ---- Business rules ----------------------------------------------------
     DEPOSIT_REFUND_PERCENT: int = 50

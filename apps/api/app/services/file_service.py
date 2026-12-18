@@ -1,9 +1,10 @@
+import asyncio
 import inspect
 import os
 import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 
 from app.core.crypto import decrypt_bytes, encrypt_bytes
 from app.core.exceptions import BadRequestError
@@ -15,6 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 UPLOAD_DIR = BASE_DIR / "uploads" / "kyc"
 # Keys look like uploads/kyc/<32 hex>.<ext>.enc (older demo files may lack .enc).
 STORED_KEY = re.compile(r"uploads/kyc/[0-9a-f]{32}\.(jpg|jpeg|png|pdf)(\.enc)?")
+
+
+def is_stored_key(key: Optional[str]) -> bool:
+    """True only for names this service generated."""
+    return bool(STORED_KEY.fullmatch((key or "").strip().lstrip("/\\")))
 
 
 def sanitize_filename(filename: str) -> str:
@@ -46,7 +52,8 @@ class FileService:
         return UPLOAD_DIR
 
     @classmethod
-    def _validate_and_store(cls, content: bytes, orig_name: str, field_name: str) -> str:
+    def _validate(cls, content: bytes, orig_name: str, field_name: str) -> str:
+        """Checks extension, size and content. Returns the extension."""
         ext = os.path.splitext(orig_name)[1].lower()
         if ext not in ALLOWED_EXTENSIONS:
             raise BadRequestError(
@@ -56,7 +63,7 @@ class FileService:
             raise BadRequestError(f"Uploaded file for '{field_name}' is empty.")
         if len(content) > MAX_FILE_SIZE:
             raise BadRequestError(
-                f"File '{orig_name}' ({len(content)} bytes) exceeds the 5MB size limit for '{field_name}'."
+                f"File '{orig_name}' exceeds the 5MB size limit for '{field_name}'."
             )
         detected = sniff_mime(content)
         if detected is None:
@@ -65,10 +72,29 @@ class FileService:
         if ext not in allowed_exts:
             raise BadRequestError(f"File content does not match its extension for '{field_name}'.")
 
-        # Random name only: user-supplied names never reach storage.
-        key = f"uploads/kyc/{uuid.uuid4().hex}{ext}.enc"
+        return ext
+
+    @staticmethod
+    def new_key(ext: str) -> str:
+        """Random name only: user-supplied names never reach storage."""
+        return f"uploads/kyc/{uuid.uuid4().hex}{ext}.enc"
+
+    @classmethod
+    def save(cls, key: str, content: bytes) -> None:
         cls._put(key, encrypt_bytes(content))
+
+    @classmethod
+    def _validate_and_store(cls, content: bytes, orig_name: str, field_name: str) -> str:
+        key = cls.new_key(cls._validate(content, orig_name, field_name))
+        cls.save(key, content)
         return key
+
+    @classmethod
+    def read_upload(cls, upload: Any, field_name: str) -> Tuple[bytes, str]:
+        """Reads and checks one multipart file without storing it: (content, extension).
+        Blocking, so call it from a sync route. Never reads more than the size limit."""
+        content = upload.file.read(MAX_FILE_SIZE + 1)
+        return content, cls._validate(content, upload.filename or f"{field_name}.jpg", field_name)
 
     @classmethod
     async def validate_and_save_upload(
@@ -83,12 +109,12 @@ class FileService:
 
         if hasattr(upload, "read") and hasattr(upload, "filename"):
             orig_name = upload.filename or f"{field_name}.jpg"
-            raw = upload.read()
+            raw = upload.read(MAX_FILE_SIZE + 1)
             content = await raw if inspect.iscoroutine(raw) else raw
-            return cls._validate_and_store(content, orig_name, field_name)
+            return await asyncio.to_thread(cls._validate_and_store, content, orig_name, field_name)
 
         if isinstance(upload, bytes):
-            return cls._validate_and_store(upload, filename or f"{field_name}.jpg", field_name)
+            return await asyncio.to_thread(cls._validate_and_store, upload, filename or f"{field_name}.jpg", field_name)
 
         raise BadRequestError(f"Unsupported upload type for '{field_name}'.")
 
@@ -112,6 +138,33 @@ class FileService:
         else:
             cls.ensure_upload_dir()
             (BASE_DIR / key).write_bytes(data)
+
+    @classmethod
+    def exists(cls, key: Optional[str]) -> bool:
+        from app.core.config import settings
+
+        if not is_stored_key(key):
+            return False
+        clean = key.strip().lstrip("/\\")
+        if settings.STORAGE_BACKEND.lower() == "gcs":
+            return cls._gcs_bucket().blob(clean).exists()
+        return (BASE_DIR / clean).is_file()
+
+    @classmethod
+    def delete(cls, key: str) -> None:
+        """Removes a stored file for good; already gone is fine. Callers must know nothing uses it
+        (see upload_service). Refuses any name this service did not generate."""
+        from app.core.config import settings
+
+        if not is_stored_key(key):
+            raise ValueError("Not a stored file key.")
+        clean = key.strip().lstrip("/\\")
+        if settings.STORAGE_BACKEND.lower() == "gcs":
+            blob = cls._gcs_bucket().blob(clean)
+            if blob.exists():
+                blob.delete()
+        else:
+            (BASE_DIR / clean).unlink(missing_ok=True)
 
     @classmethod
     def load(cls, key: Optional[str]) -> Tuple[bytes, str]:

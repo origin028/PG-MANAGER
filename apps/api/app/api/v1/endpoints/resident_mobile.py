@@ -241,17 +241,19 @@ def list_resident_complaints(
     status_code=status.HTTP_200_OK,
     summary="Upload Complaint Photo Attachment",
 )
-async def upload_complaint_photo(
+def upload_complaint_photo(
     photo: UploadFile = File(..., description="Photo attachment (JPG, PNG, max 5MB)"),
     active_resident: Resident = Depends(get_current_active_resident),
+    db: Session = Depends(get_db),
 ):
     """
     Uploads and validates a photo attachment for a complaint.
     Enforces 5MB limit, allowed extensions (.jpg, .jpeg, .png), and safe UUID filename.
     """
-    from app.services.file_service import FileService
+    from app.services import upload_service
 
-    photo_path = await FileService.validate_and_save_upload(photo, "complaint_photo")
+    photo_path = upload_service.store(
+        db, {"complaint_photo": photo}, upload_service.COMPLAINT_PHOTO, active_resident.user_id)["complaint_photo"]
     return APIResponse(
         success=True,
         message="Complaint photo uploaded successfully.",
@@ -482,22 +484,26 @@ def my_kyc(current_user: User = Depends(get_current_user), db: Session = Depends
     })
 
 
+async def _kyc_form(request: Request, current_user: User = Depends(get_current_user)):
+    """Signs in first, then reads the form. The route itself blocks, so it is a plain ``def``."""
+    return await request.form(max_files=5, max_fields=50)
+
+
 @router.post("/kyc", status_code=status.HTTP_200_OK, summary="Submit my details and ID documents")
-async def submit_my_kyc(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def submit_my_kyc(form=Depends(_kyc_form), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Multipart form: personal + address fields, verification_method ('Aadhaar + PAN' | 'Passport Only') and the photos.
     Files are checked by content, encrypted and stored exactly like at sign-up. The owner then verifies or rejects."""
     import re
     from datetime import date as _date
 
     from app.core.exceptions import ConflictError
-    from app.services.audit_service import record_audit_log
+    from app.services import upload_service
     from app.services.file_service import FileService
     from app.services.otp_service import normalize_phone
 
     r = _own_resident(current_user, db)
     if r.kyc_status == "VERIFIED":
         raise ConflictError("Your KYC is already verified.")
-    form = await request.form()
     g = lambda k: (str(form.get(k) or "")).strip()  # noqa: E731
     required = ["date_of_birth", "gender", "occupation", "emergency_contact_name", "emergency_contact_phone",
                 "house_flat_no", "street", "city", "state", "pincode", "verification_method"]
@@ -516,13 +522,42 @@ async def submit_my_kyc(request: Request, current_user: User = Depends(get_curre
     files = {k: form.get(k) for k in names}
     present = {k: hasattr(v, "filename") and bool(v.filename) for k, v in files.items()}
     method = FileService.validate_kyc_method_and_files(g("verification_method"), present)
-    saved = {k: await FileService.validate_and_save_upload(files[k], k) for k in names if present[k]}
+    emergency_phone = normalize_phone(g("emergency_contact_phone"))
+    user_id = current_user.id
+    saved = upload_service.store(db, {k: files[k] for k in names if present[k]}, upload_service.KYC, user_id)
 
+    try:
+        replaced = _save_kyc(db, r, current_user, g, dob, emergency_phone, method, saved)
+    except Exception:
+        db.rollback()
+        upload_service.discard(db, saved.values())
+        raise
+    upload_service.discard(db, replaced)
+    from app.models.property import Property
+    from app.services.alert_service import notify_home
+
+    prop = db.get(Property, r.property_id)
+    notify_home(db, r.property_id, "KYC_SUBMITTED", f"KYC to check: {r.full_name}",
+                f"{r.full_name} sent their details and ID photos at {prop.name if prop else 'your PG'}.", f"/manage/resident/{r.id}")
+    return APIResponse(success=True, message="Thanks! Your details were sent to the PG for verification.",
+                       data={"kyc_status": r.kyc_status})
+
+
+def _save_kyc(db: Session, r: Resident, current_user: User, g, dob, emergency_phone: str, method: str, saved: dict) -> list:
+    """Saves the submission and returns the files it replaced."""
+    from app.core.exceptions import ConflictError
+    from app.services.audit_service import record_audit_log
+    from app.services.upload_service import KYC_PATH_FIELDS
+
+    db.refresh(r, with_for_update=True)
+    if r.kyc_status == "VERIFIED":  # the owner verified it while these files were uploading
+        raise ConflictError("Your KYC is already verified.")
+    replaced = [getattr(r, f) for f in KYC_PATH_FIELDS]
     r.date_of_birth = dob
     r.gender = g("gender")
     r.occupation = g("occupation")
     r.emergency_contact_name = g("emergency_contact_name")
-    r.emergency_contact_phone = normalize_phone(g("emergency_contact_phone"))
+    r.emergency_contact_phone = emergency_phone
     for k in ("house_flat_no", "street", "city", "state", "pincode"):
         setattr(r, k, g(k))
     r.landmark = g("landmark") or None
@@ -538,14 +573,7 @@ async def submit_my_kyc(request: Request, current_user: User = Depends(get_curre
                      user_email=current_user.email, user_role="RESIDENT", property_id=r.property_id, resource_id=str(r.id),
                      details={"method": method})
     db.commit()
-    from app.models.property import Property
-    from app.services.alert_service import notify_home
-
-    prop = db.get(Property, r.property_id)
-    notify_home(db, r.property_id, "KYC_SUBMITTED", f"KYC to check: {r.full_name}",
-                f"{r.full_name} sent their details and ID photos at {prop.name if prop else 'your PG'}.", f"/manage/resident/{r.id}")
-    return APIResponse(success=True, message="Thanks! Your details were sent to the PG for verification.",
-                       data={"kyc_status": r.kyc_status})
+    return replaced
 
 
 # ---------------------------------------------------------------------------
