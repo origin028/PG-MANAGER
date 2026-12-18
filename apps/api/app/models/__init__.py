@@ -25,7 +25,7 @@ from app.models.food_menu import FoodMenu
 from app.models.resident_preference import ResidentPreference
 from app.models.announcement import Announcement
 from app.models.deposit_ledger import DepositLedgerEntry
-from app.models.attendance import AttendanceLog
+from app.models.attendance import AttendanceDeviceKey, AttendanceLog
 from app.models.meal_serving import MealServing
 
 __all__ = [
