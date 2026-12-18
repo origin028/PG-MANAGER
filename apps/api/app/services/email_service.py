@@ -1,5 +1,17 @@
+import re
+import unicodedata
 from typing import Optional
-from app.integrations.email import EmailProvider, get_email_provider
+from app.integrations.email import EmailProvider, get_email_provider, html_text
+
+
+def _greeting_name(name: Optional[str]) -> str:
+    """The name to greet an UNPROVEN address with. Mail apps turn bare domains into links even in
+    plain text, so anything that is not simply a person's name is left out."""
+    clean = " ".join((name or "").split())
+    is_name = all(c in " .'’()-" or unicodedata.category(c)[0] in "LM" for c in clean)
+    if len(clean) > 60 or not is_name or re.search(r"[^\s.]{2,}\.[^\s.]", clean):
+        return ""
+    return clean
 
 
 class EmailService:
@@ -16,7 +28,12 @@ class EmailService:
         footer_note: str,
         validity: str = "Valid for 10 minutes only",
     ) -> str:
-        """Renders responsive branded HTML email template for SMART GROUP PG'S OTP delivery."""
+        """Renders responsive branded HTML email template for SMART GROUP PG'S OTP delivery.
+
+        Arguments are plain text; everything is escaped here, so callers must not escape."""
+        title, greeting, purpose_desc, otp, security_warning, footer_note, validity = (
+            html_text(v) for v in (title, greeting, purpose_desc, otp, security_warning, footer_note, validity)
+        )
         # The code box and the warning only appear when there is a code / warning (plain notices have neither).
         code_box = f"""              <div style="background-color: #f8fafc; border: 2px dashed #93c5fd; border-radius: 8px; padding: 24px 16px; text-align: center; margin: 0 0 24px 0;">
                 <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #64748b; margin-bottom: 8px; font-weight: 600;">Your Verification Code</div>
@@ -76,6 +93,7 @@ class EmailService:
         full_name: Optional[str] = None,
     ) -> bool:
         """Dispatches 6-digit registration verification OTP via email."""
+        full_name = _greeting_name(full_name)
         name_greeting = f"Hello {full_name}," if full_name else "Hello,"
         title = "Resident Registration Verification Code"
         subject = "SMART GROUP PG'S — Resident Registration Verification Code"

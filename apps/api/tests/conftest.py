@@ -6,7 +6,7 @@ os.environ.setdefault("DEBUG", "false")
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/pg_management_test")
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 # Test-only owner registration key (the app ships with NO default key).
-os.environ.setdefault("ADMIN_REGISTRATION_SUPER_KEY", "ORG-240-X7K9-PQ82")
+os.environ.setdefault("ADMIN_REGISTRATION_SUPER_KEY", "TEST-ONLY-FAKE-OWNER-KEY")
 
 import pytest
 from fastapi.testclient import TestClient

@@ -8,7 +8,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.exceptions import PGException
-from app.core.http import RequestContextMiddleware
+from app.core.http import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.core.logging import logger, setup_logging
 from app.schemas.common import ErrorDetail, ErrorResponse
 
@@ -62,6 +62,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Innermost, so a 413 still carries CORS headers, a request id and a log line.
+app.add_middleware(BodySizeLimitMiddleware)
 # Explicit allow-list only. Never reflect arbitrary origins.
 app.add_middleware(
     CORSMiddleware,

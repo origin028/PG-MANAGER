@@ -1,4 +1,5 @@
 import abc
+import html
 import re
 import smtplib
 import ssl
@@ -24,6 +25,24 @@ def mask_email(email: str) -> str:
     else:
         masked_user = user_part[0] + "*" * (len(user_part) - 2) + user_part[-1]
     return f"{masked_user}@{domain}"
+
+
+def header_text(value: object) -> str:
+    """One safe header line: CR/LF and other control characters (header injection) become spaces."""
+    return re.sub(r"[\x00-\x1f\x7f\u0085\u2028\u2029]+", " ", str(value or "")).strip()
+
+
+def html_text(value: object) -> str:
+    """Plain text made safe to place in HTML text or a quoted attribute."""
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def recipient_address(value: str) -> str:
+    """Exactly one recipient: rejects lists and control characters that could add more."""
+    address = (value or "").strip()
+    if not address or re.search(r"[\x00-\x20\x7f,;<>]", address):
+        raise BadRequestError("Invalid email address format.")
+    return address
 
 
 class EmailProvider(abc.ABC):
@@ -59,7 +78,8 @@ class DevMockEmailProvider(EmailProvider):
         body_html: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> bool:
-        normalized_email = to_email.strip().lower()
+        subject = header_text(subject)
+        normalized_email = recipient_address(to_email).lower()
         self._last_sent_emails[normalized_email] = {
             "to": normalized_email,
             "subject": subject,
@@ -134,6 +154,8 @@ class SMTPEmailProvider(EmailProvider):
         body_html: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> bool:
+        to_email, subject = recipient_address(to_email), header_text(subject)
+        reply_to = header_text(reply_to) if reply_to is not None else None
         masked = mask_email(to_email)
         if not self.host or self.host == "localhost":
             logger.error("[SMTP] SMTP_HOST is not configured.")
@@ -207,6 +229,8 @@ class ResendEmailProvider(EmailProvider):
         body_html: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> bool:
+        to_email, subject = recipient_address(to_email), header_text(subject)
+        reply_to = header_text(reply_to) if reply_to is not None else None
         masked = mask_email(to_email)
         if not self.api_key:
             logger.error("[Resend] RESEND_API_KEY is not configured.")
@@ -266,6 +290,8 @@ class MailjetEmailProvider(EmailProvider):
         body_html: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> bool:
+        to_email, subject = recipient_address(to_email), header_text(subject)
+        reply_to = header_text(reply_to) if reply_to is not None else None
         masked = mask_email(to_email)
         if not self.api_key or not self.secret_key:
             logger.error("[Mailjet] MAILJET_API_KEY/MAILJET_SECRET_KEY are not configured.")
@@ -321,6 +347,8 @@ class BrevoEmailProvider(EmailProvider):
         body_html: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> bool:
+        to_email, subject = recipient_address(to_email), header_text(subject)
+        reply_to = header_text(reply_to) if reply_to is not None else None
         masked = mask_email(to_email)
         if not self.api_key:
             logger.error("[Brevo] BREVO_API_KEY is not configured.")
@@ -376,11 +404,16 @@ def get_email_provider() -> EmailProvider:
 
 def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Optional[tuple] = None) -> str:
     """A clean, email-client-safe HTML template branded with the PG's name. `lines` are rendered
-    as paragraphs in order; `cta` is an optional (label, url) button."""
-    body_parts = "".join(f'<p style="margin:0 0 16px;color:#3a3a3a;font-size:15px;line-height:1.6;">{line}</p>' for line in lines)
+    as paragraphs in order; `cta` is an optional (label, url) button.
+
+    Every value is plain text and is escaped here, so callers must not escape. The one exception is
+    the attribute-free pair <b>...</b> in `lines`, which is kept as bold."""
+    heading, pg_name = html_text(heading), html_text(pg_name)
+    safe_lines = [re.sub(r"&lt;b&gt;(.*?)&lt;/b&gt;", r"<b>\1</b>", html_text(line), flags=re.S) for line in lines]
+    body_parts = "".join(f'<p style="margin:0 0 16px;color:#3a3a3a;font-size:15px;line-height:1.6;">{line}</p>' for line in safe_lines)
     cta_html = ""
-    if cta:
-        label, url = cta
+    if cta and re.match(r"https?://", str(cta[1]), re.I):  # never javascript:, data:, ...
+        label, url = html_text(cta[0]), html_text(cta[1])
         cta_html = (
             f'<p style="margin:28px 0 0;"><a href="{url}" '
             f'style="background:#141414;color:#ffffff;text-decoration:none;padding:12px 24px;'

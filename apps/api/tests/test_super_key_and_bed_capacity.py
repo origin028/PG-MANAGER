@@ -15,8 +15,8 @@ from app.models.user import User
 from app.models.role import Role
 from app.services.bed_capacity_service import BedCapacityService
 
-SUPER_KEY = "ORG-240-X7K9-PQ82"
-SUPER_KEY_HASH = "4a9cf98caf4de59247a8cad40229adaf500b9ef1aaedca7cad460b002fef649f"
+SUPER_KEY = "TEST-ONLY-FAKE-OWNER-KEY"
+SUPER_KEY_HASH = hashlib.sha256(SUPER_KEY.encode("utf-8")).hexdigest()
 EXPECTED_CAPACITY_ERROR = "Your organization has reached its maximum bed capacity of 250. Please contact Origin for assistance."
 
 
@@ -175,10 +175,9 @@ def test_06_super_key_cannot_be_edited_or_regenerated(client: TestClient):
 
 
 def test_07_restarting_application_does_not_change_key():
-    """Test 7: The Super Key is deterministically loaded from config and contains 250."""
+    """Test 7: The Super Key is deterministically loaded from config."""
     from app.core.config import Settings
     s = Settings()
-    assert "240" in s.ADMIN_REGISTRATION_SUPER_KEY
     assert s.ADMIN_REGISTRATION_SUPER_KEY == SUPER_KEY
     # Verify hash integrity
     computed_hash = hashlib.sha256(s.ADMIN_REGISTRATION_SUPER_KEY.encode("utf-8")).hexdigest()
