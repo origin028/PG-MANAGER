@@ -2,6 +2,7 @@ import hashlib
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
+import sqlalchemy as sa
 from sqlalchemy.orm import Session
 import jwt
 
@@ -29,6 +30,11 @@ _DUMMY_HASH = get_password_hash("not-a-real-password")
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def revoke_all_sessions(db: Session, user_id: uuid.UUID) -> None:
+    """Signs the user out everywhere. The caller commits."""
+    db.execute(sa.update(RefreshToken).where(RefreshToken.user_id == user_id).values(is_revoked=True))
 
 
 class AuthService:
