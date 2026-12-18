@@ -3,6 +3,7 @@ from typing import List, Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.dependencies import assigned_property_ids
 from app.models.property import Company, Property
 from app.models.user import User, UserPropertyAccess
 
@@ -33,7 +34,7 @@ class PropertyRepository:
                     return [prop]
             return []
 
-        has_specific_access = self.db.query(UserPropertyAccess).filter_by(user_id=user.id).first() is not None
+        has_specific_access = bool(assigned_property_ids(user, self.db))
         if not has_specific_access:
             props = list(self.db.scalars(
                 sa.select(Property)
@@ -67,7 +68,7 @@ class PropertyRepository:
                 and user.resident_profile.property_id == property_id
             )
 
-        has_specific_access = self.db.query(UserPropertyAccess).filter_by(user_id=user.id).first() is not None
+        has_specific_access = bool(assigned_property_ids(user, self.db))
         if not has_specific_access:
             return True
 

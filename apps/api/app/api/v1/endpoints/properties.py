@@ -22,6 +22,20 @@ from app.services.property_service import PropertyService
 router = APIRouter()
 
 
+def _ensure_no_active_residents(prop: Property, db: Session) -> None:
+    active_residents = db.scalar(
+        sa.select(sa.func.count(Resident.id)).where(
+            Resident.property_id == prop.id,
+            Resident.status == "ACTIVE",
+        )
+    )
+    if active_residents:
+        raise BadRequestError(
+            f"Cannot deactivate property '{prop.name}'. There are {active_residents} active resident(s) allocated. "
+            f"Please checkout or relocate residents before deactivating."
+        )
+
+
 @router.post("", response_model=APIResponse[PropertyRead], status_code=status.HTTP_201_CREATED, summary="Create Property")
 def create_property(
     payload: PropertyCreate,
@@ -152,6 +166,15 @@ def update_property(
             prop.code = new_code
         update_dict.pop("code")
 
+    new_active = update_dict.pop("is_active", None)
+    if new_active is False and prop.is_active:
+        # Same rule as the dedicated DELETE route.
+        if current_user.role.name != "SUPER_ADMIN":
+            raise PermissionDeniedError("Only a super admin can deactivate a property.")
+        _ensure_no_active_residents(prop, db)
+    if new_active is not None:
+        prop.is_active = new_active
+
     for field, val in update_dict.items():
         if hasattr(prop, field):
             setattr(prop, field, val)
@@ -175,22 +198,9 @@ def deactivate_property(
     Safely deactivates a property.
     Prevents deletion/deactivation if there are active residents in the property.
     """
-    prop = db.scalar(sa.select(Property).where(Property.id == property_id))
-    if not prop:
-        raise NotFoundError(f"Property with ID '{property_id}' not found.")
-
-    # Guard: Active residents
-    active_residents = db.scalar(
-        sa.select(sa.func.count(Resident.id)).where(
-            Resident.property_id == property_id,
-            Resident.status == "ACTIVE",
-        )
-    )
-    if active_residents and active_residents > 0:
-        raise BadRequestError(
-            f"Cannot deactivate property '{prop.name}'. There are {active_residents} active resident(s) allocated. "
-            f"Please checkout or relocate residents before deactivating."
-        )
+    verify_property_access(property_id, current_user, db)
+    prop = db.get(Property, property_id)
+    _ensure_no_active_residents(prop, db)
 
     prop.is_active = False
     db.commit()
@@ -210,12 +220,11 @@ def assign_property_access(
     db: Session = Depends(get_db),
 ):
     """Assigns property access rights to a Property Manager or Staff member."""
-    prop = db.scalar(sa.select(Property).where(Property.id == property_id))
-    if not prop:
-        raise NotFoundError(f"Property with ID '{property_id}' not found.")
+    verify_property_access(property_id, current_user, db)
+    prop = db.get(Property, property_id)
 
-    target_user = db.scalar(sa.select(User).where(User.id == payload.user_id))
-    if not target_user:
+    target_user = db.get(User, payload.user_id)
+    if not target_user or target_user.company_id != current_user.company_id:
         raise NotFoundError("User not found.")
 
     existing_access = db.scalar(

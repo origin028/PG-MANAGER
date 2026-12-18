@@ -68,6 +68,7 @@ class Staff(Base, UUIDMixin, TimestampMixin):
 
 @sa.event.listens_for(Staff, "before_insert")
 def auto_populate_staff_company_id(mapper, connection, target):
+    """Derives the company from the home. Without a home the caller must set it; the NOT NULL column refuses a guess."""
     if not target.company_id:
         if target.property_id:
             from app.models.property import Property
@@ -76,9 +77,3 @@ def auto_populate_staff_company_id(mapper, connection, target):
             ).scalar()
             if prop_company_id:
                 target.company_id = prop_company_id
-                return
-        from app.models.property import Company
-        first_company_id = connection.execute(sa.select(Company.id)).scalar()
-        if first_company_id:
-            target.company_id = first_company_id
-

@@ -98,8 +98,7 @@ def list_notices(
     db: Session = Depends(get_db),
 ):
     """Lists published notices for a property."""
-    if current_user.role.name != "RESIDENT":
-        verify_property_access(property_id, current_user, db)
+    verify_property_access(property_id, current_user, db)
 
     property_record = db.get(Property, property_id)
     prop_name = property_record.name if property_record else None
@@ -144,8 +143,7 @@ def get_notice(
     if not notice:
         raise NotFoundError("Notice not found.")
 
-    if current_user.role.name != "RESIDENT":
-        verify_property_access(notice.property_id, current_user, db)
+    verify_property_access(notice.property_id, current_user, db)
 
     read_data = NoticeRead(
         id=notice.id,
