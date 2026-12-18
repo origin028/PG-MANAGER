@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { Linking, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Phone, Plus, UserPlus } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { Header, SmallButton, confirmAction, digits, nice } from "@/components/kit";
@@ -8,6 +8,7 @@ import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
+import { callPhone, telUrl } from "@/lib/phone";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -69,7 +70,7 @@ export default function Leads() {
               {l.requirement ? <Body>{l.requirement}</Body> : null}
               <Body muted>{[nice(l.source ?? ""), fmtDate(l.created_at)].filter(Boolean).join(", ")}</Body>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(1) }}>
-                <SmallButton label="Call" tone="light" icon={<Phone size={16} color={color.ink} />} onPress={() => Linking.openURL(`tel:${l.phone}`)} />
+                {telUrl(l.phone) ? <SmallButton label="Call" tone="light" icon={<Phone size={16} color={color.ink} />} onPress={() => callPhone(l.phone)} /> : null}
                 <SmallButton label="Delete" tone="danger" onPress={() => confirmAction("Delete lead?", l.name, "Delete", () => run(() => api(`/leads/${l.id}`, { method: "DELETE" })))} />
                 {!["BOOKED", "LOST"].includes(l.status) ? <SmallButton label="Make resident" onPress={() => setConvert({ lead: l, bed: null, rent: "", deposit: "" })} /> : null}
               </View>

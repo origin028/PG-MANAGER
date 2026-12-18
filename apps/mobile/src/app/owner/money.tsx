@@ -1,6 +1,6 @@
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
-import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo } from "phosphor-react-native";
 import { PropertyPicker, Header, ListRow, NoPropertyState, SmallButton, digits, nice } from "@/components/kit";
 import { Reveal, toast } from "@/components/motion";
@@ -11,6 +11,7 @@ import { fmtDate, monthName } from "@/lib/dates";
 import { useWide } from "@/lib/layout";
 import { fx } from "@/lib/fx";
 import { listOf, useProperties } from "@/lib/owner";
+import { callPhone, openWhatsapp, telUrl, whatsappUrl } from "@/lib/phone";
 import { color, radius, rupees, space, type } from "@/lib/theme";
 import { upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
@@ -41,15 +42,9 @@ const OPEN = ["PENDING", "PARTIALLY_PAID", "OVERDUE"];
 const DONE_STATUSES = ["SUCCESS", "SETTLED", "PAID", "COMPLETED", "FAILED", "CANCELLED", "REFUNDED"];
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Opens WhatsApp with a polite, pre-filled rent reminder to the resident. */
-function remind(phone: string, name: string, amount: number, due: string, month: string) {
-  const n = phone.replace(/\D/g, "").slice(-10);
-  const text = `Hi ${name.split(" ")[0]}, a friendly reminder that ${rupees(amount)} for ${month} was due on ${fmtDate(due)}. You can pay by UPI from the Smart Group PGs app. Thank you!`;
-  const url = `https://wa.me/91${n}?text=${encodeURIComponent(text)}`;
-  if (Platform.OS === "web") globalThis.open?.(url, "_blank");
-  else Linking.openURL(url).catch(() => toast("Couldn't open WhatsApp", "error"));
-}
-const call = (phone: string) => Linking.openURL(`tel:${phone.replace(/\D/g, "").slice(-10)}`).catch(() => {});
+/** A polite, pre-filled rent reminder to send the resident on WhatsApp. */
+const reminder = (name: string, amount: number, due: string, month: string) =>
+  `Hi ${name.split(" ")[0]}, a friendly reminder that ${rupees(amount)} for ${month} was due on ${fmtDate(due)}. You can pay by UPI from the Smart Group PGs app. Thank you!`;
 
 /** Find a resident by typing their name instead of scrolling a chip list — used by both
  * New bill and Record payment, since both need to pick one resident out of potentially many. */
@@ -188,20 +183,21 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
           {dues.map((i, idx) => {
             const bal = i.amount - i.paid_amount;
             const phone = phoneOf.get(i.resident_id);
+            const text = reminder(i.resident_name ?? "there", bal, i.due_date, monthName(i.billing_month));
             const late = Math.round((Date.parse(today()) - Date.parse(i.due_date.slice(0, 10))) / 86_400_000);
             const iconBtn = { width: 40, height: 40, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, alignItems: "center" as const, justifyContent: "center" as const };
             const actions = open === i.id ? null : (
               <View style={{ flexDirection: "row", gap: space(2), alignItems: "center" }}>
                 <View style={{ flex: wide ? undefined : 1 }}><SmallButton label="Record payment" tone="light" onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }} /></View>
-                {phone ? (
-                  <>
-                    <Pressable {...fx("hover")} onPress={() => remind(phone, i.resident_name ?? "there", bal, i.due_date, monthName(i.billing_month))} accessibilityRole="button" accessibilityLabel={`Send ${i.resident_name ?? "resident"} a WhatsApp reminder`} style={iconBtn}>
-                      <WhatsappLogo size={20} color={color.ok} weight="fill" />
-                    </Pressable>
-                    <Pressable {...fx("hover")} onPress={() => call(phone)} accessibilityRole="button" accessibilityLabel={`Call ${i.resident_name ?? "resident"}`} style={iconBtn}>
-                      <Phone size={18} color={color.ink2} />
-                    </Pressable>
-                  </>
+                {whatsappUrl(phone, text) ? (
+                  <Pressable {...fx("hover")} onPress={() => openWhatsapp(phone, text, () => toast("Couldn't open WhatsApp", "error"))} accessibilityRole="button" accessibilityLabel={`Send ${i.resident_name ?? "resident"} a WhatsApp reminder`} style={iconBtn}>
+                    <WhatsappLogo size={20} color={color.ok} weight="fill" />
+                  </Pressable>
+                ) : null}
+                {telUrl(phone) ? (
+                  <Pressable {...fx("hover")} onPress={() => callPhone(phone)} accessibilityRole="button" accessibilityLabel={`Call ${i.resident_name ?? "resident"}`} style={iconBtn}>
+                    <Phone size={18} color={color.ink2} />
+                  </Pressable>
                 ) : null}
               </View>
             );

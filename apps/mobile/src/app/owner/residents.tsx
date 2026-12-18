@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { Linking, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import { CaretRight, MagnifyingGlass, Phone, Plus, UserCheck, Users, X } from "phosphor-react-native";
 import { Reveal } from "@/components/motion";
 import { Divider, Header, Initials, NoPropertyState, PropertyPicker, SmallButton, nice } from "@/components/kit";
@@ -8,6 +8,7 @@ import { Badge, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, 
 import { fx } from "@/lib/fx";
 import { useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
+import { callPhone, telUrl } from "@/lib/phone";
 import { color, radius, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -107,10 +108,10 @@ export default function ResidentsTab() {
                   </>
                 ) : <View style={{ justifyContent: "center" }}>{kycBadge(r)}</View>}
               </Pressable>
-                <Pressable onPress={() => Linking.openURL(`tel:${r.phone}`).catch(() => {})} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Call ${r.full_name}`}
+                {telUrl(r.phone) ? <Pressable onPress={() => callPhone(r.phone)} hitSlop={4} accessibilityRole="button" accessibilityLabel={`Call ${r.full_name}`}
                   style={({ pressed }) => ({ width: 38, height: 38, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
                   <Phone size={17} color={color.ink2} />
-                </Pressable>
+                </Pressable> : null}
               </View>
             </Reveal>
           ))}

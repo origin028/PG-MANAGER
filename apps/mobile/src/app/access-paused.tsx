@@ -1,9 +1,10 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Linking, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { LockSimple, Phone } from "phosphor-react-native";
 import { Body, Button, Card, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
+import { callPhone, telUrl } from "@/lib/phone";
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 
@@ -31,8 +32,8 @@ export default function AccessPaused() {
 
   const kyc = p?.reason === "KYC_OVERDUE";
   const needsKyc = !!p && p.kyc_status !== "VERIFIED" && (!p.kyc_submitted || p.kyc_status === "REJECTED");
-  const people = [c?.property_manager, ...(c?.staff_contacts ?? [])].filter((x): x is Person => !!x?.phone).slice(0, 3);
-  const call = (n: string) => Linking.openURL(`tel:${n}`).catch(() => {});
+  const people = [c?.property_manager, ...(c?.staff_contacts ?? [])].filter((x): x is Person => !!telUrl(x?.phone)).slice(0, 3);
+  const frontDesk = telUrl(c?.property_phone) ? c?.property_phone : null;
 
   return (
     <Screen narrow>
@@ -60,11 +61,11 @@ export default function AccessPaused() {
         <Button title="Check again" variant="secondary" onPress={load} loading={checking} />
       </View>
 
-      {people.length || c?.property_phone ? (
+      {people.length || frontDesk ? (
         <Card style={{ marginTop: space(6), paddingVertical: space(2) }}>
           <Text style={[type.label, { color: color.ink3, marginTop: space(2), marginBottom: space(1) }]}>Contact {c?.property_name ?? "your PG"}</Text>
-          {c?.property_phone ? <ContactRow name="Front desk" phone={c.property_phone} onCall={call} /> : null}
-          {people.map((x) => <ContactRow key={x.phone} name={`${x.name}, ${x.role.toLowerCase().replace(/_/g, " ")}`} phone={x.phone} onCall={call} />)}
+          {frontDesk ? <ContactRow name="Front desk" phone={frontDesk} /> : null}
+          {people.map((x) => <ContactRow key={x.phone} name={`${x.name}, ${x.role.toLowerCase().replace(/_/g, " ")}`} phone={x.phone} />)}
         </Card>
       ) : null}
 
@@ -73,9 +74,9 @@ export default function AccessPaused() {
   );
 }
 
-function ContactRow({ name, phone, onCall }: { name: string; phone: string; onCall: (n: string) => void }) {
+function ContactRow({ name, phone }: { name: string; phone: string }) {
   return (
-    <Pressable onPress={() => onCall(phone)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: space(3) }} accessibilityLabel={`Call ${name}`}>
+    <Pressable onPress={() => callPhone(phone)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: space(3) }} accessibilityLabel={`Call ${name}`}>
       <View style={{ flexShrink: 1 }}>
         <Text style={[type.label, { color: color.ink }]}>{name}</Text>
         <Body muted style={{ fontSize: 14 }}>{phone}</Body>
