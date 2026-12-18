@@ -69,7 +69,7 @@ class AdminResendOtpRequest(BaseModel):
 
 class AdminLoginRequest(BaseModel):
     email: EmailStr = Field(..., description="Registered administrator email address")
-    password: str = Field(..., min_length=1, description="Account password")
+    password: str = Field(..., min_length=1, max_length=1024, description="Account password")
 
     @field_validator("email")
     @classmethod

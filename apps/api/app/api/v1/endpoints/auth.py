@@ -35,6 +35,7 @@ from app.schemas.admin_auth import (
 )
 from app.schemas.auth import (
     LoginRequest,
+    LogoutRequest,
     PasswordChangeRequest,
     PasswordChangeOtpRequest,
     PasswordChangeOtpVerifyRequest,
@@ -55,11 +56,9 @@ from app.schemas.resident_registration import (
 )
 from app.schemas.user import UserProfile
 from app.services.audit_service import record_audit_log
-from app.services.auth_service import AuthService
+from app.services.auth_service import AuthService, revoke_all_sessions
 from app.services.file_service import FileService
 from app.services.otp_service import OTPService, hash_otp, normalize_phone
-
-from app.models.user import RefreshToken
 
 router = APIRouter(dependencies=[Depends(auth_throttle)])
 
@@ -113,7 +112,7 @@ def refresh_token(
 
 @router.post("/logout", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def logout(
-    payload: RefreshRequest,
+    payload: LogoutRequest,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -128,6 +127,8 @@ def logout(
         refresh_token_str=payload.refresh_token,
         ip_address=ip_address,
         user_agent=user_agent,
+        session_id=getattr(request.state, "session_id", None),
+        device_token=payload.device_token,
     )
     return APIResponse(
         success=True,
@@ -169,6 +170,7 @@ def change_user_password(
         new_password=payload.new_password,
         ip_address=ip_address,
         user_agent=user_agent,
+        current_session_id=getattr(request.state, "session_id", None),
     )
     return APIResponse(
         success=True,
@@ -220,7 +222,7 @@ def reset_password_with_otp(
     user.password_hash = get_password_hash(payload.new_password)
     user.is_verified = True
     # Sign out every existing session: whoever had the old password loses access.
-    db.execute(sa.update(RefreshToken).where(RefreshToken.user_id == user.id).values(is_revoked=True))
+    revoke_all_sessions(db, user.id)
     db.commit()
 
     ip_address = request.client.host if request.client else None

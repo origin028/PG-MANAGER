@@ -65,12 +65,6 @@ class UserRepository:
         users = list(self.db.scalars(query.order_by(User.created_at.desc()).offset(offset).limit(page_size)).all())
         return users, total
 
-    def save_refresh_token(self, token_record: RefreshToken) -> RefreshToken:
-        self.db.add(token_record)
-        self.db.commit()
-        self.db.refresh(token_record)
-        return token_record
-
     def get_refresh_token(self, user_id: uuid.UUID, token_hash: str) -> Optional[RefreshToken]:
         return self.db.scalar(
             sa.select(RefreshToken).where(
@@ -79,14 +73,19 @@ class UserRepository:
             )
         )
 
-    def revoke_refresh_token(self, user_id: uuid.UUID, token_hash: str) -> None:
-        token = self.get_refresh_token(user_id, token_hash)
-        if token:
-            token.is_revoked = True
-            self.db.commit()
-
     def revoke_all_refresh_tokens(self, user_id: uuid.UUID) -> None:
-        self.db.execute(
-            sa.update(RefreshToken).where(RefreshToken.user_id == user_id).values(is_revoked=True)
-        )
+        from app.services.auth_service import revoke_all_sessions
+
+        revoke_all_sessions(self.db, user_id)
         self.db.commit()
+
+    def is_session_active(self, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        return self.db.scalar(
+            sa.select(RefreshToken.id)
+            .where(
+                RefreshToken.user_id == user_id,
+                RefreshToken.family_id == session_id,
+                RefreshToken.is_revoked.is_(False),
+            )
+            .limit(1)
+        ) is not None

@@ -4,13 +4,14 @@ from app.schemas.user import UserProfile
 
 
 class LoginRequest(BaseModel):
-    identifier: str = Field(..., description="Registered email address or mobile phone number")
-    password: str = Field(..., min_length=4)
+    identifier: str = Field(..., max_length=255, description="Registered email address or mobile phone number")
+    password: str = Field(..., min_length=4, max_length=1024)
     client_type: str = Field(
         default="admin_web",
+        max_length=50,
         description="Target client application: 'admin_web', 'admin_mobile', or 'resident_mobile'",
     )
-    device_info: Optional[str] = None
+    device_info: Optional[str] = Field(None, max_length=255)
 
 
 class TokenResponse(BaseModel):
@@ -22,26 +23,30 @@ class TokenResponse(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
-    client_type: Optional[str] = "admin_web"
+    refresh_token: str = Field(..., max_length=4096)
+    client_type: Optional[str] = Field("admin_web", max_length=50)
+
+
+class LogoutRequest(RefreshRequest):
+    device_token: Optional[str] = Field(None, max_length=255, description="Push token of the phone being signed out")
 
 
 class PasswordChangeRequest(BaseModel):
-    current_password: str
-    new_password: str = Field(..., min_length=6)
+    current_password: str = Field(..., max_length=1024)
+    new_password: str = Field(..., min_length=6, max_length=1024)
 
 
 class PasswordChangeOtpRequest(BaseModel):
-    email: str = Field(..., description="Registered administrator email address")
+    email: str = Field(..., max_length=255, description="Registered administrator email address")
 
 
 class PasswordChangeOtpVerifyRequest(BaseModel):
-    email: str = Field(..., description="Registered administrator email address")
+    email: str = Field(..., max_length=255, description="Registered administrator email address")
     otp: str = Field(..., min_length=4, max_length=10, description="6-digit verification code")
 
 
 class PasswordChangeWithOtpRequest(BaseModel):
-    email: str = Field(..., description="Account email address")
+    email: str = Field(..., max_length=255, description="Account email address")
     otp: str = Field(..., min_length=4, max_length=10, description="6-digit code from the email")
     new_password: str = Field(..., min_length=8, max_length=128, description="New password: 8+ characters with a letter and a number")
 
