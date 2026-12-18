@@ -594,7 +594,7 @@ def approve_resident_registration(
     from app.services.audit_service import record_audit_log
 
     resident = db.scalar(
-        sa.select(Resident).where(Resident.id == resident_id).with_for_update().execution_options(populate_existing=True)
+        sa.select(Resident).where(Resident.id == resident_id).with_for_update()
     )
     if not resident:
         raise NotFoundError("Resident record not found.")
