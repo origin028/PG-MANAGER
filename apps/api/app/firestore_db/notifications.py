@@ -98,7 +98,7 @@ def notify_admin_new_signup(resident: dict) -> None:
 
     ops.notify_owners(resident.get("company_id", ""), title=f"New sign-up at {_pg_name(resident)}",
                       body=f"{resident.get('full_name', 'Someone')} ({resident.get('phone', '')}) wants to join. Review and approve.",
-                      kind="NEW_SIGNUP", link="/manage/approvals")
+                      kind="NEW_SIGNUP", link="/manage/approvals", dedupe_key=f"NEW_SIGNUP:{resident.get('property_id')}")
     admin_email = _admin_email(resident.get("company_id", ""))
     if not admin_email:
         return

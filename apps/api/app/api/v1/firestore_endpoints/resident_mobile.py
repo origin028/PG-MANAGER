@@ -1,26 +1,34 @@
 """DATA_BACKEND=firestore: the resident app's own home/pay screens, so a resident who logs in
 (owner-onboarded, or self-registered and approved) sees a working dashboard, not a broken one.
-The rotating meal-pass QR is out of scope for the demo path (see CHANGES_SUMMARY follow-up) --
-meal-pass only reports whether the kitchen module is on."""
-from datetime import datetime, timezone
+"""
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 
-from app.core.exceptions import BadRequestError, NotFoundError
-from app.firestore_db import ops, repo
+from app.core.config import settings
+from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
+from app.core.rate_limit import hit
+from app.firestore_db import meals, ops, repo
 from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
 router = APIRouter()
 
+# The five documents the KYC form asks for; stored under these names, so a resident has at most five.
+KYC_DOC_TYPES = ("aadhaar_front", "aadhaar_back", "pan_card", "passport", "resident_selfie")
+KYC_FILE_TYPES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"%PDF-", "application/pdf"))
+KYC_TEXT_FIELDS = {"date_of_birth": 10, "gender": 30, "occupation": 100, "emergency_contact_name": 150, "emergency_contact_phone": 20,
+                   "house_flat_no": 100, "street": 200, "landmark": 200, "city": 100, "state": 100, "pincode": 10}
+MAX_KYC_REQUEST_BYTES = 20 * 1024 * 1024
+
 
 class ComplaintCreateRequest(BaseModel):
-    category: str = "OTHER"
+    category: str = Field(default="OTHER", max_length=50, pattern=r"^[A-Za-z0-9 _/&-]+$")
     title: str = Field(min_length=1, max_length=200)
-    description: str
-    photo_path: Optional[str] = None
+    description: str = Field(max_length=2000)
+    photo_path: Optional[str] = Field(default=None, max_length=300)
 
 
 def _my_resident(user: FSUser) -> dict:
@@ -61,9 +69,21 @@ def get_food_menu(current_user: FSUser = Depends(require_active_resident)):
 
 @router.get("/meal-pass", status_code=status.HTTP_200_OK)
 def get_meal_pass(current_user: FSUser = Depends(require_active_resident)):
+    """Short-lived signed QR for the meal being served now. The app fetches a new one before it expires."""
     r = _my_resident(current_user)
-    s = repo.get_kitchen_settings(r["property_id"])
-    return APIResponse(success=True, message="Meal pass.", data={"enabled": s.get("enabled", False), "token": r["id"]})
+    if not repo.get_kitchen_settings(r["property_id"]).get("enabled", False):
+        return APIResponse(success=True, message="Meal passes are not in use.", data={"enabled": False, "meal": None})
+    now = datetime.now(timezone.utc)
+    current, upcoming = meals.current_meal(r["property_id"], now)
+    nxt = {"meal": upcoming.meal, "starts_at": upcoming.start.isoformat()} if upcoming else None
+    if current is None:
+        return APIResponse(success=True, message="No meal is being served right now.", data={"enabled": True, "meal": None, "next": nxt})
+    day = meals.local(now).date()
+    token, ttl = meals.issue_pass(r, current.meal, day, now)
+    return APIResponse(success=True, message="Meal pass issued.", data={
+        "enabled": True, "meal": current.meal, "token": token, "expires_in": ttl, "served_at": meals.served_at(r["id"], day, current.meal),
+        "window_ends_at": current.end.isoformat(), "next": nxt,
+    })
 
 
 @router.get("/portal", status_code=status.HTTP_200_OK)
@@ -130,7 +150,7 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
     )
     ops.notify_owners(c["company_id"], title=f"New complaint: {payload.title}",
                       body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) reported: {payload.title}.",
-                      kind="COMPLAINT", link="/manage/complaints")
+                      kind="COMPLAINT", link="/manage/complaints", dedupe_key=f"COMPLAINT:{r['id']}")
     return APIResponse(success=True, message="Complaint sent.", data=c)
 
 
@@ -211,37 +231,53 @@ def get_my_kyc(current_user: FSUser = Depends(require_active_resident)):
 @router.post("/kyc", status_code=status.HTTP_200_OK)
 async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require_active_resident)):
     """Multipart form (matches complete-kyc.tsx's FormData). ID photos are stored as base64 on
-    their own Firestore doc (see repo.save_kyc_document) -- no object storage bucket is available
+    their own Firestore doc (see ops.submit_kyc) -- no object storage bucket is available
     for this deployment, so this is the zero-infrastructure fallback."""
     r = _my_resident(current_user)
-    form = await request.form()
-    fields = {k: v for k, v in form.items() if isinstance(v, str)}
-    allowed = ("date_of_birth", "gender", "occupation", "emergency_contact_name", "emergency_contact_phone",
-               "house_flat_no", "street", "landmark", "city", "state", "pincode")
-    patch = {k: fields[k] for k in allowed if k in fields}
-    patch["kyc_submitted"] = True
-    patch["kyc_status"] = "SUBMITTED"
+    if r.get("kyc_status") == "VERIFIED":
+        raise ConflictError("Your KYC is already verified.")
+    if settings.RATE_LIMIT_ENABLED and (wait := hit(f"fs-kyc:{r['id']}", 10, 3600)):
+        raise TooManyRequestsError(f"You have sent this several times already. Try again in {wait // 60 + 1} minutes.")
+    if int(request.headers.get("content-length") or 0) > MAX_KYC_REQUEST_BYTES:
+        raise BadRequestError("Those photos are too large. Please retake them at a lower resolution and try again.")
+    form = await request.form(max_files=10, max_fields=40)
+    patch: dict = {}
+    for key, longest in KYC_TEXT_FIELDS.items():
+        value = form.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if len(value.strip()) > longest:
+            raise BadRequestError(f"{key.replace('_', ' ').capitalize()} is too long.")
+        patch[key] = value.strip()
+    if "date_of_birth" in patch:
+        try:
+            date.fromisoformat(patch["date_of_birth"])
+        except ValueError:
+            raise BadRequestError("Date of birth must look like 1999-08-14.")
 
-    photos: list[tuple[str, str, bytes]] = []
+    photos: dict[str, tuple[str, bytes]] = {}
     for key, value in form.items():
-        if key.endswith("_file") and hasattr(value, "read"):
-            doc_type = key[: -len("_file")]
-            content = await value.read()
-            if not content:
-                continue
-            if len(content) > repo.MAX_KYC_DOC_BYTES:
-                raise BadRequestError(
-                    f"{doc_type.replace('_', ' ').title()} photo is too large "
-                    f"({len(content) // 1024} KB). Please retake it at a lower resolution and try again."
-                )
-            photos.append((doc_type, value.content_type or "image/jpeg", content))
+        if not (key.endswith("_file") and hasattr(value, "read")):
+            continue
+        doc_type = key[: -len("_file")]
+        if doc_type not in KYC_DOC_TYPES:
+            raise BadRequestError("Unknown document type.")
+        content = await value.read()
+        if not content:
+            continue
+        label = doc_type.replace("_", " ").title()
+        if len(content) > repo.MAX_KYC_DOC_BYTES:
+            raise BadRequestError(f"{label} photo is too large ({len(content) // 1024} KB). Please retake it at a lower resolution and try again.")
+        # The type comes from the file itself, never from the sender: the owner's app opens these.
+        kind = next((mime for magic, mime in KYC_FILE_TYPES if content.startswith(magic)), None)
+        if not kind:
+            raise BadRequestError(f"{label} must be a JPG, PNG or PDF file.")
+        photos[doc_type] = (kind, content)
 
-    repo.update_resident(r["id"], patch)
-    for doc_type, content_type, content in photos:
-        repo.save_kyc_document(r["id"], doc_type, content_type, content)
+    ops.submit_kyc(r["id"], patch, photos)
     ops.notify_owners(r["company_id"], title=f"KYC to check: {r.get('full_name')}",
                       body=f"{r.get('full_name')} uploaded their ID documents. Review and verify them.",
-                      kind="KYC_SUBMITTED", link=f"/manage/resident/{r['id']}")
+                      kind="KYC_SUBMITTED", link=f"/manage/resident/{r['id']}", dedupe_key=f"KYC_SUBMITTED:{r['id']}")
 
     return APIResponse(success=True, message="Submitted for review.", data={})
 

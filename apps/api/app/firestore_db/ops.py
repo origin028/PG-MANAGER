@@ -384,6 +384,28 @@ def mark_all_read(company_id: str, user_id: str, is_owner: bool) -> int:
     return n
 
 
+def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, bytes]]) -> None:
+    """Stores a resident's details and ID photos together, unless the owner has verified them meanwhile."""
+    import base64
+
+    ref = db().collection("residents").document(resident_id)
+    docs = {
+        db().collection("kyc_documents").document(f"{resident_id}_{doc_type}"): {
+            "resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
+            "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso(),
+        } for doc_type, (content_type, data) in photos.items()
+    }
+
+    def body(txn):
+        if (ref.get(transaction=txn).to_dict() or {}).get("kyc_status") == "VERIFIED":
+            raise ConflictError("Your KYC is already verified.")
+        txn.update(ref, {**details, "kyc_submitted": True, "kyc_status": "SUBMITTED", "updated_at": now_iso()})
+        for doc_ref, doc in docs.items():
+            txn.set(doc_ref, doc)
+
+    run_transaction(body)
+
+
 def save_device_token(user_id: str, token: str, platform: str, device_name: Optional[str]) -> dict:
     # Document id is derived from the token so re-registering the same device is an overwrite.
     import hashlib
@@ -402,7 +424,7 @@ def save_device_token(user_id: str, token: str, platform: str, device_name: Opti
 def create_lead(*, company_id: str, property_id: str, property_name: Optional[str], name: str, phone: str,
                 source: str, email: Optional[str] = None, requirement: Optional[str] = None,
                 notes: Optional[str] = None) -> dict:
-    lid = new_id()
+    lid = newest_first_id()
     doc = {
         "company_id": company_id, "property_id": property_id, "property_name": property_name, "name": name,
         "phone": phone, "email": email, "source": source, "requirement": requirement, "notes": notes,
@@ -413,9 +435,32 @@ def create_lead(*, company_id: str, property_id: str, property_name: Optional[st
     return doc
 
 
-def list_leads(company_id: str) -> list[dict]:
-    items = [_with_id(s) for s in db().collection("leads").where("company_id", "==", company_id).stream()]
-    return sorted(items, key=lambda x: x.get("created_at") or "", reverse=True)
+def list_leads(company_id: str, property_id: Optional[str] = None, limit: int = 200, after: Optional[str] = None) -> list[dict]:
+    q = db().collection("leads").where("company_id", "==", company_id)
+    return newest(q.where("property_id", "==", property_id) if property_id else q, limit, after)
+
+
+MAX_ENQUIRIES_PER_DAY = 100  # per home, from the public website
+
+
+def claim_enquiry(property_id: str, phone: str) -> bool:
+    """False if this phone already asked about this home today. Anyone can call the enquiry form, so a home
+    also takes a limited number per day: the per-address rate limit alone is no bound on stored documents."""
+    import hashlib
+
+    ref = db().collection("enquiry_days").document(f"{property_id}_{datetime.now(timezone.utc).date().isoformat()}")
+    who = hashlib.sha256(f"{property_id}:{phone}".encode()).hexdigest()[:24]
+
+    def body(txn):
+        seen = (ref.get(transaction=txn).to_dict() or {}).get("phones") or []
+        if who in seen:
+            return False
+        if len(seen) >= MAX_ENQUIRIES_PER_DAY:
+            raise TooManyRequestsError("We are getting a lot of requests today. Please call the home directly.")
+        txn.set(ref, {"property_id": property_id, "phones": [*seen, who]})
+        return True
+
+    return run_transaction(body)
 
 
 def get_lead(lead_id: str) -> Optional[dict]:

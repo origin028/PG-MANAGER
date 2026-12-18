@@ -145,21 +145,21 @@ class LeadIn(BaseModel):
     property_id: str
     name: str = Field(min_length=1, max_length=150)
     phone: str = Field(min_length=5, max_length=30)
-    email: Optional[str] = None
-    source: Optional[str] = "WALK_IN"
-    requirement: Optional[str] = None
-    notes: Optional[str] = None
+    email: Optional[str] = Field(default=None, max_length=255)
+    source: Optional[str] = Field(default="WALK_IN", max_length=50)
+    requirement: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class LeadPatch(BaseModel):
-    name: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    status: Optional[str] = None
-    requirement: Optional[str] = None
-    notes: Optional[str] = None
-    visit_date: Optional[str] = None
-    follow_up_date: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    phone: Optional[str] = Field(default=None, min_length=5, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=255)
+    status: Optional[str] = Field(default=None, max_length=30)
+    requirement: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    visit_date: Optional[str] = Field(default=None, max_length=40)
+    follow_up_date: Optional[str] = Field(default=None, max_length=40)
 
 
 class LeadConvertIn(BaseModel):
@@ -177,8 +177,10 @@ def _own_lead(lead_id: str, current_user: FSUser) -> dict:
 
 
 @leads_router.get("", status_code=status.HTTP_200_OK)
-def list_leads(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    items = [x for x in ops.list_leads(current_user.company_id) if not property_id or x["property_id"] == property_id]
+def list_leads(property_id: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500),
+               after: Optional[str] = Query(None, pattern=ID_PATTERN), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Newest first. For older ones, pass the last id received as `after`."""
+    items = ops.list_leads(current_user.company_id, property_id, limit, after)
     return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
 
 
@@ -224,6 +226,7 @@ def convert_lead(lead_id: str, payload: LeadConvertIn, current_user: FSUser = De
         bed = repo.get_bed(payload.bed_id)
         if not bed or bed.get("property_id") != prop["id"] or bed.get("status") != "AVAILABLE":
             raise BadRequestError("That bed is no longer free. Pick another.")
+        payload.room_id = bed["room_id"]
     doc = repo.onboard_resident(
         company_id=current_user.company_id, property_id=prop["id"], property_name=prop.get("name", ""),
         full_name=lead["name"], phone=re.sub(r"\D", "", lead["phone"])[-10:], email=lead.get("email"),
@@ -258,6 +261,11 @@ class EnquiryIn(BaseModel):
             raise ValueError("Enter a valid 10-digit mobile number.")
         return digits
 
+    @field_validator("name", "message")
+    @classmethod
+    def strip(cls, v: Optional[str]) -> Optional[str]:
+        return v.strip() if v else v
+
 
 @public_router.post("/enquiries", status_code=status.HTTP_201_CREATED,
                     dependencies=[Depends(rate_limit("public-enquiry", 5, 3600))])
@@ -267,12 +275,12 @@ def create_enquiry(payload: EnquiryIn):
     prop = repo.get_property(payload.property_id)
     if not prop or prop.get("is_active") is False:
         raise NotFoundError("Home not found.")
-    ops.create_lead(company_id=prop["company_id"], property_id=prop["id"], property_name=prop.get("name"),
-                    name=payload.name.strip(), phone=payload.phone, source="WEBSITE",
-                    requirement=(payload.message or "").strip() or None)
-    ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name.strip()}",
-                      body=f"{payload.name.strip()} ({payload.phone}) wants to visit {prop.get('name')}.",
-                      kind="LEAD", link="/manage/leads")
+    if ops.claim_enquiry(prop["id"], payload.phone):  # the same person asking again today is already in Leads
+        ops.create_lead(company_id=prop["company_id"], property_id=prop["id"], property_name=prop.get("name"),
+                        name=payload.name, phone=payload.phone, source="WEBSITE", requirement=payload.message or None)
+        ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name}",
+                          body=f"{payload.name} ({payload.phone}) wants to visit {prop.get('name')}.",
+                          kind="LEAD", link="/manage/leads", dedupe_key=f"LEAD:{prop['id']}")
     return APIResponse(success=True, message="Thanks. We will call you shortly.", data=None)
 
 

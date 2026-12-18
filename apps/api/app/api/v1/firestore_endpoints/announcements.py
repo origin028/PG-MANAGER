@@ -14,6 +14,12 @@ router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
+def _check_property(property_id: Optional[str], current_user: FSUser) -> None:
+    prop = repo.get_property(property_id) if property_id else None
+    if property_id and (not prop or prop.get("company_id") != current_user.company_id):
+        raise NotFoundError("Property not found.")
+
+
 @router.get("/resident", status_code=status.HTTP_200_OK)
 def list_for_resident(current_user: FSUser = Depends(require_active_resident)):
     r = repo.get_resident_by_user_id(current_user.id)
@@ -49,6 +55,7 @@ def list_announcements(current_user: FSUser = Depends(require_fs_roles(*OWNER_RO
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_announcement(payload: AnnouncementRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _check_property(payload.property_id, current_user)
     a = repo.create_announcement(company_id=current_user.company_id, title=payload.title,
                                   content=payload.content, property_id=payload.property_id)
     return APIResponse(success=True, message="Announcement posted.", data=a)
@@ -57,6 +64,7 @@ def create_announcement(payload: AnnouncementRequest, current_user: FSUser = Dep
 @router.put("/{announcement_id}", status_code=status.HTTP_200_OK)
 def update_announcement(announcement_id: str, payload: AnnouncementRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_announcement(announcement_id, current_user)
+    _check_property(payload.property_id, current_user)
     a = repo.update_announcement(announcement_id, payload.model_dump())
     return APIResponse(success=True, message="Announcement updated.", data=a)
 

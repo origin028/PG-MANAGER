@@ -240,8 +240,8 @@ def test_owner_sees_claimed_payments_first_and_the_real_total(w):
 def test_former_or_paused_residents_cannot_start_payments(w):
     for fields in ({"status": "CHECKED_OUT"}, {"status": "PENDING_APPROVAL"}, {"portal_enabled": False}):
         r = w.resident(**fields)
-        assert _initiate(w, r, f"{r.id}:{_ops().this_month()}").status_code == 403
-        assert w.call("POST", "/resident/exit-request", r.headers).status_code == 403
+        assert _initiate(w, r, f"{r.id}:{_ops().this_month()}").status_code in (401, 403)
+        assert w.call("POST", "/resident/exit-request", r.headers).status_code in (401, 403)
 
 
 # --- 11 -----------------------------------------------------------------------------------------

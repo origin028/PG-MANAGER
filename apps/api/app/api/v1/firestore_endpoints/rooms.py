@@ -14,8 +14,6 @@ from app.schemas.common import APIResponse
 router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
-BED_LETTERS = "ABCDEFGH"
-
 
 class RoomCreateRequest(BaseModel):
     property_id: str
@@ -65,19 +63,13 @@ def _room_out(room: dict, beds: list[dict], residents: Optional[list[dict]] = No
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_room(payload: RoomCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_property(payload.property_id, current_user)
-    room = repo.create_room(
-        property_id=payload.property_id, room_number=payload.room_number.strip(), floor=payload.floor_number,
-        room_type=payload.room_type, total_beds=payload.bed_count, base_rent=payload.base_monthly_rent,
-        deposit_amount=payload.deposit_amount,
-    )
-    beds = []
-    if payload.auto_create_beds:
-        for i in range(payload.bed_count):
-            beds.append(repo.create_bed(
-                property_id=payload.property_id, room_id=room["id"], room_number=room["room_number"],
-                bed_number=BED_LETTERS[i] if i < len(BED_LETTERS) else str(i + 1),
-                monthly_rent=payload.base_monthly_rent,
-            ))
+    room = {
+        "id": repo.new_id(), "property_id": payload.property_id, "room_number": payload.room_number.strip(), "floor": payload.floor_number,
+        "room_type": payload.room_type, "total_beds": payload.bed_count, "base_rent": payload.base_monthly_rent,
+        "deposit_amount": payload.deposit_amount, "is_active": True,
+    }
+    beds = repo.provision_beds(current_user.company_id, room, payload.bed_count if payload.auto_create_beds else 0,
+                               payload.base_monthly_rent, new_room=True)
     return APIResponse(success=True, message="Room created.", data=_room_out(room, beds))
 
 
@@ -136,17 +128,10 @@ def update_room(room_id: str, payload: RoomUpdateRequest, current_user: FSUser =
         patch["base_rent"] = payload.base_monthly_rent
     if payload.deposit_amount is not None:
         patch["deposit_amount"] = payload.deposit_amount
+    if payload.add_beds:  # first, so going over the bed limit changes nothing
+        repo.provision_beds(current_user.company_id, {**room, **patch}, payload.add_beds, patch.get("base_rent", room.get("base_rent", 0)))
     if patch:
         room = repo.update_room(room_id, patch)
-    if payload.add_beds:
-        existing = repo.list_beds_by_room(room_id)
-        start = len(existing)
-        rent = patch.get("base_rent", room.get("base_rent", 0))
-        for i in range(payload.add_beds):
-            idx = start + i
-            letter = BED_LETTERS[idx] if idx < len(BED_LETTERS) else str(idx + 1)
-            repo.create_bed(property_id=room["property_id"], room_id=room_id, room_number=room["room_number"],
-                             bed_number=letter, monthly_rent=rent)
     beds = repo.list_beds_by_room(room_id)
     return APIResponse(success=True, message="Room updated.", data=_room_out(room, beds))
 

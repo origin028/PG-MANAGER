@@ -1,6 +1,8 @@
 """DATA_BACKEND=firestore: owner-side complaints list, assign, resolve. Residents create/view their
 own complaints via /resident/complaints in resident_mobile.py."""
-from fastapi import APIRouter, Depends, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError
@@ -29,8 +31,9 @@ def _own_complaint(complaint_id: str, current_user: FSUser) -> dict:
 
 
 @router.get("", status_code=status.HTTP_200_OK)
-def list_complaints(page_size: int = 100, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    items = repo.list_complaints(current_user.company_id)[:page_size]
+def list_complaints(page_size: int = Query(100, ge=1, le=500), after: Optional[str] = Query(None, pattern=r"^[A-Za-z0-9-]{1,64}$"),
+                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    items = repo.list_complaints(current_user.company_id, page_size, after)
     return APIResponse(success=True, message=f"{len(items)} complaints.", data=items)
 
 
