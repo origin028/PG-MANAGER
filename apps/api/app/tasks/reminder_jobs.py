@@ -17,13 +17,14 @@ def run_payment_reminders(db: Session, today: Optional[date] = None, upcoming_da
     today = today or date.today()
     overdue_rows = db.execute(
         sa.update(Invoice)
-        .where(Invoice.status.in_(("PENDING", "PARTIALLY_PAID")), Invoice.due_date < today)
+        .where(Invoice.status.in_(("PENDING", "PARTIALLY_PAID")), Invoice.due_date < today, Invoice.paid_amount < Invoice.amount)
         .values(status="OVERDUE")
     )
     db.commit()
 
     invoices = db.scalars(
         sa.select(Invoice).where(
+            Invoice.paid_amount < Invoice.amount,  # never remind about a zero balance
             sa.or_(
                 Invoice.status == "OVERDUE",
                 sa.and_(

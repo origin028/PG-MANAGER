@@ -193,3 +193,69 @@ def test_retry_racing_settlement_does_not_deadlock(seeded):
     _, result = race(settle(seeded), retry)
     assert isinstance(result, ConflictError)
     assert_settled_once(seeded)
+
+
+def cancel_invoice(ids):
+    from app.api.v1.endpoints.invoices import update_invoice
+    from app.schemas.invoice import InvoiceUpdate
+
+    def run(db):
+        db.get(Invoice, ids["invoice"])
+        return update_invoice(ids["invoice"], InvoiceUpdate(status="CANCELLED"), db.get(User, ids["owner"]), db)
+
+    return run
+
+
+def expire_reservation(ids):
+    with SessionLocal() as db:
+        db.get(Payment, ids["payment"]).reservation_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+
+def test_invoice_cancel_racing_settlement_is_refused(seeded):
+    expire_reservation(seeded)  # otherwise the pending payment alone blocks the cancel
+    _, result = race(settle(seeded), cancel_invoice(seeded))
+    assert isinstance(result, ConflictError)
+    assert_settled_once(seeded)
+
+
+def test_settlement_racing_invoice_cancel_credits_nothing(seeded):
+    expire_reservation(seeded)
+    _, result = race(cancel_invoice(seeded), settle(seeded))
+    assert isinstance(result, ConflictError)
+    with SessionLocal() as db:
+        invoice = db.get(Invoice, seeded["invoice"])
+        assert (invoice.status, invoice.paid_amount) == ("CANCELLED", Decimal("0.00"))
+        assert db.get(Payment, seeded["payment"]).status == "PENDING"
+
+
+def test_parallel_duplicate_bank_notifications_settle_once(seeded):
+    from app.services.payment_bank_webhook import process_bank_notification
+
+    payload = {"transaction_ref": seeded["order"], "utr": f"U{seeded['order']}", "status": "SUCCESS", "amount": 3000}
+    first, second = race(*[lambda db: process_bank_notification(db, payload, b"same").message] * 2)
+    assert "settled via direct bank webhook" in first and "already settled" in second
+    assert_settled_once(seeded)
+
+
+def test_migration_fills_in_the_company_only_where_it_is_certain(migrated_test_database, seeded):
+    from alembic import command
+
+    from app.models.audit_log import AuditLog
+
+    with SessionLocal() as db:
+        owner, invoice = db.get(User, seeded["owner"]), db.get(Invoice, seeded["invoice"])
+        rows = {
+            "property": AuditLog(action="T", resource_type="t", property_id=invoice.property_id),
+            "user": AuditLog(action="T", resource_type="t", user_id=owner.id),
+            "neither": AuditLog(action="T", resource_type="t"),
+        }
+        db.add_all(rows.values())
+        db.commit()
+        wanted = owner.company_id
+        ids = {name: row.id for name, row in rows.items()}
+    command.downgrade(migrated_test_database, "0008")
+    command.upgrade(migrated_test_database, "head")
+    with SessionLocal() as db:
+        got = {name: db.get(AuditLog, row_id).company_id for name, row_id in ids.items()}
+    assert got == {"property": wanted, "user": wanted, "neither": None}
