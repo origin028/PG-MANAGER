@@ -423,7 +423,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     final savedProfile = TokenStorage.residentProfile;
     final bool isDefaultPlaceholder =
-        AppData.currentResident['phone'] == AppData.residents.first['phone'] &&
+        AppData.currentResident['phone'] == AppData.residents.firstOrNull?['phone'] &&
         AppData.currentResident['room_number'] == null &&
         (AppData.currentResident['status']?.toString().toLowerCase() ==
             'pending');

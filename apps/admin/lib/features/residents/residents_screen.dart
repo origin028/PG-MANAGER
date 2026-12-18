@@ -49,8 +49,6 @@ class ResidentsScreen extends StatefulWidget {
     final depositController = TextEditingController(text: '16000');
     final addressController = TextEditingController();
     final pincodeController = TextEditingController();
-    final aadhaarController = TextEditingController();
-    final panController = TextEditingController();
 
     String? localError;
 
@@ -171,9 +169,6 @@ class ResidentsScreen extends StatefulWidget {
                           ? addressController.text.trim()
                           : 'Bengaluru, Karnataka',
                       'pincode': pincodeController.text.trim().isNotEmpty ? pincodeController.text.trim() : '560001',
-                      'aadhaar_number':
-                          aadhaarController.text.trim().isNotEmpty ? aadhaarController.text.trim() : 'Not provided',
-                      'pan_number': panController.text.trim().isNotEmpty ? panController.text.trim() : 'Not provided',
                       'property_name': AppData.selectedProperty,
                       'joining_date': 'Today',
                       'role': 'Resident',
@@ -460,32 +455,6 @@ class ResidentsScreen extends StatefulWidget {
                           hintText: 'e.g. 560038',
                           hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                           prefixIcon: Icon(Icons.pin_drop_outlined, size: 20, color: AppTheme.textGrey),
-                        ),
-                      ),
-
-                      const SizedBox(height: 20),
-                      // Section 5: Documents
-                      _buildFormSectionHeader('Identity Documents'),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: aadhaarController,
-                        decoration: const InputDecoration(
-                          labelText: 'Aadhaar Number',
-                          labelStyle: TextStyle(color: AppTheme.textGrey, fontSize: 14),
-                          hintText: 'e.g. 4512 8923 7104',
-                          hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                          prefixIcon: Icon(Icons.badge_outlined, size: 20, color: AppTheme.textGrey),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: panController,
-                        decoration: const InputDecoration(
-                          labelText: 'PAN Number',
-                          labelStyle: TextStyle(color: AppTheme.textGrey, fontSize: 14),
-                          hintText: 'e.g. ABCPS1234F',
-                          hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                          prefixIcon: Icon(Icons.credit_card_outlined, size: 20, color: AppTheme.textGrey),
                         ),
                       ),
                     ],
@@ -1833,7 +1802,7 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
     if (propId == null || propId.isEmpty || propId.startsWith('p')) return;
     try {
       final list = await AdminApiService.getResidents(propertyId: propId);
-      if (list.isNotEmpty && mounted) {
+      if (mounted) {
         setState(() {
           AppData.residents = list.map((r) => <String, dynamic>{
             'id': r['id']?.toString() ?? '',

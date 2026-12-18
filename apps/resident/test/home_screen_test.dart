@@ -301,8 +301,15 @@ void main() {
           'monthly_rent': 9500.0,
         },
       });
+      // TokenStorage.clear() also wipes AppData, so put the sample data back for the other tests.
+      final sampleResidents = AppData.residents;
+      final sampleComplaints = AppData.complaints;
       addTearDown(() async {
         await TokenStorage.clear();
+        expect(AppData.residents, isEmpty);
+        expect(AppData.currentResident, isEmpty);
+        AppData.residents = sampleResidents;
+        AppData.complaints = sampleComplaints;
         AppData.currentResident = AppData.residents[1];
       });
 

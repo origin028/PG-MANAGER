@@ -8,6 +8,10 @@ import 'core/network/token_storage.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await TokenStorage.init();
+  if (!TokenStorage.isAuthenticated) {
+    // Older versions left the last user's data behind on logout.
+    await AppData.clearStoredData();
+  }
   final savedProfile = TokenStorage.residentProfile;
   if (savedProfile != null && savedProfile.isNotEmpty) {
     AppData.currentResident = Map<String, dynamic>.from(savedProfile);

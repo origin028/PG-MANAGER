@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/app_data.dart';
 
 class TokenStorage {
   static const String _accessTokenKey = 'pg_admin_access_token';
@@ -101,6 +102,7 @@ class TokenStorage {
     _cachedAccessToken = null;
     _cachedRefreshToken = null;
     _cachedUserProfile = null;
+    await AppData.clearPersonalData();
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accessTokenKey);

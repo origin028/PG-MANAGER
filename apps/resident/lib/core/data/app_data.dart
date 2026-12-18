@@ -241,6 +241,30 @@ class AppData {
     },
   ];
 
+  // Removes the signed-in resident's data from device storage
+  static Future<void> clearStoredData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('demo_residents');
+      await prefs.remove('demo_admin_notifications');
+      await prefs.remove('pg_verified_receipts');
+      for (final key in prefs.getKeys().toList()) {
+        if (key.startsWith('pg_payment_tx_')) await prefs.remove(key);
+      }
+    } catch (_) {}
+  }
+
+  // Logout or session expiry: forget everything that belongs to the signed-in resident
+  static Future<void> clearPersonalData() async {
+    residents = [];
+    currentResident = <String, dynamic>{};
+    pendingResidents = [];
+    adminNotifications = [];
+    complaints = [];
+    notices = [];
+    await clearStoredData();
+  }
+
   // Load data from browser memory with automatic sanitization and healing
   static Future<void> loadResidentsFromStorage() async {
     try {

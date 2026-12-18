@@ -700,6 +700,52 @@ class AppData {
     {'day': 'Sunday', 'breakfast': 'Chole Kulche / Halwa', 'lunch': 'Dum Biryani, Salan, Raita', 'dinner': 'Khichdi / Light Meal & Dessert'},
   ];
 
+  // Identity numbers are never written to device storage.
+  static Map<String, dynamic> _withoutIdNumbers(Map<String, dynamic> r) => Map<String, dynamic>.from(r)
+    ..remove('aadhaar_number')
+    ..remove('pan_number');
+
+  // Removes the signed-in owner's data from device storage
+  static Future<void> clearStoredData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in const [
+        'demo_residents',
+        'demo_admin_notifications',
+        'demo_rooms',
+        'demo_food_menu',
+        'admin_owner_name',
+        'admin_company_name',
+        'admin_email',
+        'admin_phone',
+        'admin_last_pwd_change',
+      ]) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
+  }
+
+  // Logout or session expiry: forget everything that belongs to the signed-in owner
+  static Future<void> clearPersonalData() async {
+    residents = [];
+    pendingResidents = [];
+    adminNotifications = [];
+    rooms = [];
+    invoices = [];
+    staff = [];
+    leads = [];
+    complaints = [];
+    otherExpenses = [];
+    employeeSalaries = [];
+    properties = [];
+    propertyNames = ['My PG']; // the property picker needs at least one entry
+    selectedProperty = 'My PG';
+    selectedPropertyId = null;
+    selectedPropertyIdNotifier.value = null;
+    selectedRoomForHighlight = null;
+    await clearStoredData();
+  }
+
   // Function to load residents and notifications from browser memory
   static Future<void> loadResidentsFromStorage() async {
     try {
@@ -727,7 +773,7 @@ class AppData {
         if (decoded.isNotEmpty) {
           final List<Map<String, dynamic>> loaded = [];
           for (var item in decoded) {
-            final map = Map<String, dynamic>.from(item);
+            final map = _withoutIdNumbers(Map<String, dynamic>.from(item));
             final name = map['name']?.toString() ?? '';
             if (name.toLowerCase().contains('rahul')) continue;
             
@@ -753,7 +799,7 @@ class AppData {
   static Future<void> saveResidentsToStorage() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('demo_residents', jsonEncode(residents));
+      await prefs.setString('demo_residents', jsonEncode(residents.map(_withoutIdNumbers).toList()));
       await prefs.setString('demo_admin_notifications', jsonEncode(adminNotifications));
     } catch (_) {}
   }
@@ -766,11 +812,11 @@ class AppData {
     } catch (_) {}
   }
 
-  // Function to save rooms to browser memory
+  // Rooms hold resident details and were never read back, so only remove old copies
   static Future<void> saveRoomsToStorage() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('demo_rooms', jsonEncode(rooms));
+      await prefs.remove('demo_rooms');
     } catch (_) {}
   }
 

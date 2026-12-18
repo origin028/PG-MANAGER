@@ -102,7 +102,7 @@ class _MenuScreenState extends State<MenuScreen> with TickerProviderStateMixin {
         (savedProfile != null &&
             savedProfile.isNotEmpty &&
             AppData.currentResident['phone'] ==
-                AppData.residents.first['phone'] &&
+                AppData.residents.firstOrNull?['phone'] &&
             AppData.currentResident['room_number'] == null)
         ? savedProfile
         : AppData.currentResident;

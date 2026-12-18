@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/app_data.dart';
+
 class TokenStorage {
   static const String _accessTokenKey = 'pg_resident_access_token';
   static const String _refreshTokenKey = 'pg_resident_refresh_token';
@@ -87,6 +89,7 @@ class TokenStorage {
     _cachedUserProfile = null;
     _cachedResidentProfile = null;
     _cachedDashboard = null;
+    await AppData.clearPersonalData();
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accessTokenKey);

@@ -218,7 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     final savedProfile = TokenStorage.residentProfile;
     if (savedProfile != null &&
         savedProfile.isNotEmpty &&
-        AppData.currentResident['phone'] == AppData.residents.first['phone'] &&
+        AppData.currentResident['phone'] == AppData.residents.firstOrNull?['phone'] &&
         AppData.currentResident['room_number'] == null) {
       return savedProfile;
     }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'core/data/app_data.dart';
 import 'core/theme/app_theme.dart';
 import 'core/router/app_router.dart';
 import 'core/network/token_storage.dart';
@@ -6,6 +7,10 @@ import 'core/network/token_storage.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await TokenStorage.init();
+  if (!TokenStorage.isAuthenticated) {
+    // Older versions left the last user's data behind on logout.
+    await AppData.clearStoredData();
+  }
   await AppTheme.initTheme();
   runApp(const AdminApp());
 }

@@ -55,7 +55,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       debugPrint('Dashboard metrics fetch info: $e');
     }
 
-    List<Map<String, dynamic>> residents = [];
+    List<Map<String, dynamic>>? residents; // stays null when the request fails
     try {
       residents = await AdminApiService.getResidents(propertyId: propId);
     } catch (e) {
@@ -79,6 +79,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
 
+    final loadedResidents = residents;
     if (mounted) {
       if (pendingList != null) {
         AppData.pendingResidents = pendingList.map((p) => <String, dynamic>{
@@ -95,8 +96,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _dashboardStats = stats;
         _bedCapacity = bedCapacity;
-        if (residents.isNotEmpty) {
-          AppData.residents = residents.map((r) => <String, dynamic>{
+        if (loadedResidents != null) {
+          AppData.residents = loadedResidents.map((r) => <String, dynamic>{
             'name': r['full_name'] ?? r['name'] ?? 'Resident',
             'phone': r['phone'] ?? '',
             'email': r['email'] ?? '',
