@@ -134,6 +134,9 @@ def refresh_token(payload: RefreshRequest):
         raise AuthenticationError("Invalid or expired refresh token.")
     if claims.get("type") != "refresh":
         raise AuthenticationError("Invalid token type.")
+    # Per account, not only per address: a whole PG can share one router.
+    if settings.RATE_LIMIT_ENABLED and (wait := hit(f"fs-refresh:{claims['sub']}", 60, 60)):
+        raise TooManyRequestsError(f"Too many requests. Try again in {wait} seconds.")
     doc = repo.get_user(claims["sub"])
     if not doc or not doc.get("is_active"):
         raise AuthenticationError("Account is no longer active.")
