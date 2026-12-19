@@ -22,7 +22,9 @@ from app.core.exceptions import (
 )
 from app.core.security import get_password_hash, verify_password
 from app.firestore_db.client import db
-from app.firestore_db.fsutil import newest, newest_first_id, run_transaction, stream_all
+from app.firestore_db.fsutil import (
+    is_repeat, month_start_utc, newest, newest_first_id, run_transaction, stream_all, this_month, today_iso,
+)
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -44,14 +46,7 @@ def _with_id(snap) -> dict:
 
 def run_txn(fn: Callable) -> Any:
     """Runs fn(txn) as one Firestore transaction (all reads must come before the writes)."""
-    from google.cloud import firestore
-
-    try:
-        return firestore.transactional(fn)(db().transaction(max_attempts=10))
-    except ValueError as exc:
-        if str(exc).startswith("Failed to commit transaction"):
-            raise ConflictError("Someone else is changing this right now. Please try again.") from exc
-        raise
+    return run_transaction(fn)
 
 
 def _apply(txn, ops: list[tuple]) -> None:
@@ -940,7 +935,7 @@ def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Option
     user = _resident_login_doc(pending, secrets.token_urlsafe(16))
     patch = {
         "status": "ACTIVE", "approval_status": "APPROVED", "monthly_rent": monthly_rent, "rent_due_day": rent_due_day,
-        "check_in_date": datetime.now(timezone.utc).date().isoformat(), "updated_at": now_iso(),
+        "check_in_date": today_iso(), "updated_at": now_iso(),
         "kyc_due_at": _kyc_due_at(pending["company_id"]),
     }
 
@@ -1000,8 +995,9 @@ def _plan_deposit(resident: dict, entries: list[tuple[str, int, Optional[str]]],
     return {"security_deposit": held / 100, "deposit_ledger_started": True}, ops
 
 
-def record_deposit(resident_id: str, amount: float, *, note: Optional[str] = None, actor: Optional[dict] = None) -> dict:
-    """Adds money received to the deposit held (it never replaces it)."""
+def record_deposit(resident_id: str, amount: float, *, note: Optional[str] = None, actor: Optional[dict] = None,
+                   key: Optional[str] = None) -> dict:
+    """Adds money received to the deposit held (it never replaces it). The same request sent twice counts once."""
     paise = _paise(amount)
     if paise <= 0:
         raise BadRequestError("Enter the amount received.")
@@ -1010,7 +1006,13 @@ def record_deposit(resident_id: str, amount: float, *, note: Optional[str] = Non
         ref, r = _resident_in_txn(txn, resident_id)
         if r.get("status") not in LIVE_STATUSES:
             raise BadRequestError("A deposit can only be recorded for a current resident.")
+        before = db().collection("deposit_ledger").where("resident_id", "==", resident_id).stream(transaction=txn)
+        same = next((e for e in map(_with_id, before)
+                     if is_repeat(e, key, type="DEPOSIT_RECEIVED", amount=paise / 100, note=note)), None)
+        if same:
+            return {"deposit_held": float(r.get("security_deposit") or 0), "entry_id": same["id"]}
         fields, ops = _plan_deposit(r, [("DEPOSIT_RECEIVED", paise, note)], actor)
+        ops[-1][2]["repeat_key"] = key
         _apply(txn, ops + [("update", ref, {**fields, "updated_at": now_iso()})])
         write_audit("DEPOSIT_RECEIVED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
                     details={"amount": paise / 100, "deposit_held": fields["security_deposit"]}, txn=txn)
@@ -1086,17 +1088,20 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
     return get_resident(resident_id) or {}
 
 
-def checkout_resident(resident_id: str, *, deductions: float, force: bool = False, actor: Optional[dict] = None) -> dict:
+def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = False, actor: Optional[dict] = None) -> dict:
     """Moves a resident out: settles the deposit in the ledger, frees the bed, closes the login and
     releases its phone/email so the person can be registered again. Half the deposit is refundable;
-    `deductions` (dues + damage) come out of that half first."""
+    unpaid bills and `damage` come out of that half first, and whatever it does not cover stays as one bill."""
+    from app.firestore_db.ops import plan_checkout_bills
+
     def run(txn):
         ref, r = _resident_in_txn(txn, resident_id)
         if r.get("status") == "CHECKED_OUT":
             raise BadRequestError("Resident has already been checked out.")
         if r.get("status") not in LIVE_STATUSES:
             raise BadRequestError("Only a current resident can be checked out.")
-        held, owed = _paise(r.get("security_deposit")), _paise(deductions)
+        dues, close_bills = plan_checkout_bills(txn, r)
+        held, owed = _paise(r.get("security_deposit")), _paise(dues) + _paise(damage)
         refundable = held // 2
         covered = min(refundable, owed)
         if owed > covered and not force:
@@ -1117,11 +1122,11 @@ def checkout_resident(resident_id: str, *, deductions: float, force: bool = Fals
             ("DEPOSIT_DEDUCTED", covered, "Unpaid dues and damage"),
             ("DEPOSIT_REFUNDED", refundable - covered, "Refund on move-out")) if p > 0]
         fields, deposit_ops = _plan_deposit(r, entries, actor)
-        today = datetime.now(timezone.utc).date().isoformat()
-        out = {"deposit_held": held / 100, "refund": (refundable - covered) / 100, "still_owed": (owed - covered) / 100,
+        today = today_iso()
+        out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered) / 100, "still_owed": (owed - covered) / 100,
                "check_out_date": today, "bed_id": r.get("bed_id"), "bed_number": r.get("bed_number"),
                "bed_released": bool(r.get("bed_id"))}
-        _apply(txn, ops + deposit_ops + [("update", ref, {
+        _apply(txn, ops + deposit_ops + close_bills(out["still_owed"]) + [("update", ref, {
             **fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
             "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
             "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()})])
@@ -1149,7 +1154,7 @@ def payment_doc(*, company_id: str, property_id: str, resident_id: str, resident
     return {
         "company_id": company_id, "property_id": property_id, "resident_id": resident_id,
         "resident_name": resident_name, "room_number": room_number, "amount": float(amount),
-        "method": method, "status": status, "billing_month": billing_month or datetime.now(timezone.utc).strftime("%Y-%m"),
+        "method": method, "status": status, "billing_month": billing_month or this_month(),
         "bank_reference": None, "notes": None, "created_at": now_iso(), "paid_at": None, **extra,
     }
 
@@ -1211,14 +1216,6 @@ def update_payment(payment_id: str, patch: dict) -> dict:
     return {"id": payment_id, **ref.get().to_dict()}
 
 
-def record_manual_payment(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
-                           room_number: Optional[str], amount: float, notes: Optional[str] = None) -> dict:
-    """Owner records a payment directly as settled (cash/bank transfer collected in person)."""
-    return create_payment(company_id=company_id, property_id=property_id, resident_id=resident_id,
-                          resident_name=resident_name, room_number=room_number, amount=amount,
-                          method="MANUAL", status="SUCCESS", notes=notes, paid_at=now_iso())
-
-
 # ---------------------------------------------------------------------------
 # reports
 # ---------------------------------------------------------------------------
@@ -1236,15 +1233,16 @@ OPEN_COMPLAINTS = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
 def homes_overview(company_id: str) -> dict:
     """The owner's home screen: opened often, so it reads only this month's settled payments and what is
     open right now, not whole collections. Each of those reads is complete."""
+    from app.firestore_db.ops import amount_due, property_invoices
+
     props = list_properties(company_id)
-    month_start = datetime.now(timezone.utc).strftime("%Y-%m")
     open_by_property: dict[str, int] = {}
     for st in OPEN_COMPLAINTS:
         for c in stream_all(db().collection("complaints").where("company_id", "==", company_id).where("status", "==", st)):
             pid = (c.to_dict() or {}).get("property_id")
             open_by_property[pid] = open_by_property.get(pid, 0) + 1
     collected_by_property: dict[str, float] = {}
-    for pay in list_payments_paid_since(company_id, month_start):
+    for pay in list_payments_paid_since(company_id, month_start_utc(this_month())):
         collected_by_property[pay.get("property_id")] = collected_by_property.get(pay.get("property_id"), 0) + pay["amount"]
     homes = []
     for p in props:
@@ -1254,8 +1252,8 @@ def homes_overview(company_id: str) -> dict:
         beds = [_with_id(d) for d in db().collection("beds").where("property_id", "==", p["id"]).stream()]
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
         waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
-        collected = collected_by_property.get(p["id"], 0)
-        pending_amt = sum(pay["amount"] for pay in waiting)
+        collected = round(collected_by_property.get(p["id"], 0), 2)
+        due = amount_due(property_invoices(p["id"], active))
         room_ids = {b["room_id"] for b in beds}
         rooms_in_use = {b["room_id"] for b in occupied_beds}
         homes.append({
@@ -1264,7 +1262,7 @@ def homes_overview(company_id: str) -> dict:
             "free_beds": max(0, len(beds) - len(occupied_beds)),
             "occupancy_percent": round(len(occupied_beds) / len(beds) * 100, 1) if beds else None,
             "residents": len(active), "on_notice": len([r for r in active if r.get("status") == "NOTICE_PERIOD"]),
-            "collected_this_month": collected, "rent_due": pending_amt,
+            "collected_this_month": collected, "rent_due": due,
             "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
             "upi_to_confirm": len(waiting),
         })
@@ -1276,7 +1274,8 @@ def homes_overview(company_id: str) -> dict:
             "homes": len(homes), "rooms": total("rooms"), "empty_rooms": total("empty_rooms"), "beds": t_beds,
             "occupied_beds": t_occ, "free_beds": max(0, t_beds - t_occ),
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
-            "on_notice": total("on_notice"), "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
+            "on_notice": total("on_notice"), "collected_this_month": round(total("collected_this_month"), 2),
+            "rent_due": round(total("rent_due"), 2),
             "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"), "kyc_to_verify": 0,
             "access_paused": 0, "upi_to_confirm": total("upi_to_confirm"),
         },

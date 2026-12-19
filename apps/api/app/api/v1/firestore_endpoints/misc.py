@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.firestore_db import repo
+from app.firestore_db import ops, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
 from app.schemas.common import APIResponse
 
@@ -136,15 +136,15 @@ def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_
     call, which carries no property_id. No expense tracking exists in this deployment yet (the
     Expenses module is Postgres-only, not ported), so total_expenses/expense_count stay 0."""
     paid = repo.list_payments_by_company(current_user.company_id, status="SUCCESS")
-    pending = repo.list_payments_by_company(current_user.company_id, status="PENDING_VERIFICATION")
-    gross = sum(p["amount"] for p in paid)
+    due = sum(ops.amount_due(ops.property_invoices(p["id"])) for p in repo.list_properties(current_user.company_id))
+    gross = round(sum(p["amount"] for p in paid), 2)
     by_mode: dict[str, float] = {}
     for p in paid:
         mode = p.get("method") or "OTHER"
-        by_mode[mode] = by_mode.get(mode, 0) + p["amount"]
+        by_mode[mode] = round(by_mode.get(mode, 0) + p["amount"], 2)
     return APIResponse(success=True, message="Financial report.", data={
         "gross_collections": gross, "total_expenses": 0, "net_operating_profit": gross,
-        "pending_rent": sum(p["amount"] for p in pending), "collections_by_mode": by_mode,
+        "pending_rent": round(due, 2), "collections_by_mode": by_mode,
         "payment_count": len(paid), "expense_count": 0,
     })
 

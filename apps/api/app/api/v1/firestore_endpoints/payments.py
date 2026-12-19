@@ -4,7 +4,7 @@ Bank-side auto-verification, Razorpay and receipts/CSV export are out of scope f
 (see CHANGES_SUMMARY follow-up) — the owner confirms receipt by eye and settles manually, which
 is what "mark the payment as done" needs."""
 import re
-from typing import Optional
+from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,6 +20,11 @@ router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
+# One per opened form in the app, so the same form sent twice is recorded once. Older apps do not send it.
+RepeatKey = Annotated[Optional[str], Field(max_length=100)]
+Money = Annotated[float, Field(ge=0.01, le=99_999_999, allow_inf_nan=False)]
+
+
 class SettleRequest(BaseModel):
     bank_reference: str = Field(min_length=1, max_length=150)
     notes: Optional[str] = Field(default=None, max_length=1000)
@@ -27,8 +32,9 @@ class SettleRequest(BaseModel):
 
 class ManualPaymentRequest(BaseModel):
     resident_id: str
-    amount: float = Field(gt=0, allow_inf_nan=False)
+    amount: Money
     notes: Optional[str] = Field(default=None, max_length=1000)
+    idempotency_key: RepeatKey = None
 
 
 class UpiInitiateRequest(BaseModel):
@@ -48,7 +54,7 @@ def _parse_invoice_id(invoice_id: str) -> tuple[str, str]:
 def _out(p: dict) -> dict:
     return {
         "id": p["id"], "payment_number": p["id"][:8].upper(), "amount": p["amount"], "status": p["status"],
-        "payment_mode": p.get("method"), "resident_name": p.get("resident_name"), "invoice_number": None,
+        "payment_mode": p.get("method"), "resident_name": p.get("resident_name"), "invoice_number": p.get("invoice_number"),
         "transaction_ref": p.get("bank_reference"), "created_at": p.get("created_at"),
         "is_settled": p["status"] == "SUCCESS", "paid_at": p.get("paid_at"), "billing_month": p.get("billing_month"),
         "receipt_id": p["id"] if p["status"] == "SUCCESS" else None,
@@ -102,11 +108,11 @@ def record_manual_payment(payload: ManualPaymentRequest, current_user: FSUser = 
     resident = repo.get_resident(payload.resident_id)
     if not resident or resident.get("company_id") != current_user.company_id:
         raise NotFoundError("Resident not found.")
-    p = repo.record_manual_payment(
-        company_id=current_user.company_id, property_id=resident["property_id"], resident_id=resident["id"],
-        resident_name=resident.get("full_name"), room_number=resident.get("room_number"),
-        amount=payload.amount, notes=payload.notes,
-    )
+    bill = ops.resolve_bill(f"{resident['id']}:{ops.this_month()}")
+    if not bill:
+        raise BadRequestError("No rent is due from this resident.")
+    p, _ = ops.collect_on_bill(bill, resident, amount=payload.amount, method="MANUAL", bank_reference=None,
+                               notes=payload.notes, key=payload.idempotency_key)
     return APIResponse(success=True, message="Payment recorded as paid.", data=_out(p))
 
 
@@ -285,9 +291,10 @@ class CollectRequest(BaseModel):
     resident_id: str
     invoice_id: str
     property_id: str
-    collect_amount: float = Field(gt=0, allow_inf_nan=False)
+    collect_amount: Money
     payment_mode: str = Field(default="CASH", max_length=30)
     transaction_reference: Optional[str] = Field(default=None, max_length=150)
+    idempotency_key: RepeatKey = None
 
 
 @router.post("/collect", status_code=status.HTTP_201_CREATED)
@@ -302,7 +309,7 @@ def collect_payment(payload: CollectRequest, current_user: FSUser = Depends(requ
         raise NotFoundError("Resident not found.")
     p, still_due = ops.collect_on_bill(
         bill, resident, amount=payload.collect_amount, method=(payload.payment_mode or "CASH").upper(),
-        bank_reference=(payload.transaction_reference or "").strip() or None,
+        bank_reference=(payload.transaction_reference or "").strip() or None, key=payload.idempotency_key,
     )
     return APIResponse(success=True, message="Payment recorded.", data={
         "payment_id": p["id"], "receipt_id": p["id"], "receipt_number": f"RCPT-{p['id'][:8].upper()}",

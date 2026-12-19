@@ -138,8 +138,11 @@ def test_overlapping_collections_cannot_overpay(w):
     c = _charge(w, r, 1000)
     for bill_id, due in ((c["id"], 1000), (f"{r.id}:{_ops().this_month()}", 5000)):
         body = {"resident_id": r.id, "invoice_id": bill_id, "property_id": w.pid, "collect_amount": due}
-        codes = at_once(6, lambda i, body=body: w.call("POST", "/payments/collect", json=body).status_code)
-        assert sorted(codes) == [201] + [400] * 5
+        sent = at_once(6, lambda i, body=body: w.call("POST", "/payments/collect", json=body))
+        assert [x.status_code for x in sent] == [201] * 6
+        assert len({x.json()["data"]["payment_id"] for x in sent}) == 1  # the same tap, one payment
+        other = w.call("POST", "/payments/collect", json={**body, "payment_mode": "UPI", "transaction_reference": "UTR-9"})
+        assert other.status_code == 400
     assert _paid(c["id"]) == 1000
     assert len([p for p in _successes(r) if not p.get("charge_id")]) == 1
 
@@ -252,6 +255,6 @@ def test_csv_exports_neutralise_formulas(w):
     assert [csv_safe(v) for v in ("=1", "+1", "-1", "@x", "\tx", "\rx", "ok", -5, None)] == ["'=1", "'+1", "'-1", "'@x", "'\tx", "'\rx", "ok", -5, None]
     bed = w.repo.create_bed(property_id=w.pid, room_id="r", room_number="101", bed_number="A", monthly_rent=1)
     r = w.resident(full_name='=HYPERLINK("http://x","y")', bed_id=bed["id"])
-    w.repo.record_manual_payment(company_id=w.cid, property_id=w.pid, resident_id=r.id, resident_name=r.doc["full_name"], room_number="101", amount=10)
+    w.repo.create_payment(company_id=w.cid, property_id=w.pid, resident_id=r.id, resident_name=r.doc["full_name"], room_number="101", amount=10)
     for path in ("/reports/payments/export", f"/reports/occupancy/export?property_id={w.pid}"):
         assert "\"'=HYPERLINK(" in w.call("GET", path).text

@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator, Optional, TypeVar
 from zoneinfo import ZoneInfo
 
@@ -71,6 +71,19 @@ def run_transaction(body: Callable[..., T]) -> T:
                 raise
         time.sleep(random.uniform(0, min(1.5, 0.05 * 2**attempt)))
     raise ConflictError("Someone else is changing this right now. Please try again.")
+
+
+REPEAT_SECONDS = 20
+
+
+def is_repeat(doc: dict, key: Optional[str], **same) -> bool:
+    """Is `doc` the result of this very request, sent twice (double tap, or a retry after the reply was lost)?
+    Newer apps send a key per form. Older ones do not: for those, an identical entry seconds ago is the repeat."""
+    if any(doc.get(k) != v for k, v in same.items()):
+        return False
+    if key:
+        return doc.get("repeat_key") == key
+    return (doc.get("created_at") or "") > (datetime.now(timezone.utc) - timedelta(seconds=REPEAT_SECONDS)).isoformat()
 
 
 def stream_all(query) -> Iterator:

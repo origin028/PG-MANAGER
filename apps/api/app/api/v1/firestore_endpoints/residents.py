@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import repo
+from app.firestore_db import ops, repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse, PaginatedData
@@ -25,6 +25,7 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 class DepositRequest(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     note: Optional[str] = Field(default=None, max_length=255)
+    idempotency_key: Optional[str] = Field(default=None, max_length=100)  # see payments.RepeatKey
 
 
 class ResidentAccessRequest(BaseModel):
@@ -150,7 +151,9 @@ def get_resident_detail(resident_id: str, current_user: FSUser = Depends(require
 
 @router.patch("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
 def update_resident_details(resident_id: str, payload: ResidentPatchRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_resident(resident_id, current_user)
+    before = _own_resident(resident_id, current_user)
+    if payload.monthly_rent is not None:
+        ops.carry_unpaid_rent(before["property_id"])  # months that have ended keep the rent they had
     doc = repo.edit_resident(resident_id, payload.model_dump(exclude_none=True), actor=_actor(current_user))
     return APIResponse(success=True, message="Resident updated.", data=_detail(doc))
 
@@ -191,7 +194,8 @@ def get_deposit(resident_id: str, current_user: FSUser = Depends(require_fs_role
 @router.post("/{resident_id}/deposit", status_code=status.HTTP_200_OK)
 def record_deposit(resident_id: str, payload: DepositRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
-    data = repo.record_deposit(resident_id, float(payload.amount), note=payload.note, actor=_actor(current_user))
+    data = repo.record_deposit(resident_id, float(payload.amount), note=payload.note, actor=_actor(current_user),
+                               key=payload.idempotency_key)
     return APIResponse(success=True, message="Deposit recorded.", data=data)
 
 
@@ -282,26 +286,20 @@ class CheckoutRequest(BaseModel):
 
 @router.post("/{resident_id}/checkout", status_code=status.HTTP_200_OK)
 def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    """No invoicing system exists in this deployment (Postgres-only, not ported), so "unpaid dues"
-    is the same PENDING_VERIFICATION-payments proxy the resident dashboard already uses. Refund
+    """Unpaid dues are the same open bills the resident and "Who owes" see. Refund
     policy matches get_deposit/get_my_deposit: 50% of the held deposit is refundable, dues and
     damage charges come out of that share first."""
     doc = _own_resident(resident_id, current_user)
     if doc.get("status") == "CHECKED_OUT":
         raise BadRequestError("Resident has already been checked out.")
-    from app.firestore_db import ops
-
-    unpaid_dues = round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0)
-                            for b in ops.resident_open_bills(doc, repo.list_payments_for_resident(resident_id))
-                            if b["status"] != "PAID"), 2)
-    out = repo.checkout_resident(resident_id, deductions=unpaid_dues + payload.damage_charges,
-                                 force=payload.force_checkout, actor=_actor(current_user))
+    ops.carry_unpaid_rent(doc["property_id"])
+    out = repo.checkout_resident(resident_id, damage=payload.damage_charges, force=payload.force_checkout, actor=_actor(current_user))
     bed_id = out["bed_id"]
     return APIResponse(success=True, message="Resident checked out and bed released.", data={
         "resident_id": resident_id, "status": "CHECKED_OUT", "check_out_date": out["check_out_date"],
         "actual_check_out_date": out["check_out_date"],
         "bed_released": out["bed_released"], "bed_id": bed_id, "bed_number": out["bed_number"], "vacated_bed_id": bed_id,
-        "security_deposit": out["deposit_held"], "damage_charges": payload.damage_charges, "unpaid_invoices_total": unpaid_dues,
-        "outstanding_dues": unpaid_dues, "deposit_refund_amount": out["refund"],
+        "security_deposit": out["deposit_held"], "damage_charges": payload.damage_charges, "unpaid_invoices_total": out["dues"],
+        "outstanding_dues": out["dues"], "deposit_refund_amount": out["refund"],
         "net_payable_by_resident": out["still_owed"],
     })
