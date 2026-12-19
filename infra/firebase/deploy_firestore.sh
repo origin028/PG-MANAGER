@@ -46,12 +46,14 @@ put_secret() { # name value [update]
   fi
 }
 rand() { python3 -c "import secrets;print(secrets.token_urlsafe($1))"; }
-say "Secrets (5 of them: stays inside Secret Manager's free 6-secret tier)"
+say "Secrets (6 of them: stays inside Secret Manager's free 6-secret tier)"
 put_secret SECRET_KEY "$(rand 48)"
 put_secret ENCRYPTION_KEY "$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
 put_secret ADMIN_REGISTRATION_SUPER_KEY "$(rand 24)"
 put_secret ATTENDANCE_DEVICE_KEY "$(rand 24)"
 put_secret SMTP_PASSWORD "$SMTP_PASSWORD" update
+# The owner's first password. Only the seed job reads it, and only when no owner exists yet.
+put_secret BOOTSTRAP_OWNER_PASSWORD "$(rand 18)"
 
 say "Building the API image (Cloud Build)"
 gcloud builds submit "$ROOT/apps/api" --tag "$IMAGE"
@@ -70,13 +72,16 @@ say "API service (Cloud Run) - scales to zero, so it costs nothing when nobody's
 gcloud run deploy "$SERVICE" "${COMMON[@]}" --allow-unauthenticated --min-instances 0 --max-instances 1 \
   --cpu 1 --concurrency 40 --timeout 60 --port 8000
 
-say "Seeding the owner login and sample data (safe to re-run; skips if the owner already exists)"
-gcloud run jobs deploy pg-seed "${COMMON[@]}" --command python --args "scripts/bootstrap_firestore.py" --max-retries 1 --task-timeout 300 >/dev/null
+say "Seeding the owner login and sample data (changes nothing if any owner login already exists)"
+gcloud run jobs deploy pg-seed "${COMMON[@]}" --set-secrets "${SECRETS},BOOTSTRAP_OWNER_PASSWORD=BOOTSTRAP_OWNER_PASSWORD:latest" --command python --args "scripts/bootstrap_firestore.py" --max-retries 1 --task-timeout 300 >/dev/null
 gcloud run jobs execute pg-seed --region "$REGION" --wait
 
 URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
 say "Done"
 echo "API:    ${URL}"
 echo "Health: ${URL}/api/v1/health/live"
-echo "Owner login: admin@originliving.app / admin"
+echo "First deploy only: sign in as admin@originliving.app. Read the generated password with"
+echo "  gcloud secrets versions access latest --secret BOOTSTRAP_OWNER_PASSWORD"
+echo "and change it in the app (Settings). An owner login that already existed is untouched; if you are"
+echo "locked out of it, run apps/api/scripts/reset_firestore_password.py."
 echo "Next: set EXPO_PUBLIC_API_URL=${URL} and remove EXPO_PUBLIC_DEMO on Vercel, then redeploy the web app."

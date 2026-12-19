@@ -33,7 +33,7 @@ def _admin_email(company_id: str) -> Optional[str]:
 
 
 def send_resident_welcome_email(resident: dict) -> bool:
-    """Login is ready (phone number is both username and the first-time password) -- sent right
+    """Login is ready; the resident picks their own password with the code in this email -- sent right
     after onboard_resident or approve_resident links the login. Returns whether it actually sent,
     so the caller can report an accurate invite_sent status back to the owner (matching the
     Postgres path's data.invite_sent, which the add-resident screen reads to show sent/failed)."""
@@ -48,7 +48,6 @@ def send_resident_welcome_email(resident: dict) -> bool:
             lines=[
                 f"Hi {resident.get('full_name', 'there')}, your account at {pg_name} is ready.",
                 f"<b>Mobile number:</b> {resident.get('phone', '')}",
-                f"<b>Password:</b> {resident.get('phone', '')} (your mobile number -- change it after you sign in)",
                 "Use the Smart Group PGs app to view your rent, raise complaints, check the food menu, and more.",
                 f"Tap the button below to set your own password. Your one-time code is <b>{otp}</b> "
                 f"(it's already filled in for you, valid for {settings.INVITE_CODE_HOURS} hours).",
@@ -58,8 +57,8 @@ def send_resident_welcome_email(resident: dict) -> bool:
         )
         get_email_provider().send_email(
             email, f"Welcome to {pg_name} -- your login is ready",
-            f"Welcome to {pg_name}! Mobile number: {resident.get('phone', '')}. Password: {resident.get('phone', '')} "
-            f"(change it after you sign in). Set your password here: {set_password_url} (code: {otp}).",
+            f"Welcome to {pg_name}! Sign in with your mobile number: {resident.get('phone', '')}. "
+            f"Set your password here: {set_password_url} (code: {otp}).",
             body_html=html,
         )
         return True

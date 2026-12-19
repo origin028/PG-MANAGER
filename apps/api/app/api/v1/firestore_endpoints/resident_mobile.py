@@ -72,6 +72,7 @@ def get_portal_status(current_user: FSUser = Depends(require_fs_roles("RESIDENT"
     return APIResponse(success=True, message="Portal status.", data={
         "kyc_status": r.get("kyc_status", "PENDING"), "kyc_submitted": bool(r.get("kyc_submitted", False)),
         "days_left": r.get("kyc_days_left"), "kyc_notes": r.get("kyc_notes"),
+        "enabled": r.get("portal_enabled", True), "reason": r.get("portal_reason"),
     })
 
 
@@ -204,7 +205,7 @@ def get_my_kyc(current_user: FSUser = Depends(require_fs_roles("RESIDENT"))):
         "landmark": r.get("landmark") or "", "city": r.get("city") or "", "state": r.get("state") or "",
         "pincode": r.get("pincode") or "", "kyc_status": r.get("kyc_status", "PENDING"),
         "kyc_submitted": bool(r.get("kyc_submitted", False)), "kyc_notes": r.get("kyc_notes"),
-        "days_left": r.get("kyc_days_left"), "enabled": r.get("is_active", True),
+        "days_left": r.get("kyc_days_left"), "enabled": r.get("portal_enabled", True),
     })
 
 
