@@ -9,11 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
 from app.db.session import get_db
-from app.dependencies import require_roles
+from app.dependencies import accessible_property_ids, require_roles
 from app.models.meal_serving import MealServing
-from app.models.property import Property
 from app.models.resident import Resident
-from app.models.user import User, UserPropertyAccess
+from app.models.user import User
 from app.schemas.common import APIResponse
 from app.services.meal_service import MEALS, current_meal, scan, tz
 from app.services.kitchen_access import require_kitchen_enabled
@@ -24,10 +23,7 @@ KITCHEN_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER", "STAFF", "KITCHEN")
 
 def scanner_homes(db: Session, user: User) -> set[uuid.UUID]:
     """Homes this scanner may serve: explicitly assigned homes, else every home of their company."""
-    assigned = set(db.scalars(sa.select(UserPropertyAccess.property_id).where(UserPropertyAccess.user_id == user.id)))
-    if assigned and user.role.name != "SUPER_ADMIN":
-        return assigned
-    return set(db.scalars(sa.select(Property.id).where(Property.company_id == user.company_id)))
+    return set(accessible_property_ids(user, db))
 
 
 class ScanIn(BaseModel):
@@ -151,18 +147,34 @@ class StaffUpdate(BaseModel):
     is_active: bool | None = None
 
 
+def _phone_forms(value: str) -> set[str]:
+    """Every way a mobile number may be stored or typed; empty when the value is not a mobile number."""
+    from app.core.exceptions import BadRequestError
+    from app.services.otp_service import normalize_phone
+
+    try:
+        number = normalize_phone(value)
+    except BadRequestError:
+        return set()
+    return {number, f"+91{number}", f"91{number}", f"0{number}"}
+
+
 @router.post("/staff", status_code=status.HTTP_201_CREATED)
 def create_kitchen_staff(payload: StaffCreate, current_user: User = Depends(require_roles(*OWNER_ROLES)), db: Session = Depends(get_db)):
     import re
 
-    from app.core.exceptions import ConflictError
+    from app.core.exceptions import BadRequestError, ConflictError
     from app.core.security import get_password_hash
     from app.models.role import Role
 
     phone = re.sub(r"\D", "", payload.phone)[-10:]
     username = payload.username.strip().lower()
-    if db.scalar(sa.select(User.id).where(sa.or_(sa.func.lower(User.email) == username, User.phone == phone))):
+    # Logins accept email, username or phone, so a name used in any of them would be ambiguous.
+    taken = {username, *_phone_forms(username), *_phone_forms(phone)}
+    if db.scalar(sa.select(User.id).where(sa.or_(sa.func.lower(User.email).in_(taken), sa.func.lower(User.phone).in_(taken)))):
         raise ConflictError("That username or mobile number is already in use.")
+    if _phone_forms(username) and phone not in _phone_forms(username):
+        raise BadRequestError("A username cannot be someone else's mobile number. Use a name, or their own number.")
     role = db.scalar(sa.select(Role).where(Role.name == "KITCHEN"))
     if role is None:  # databases created before the kitchen module
         from app.services.role_service import ensure_system_roles_exist
@@ -179,7 +191,7 @@ def create_kitchen_staff(payload: StaffCreate, current_user: User = Depends(requ
 @router.patch("/staff/{staff_id}", status_code=status.HTTP_200_OK)
 def update_kitchen_staff(staff_id: uuid.UUID, payload: StaffUpdate, current_user: User = Depends(require_roles(*OWNER_ROLES)), db: Session = Depends(get_db)):
     from app.core.security import get_password_hash
-    from app.repositories.user_repository import UserRepository
+    from app.services.auth_service import revoke_all_sessions
 
     u = next((x for x in _staff(db, current_user.company_id) if x.id == staff_id), None)
     if not u:
@@ -188,7 +200,7 @@ def update_kitchen_staff(staff_id: uuid.UUID, payload: StaffUpdate, current_user
         u.password_hash = get_password_hash(payload.password)
     if payload.is_active is not None:
         u.is_active = payload.is_active
-    db.commit()
     if payload.password or payload.is_active is False:
-        UserRepository(db).revoke_all_refresh_tokens(u.id)  # sign them out everywhere
+        revoke_all_sessions(db, u.id)  # sign them out everywhere
+    db.commit()
     return APIResponse(success=True, message="Kitchen login updated.", data=_staff_out(u))

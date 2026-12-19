@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, Query, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import BadRequestError, NotFoundError
-from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access
-from app.models.property import Property, Company
+from app.core.exceptions import NotFoundError
+from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access, verify_record_access
+from app.models.property import Property
 from app.models.staff import Staff
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -23,25 +23,11 @@ def create_staff(
     db: Session = Depends(get_db),
 ):
     """Creates a new staff member profile."""
-    company_id = None
-    property_record = None
-
-    if payload.property_id:
-        verify_property_access(payload.property_id, current_user, db)
-        property_record = db.get(Property, payload.property_id)
-        if not property_record:
-            raise NotFoundError("Property not found.")
-        company_id = property_record.company_id
-    else:
-        first_company = db.scalar(sa.select(Company))
-        if first_company:
-            company_id = first_company.id
-
-    if not company_id:
-        raise BadRequestError("Cannot determine company for staff member.")
+    verify_record_access(current_user.company_id, payload.property_id, current_user, db)
+    property_record = db.get(Property, payload.property_id) if payload.property_id else None
 
     staff = Staff(
-        company_id=company_id,
+        company_id=current_user.company_id,
         property_id=payload.property_id,
         name=payload.name.strip(),
         role=payload.role.strip().upper(),
@@ -157,8 +143,7 @@ def get_staff_detail(
     if not staff:
         raise NotFoundError("Staff member not found.")
 
-    if staff.property_id:
-        verify_property_access(staff.property_id, current_user, db)
+    verify_record_access(staff.company_id, staff.property_id, current_user, db)
 
     read_data = StaffRead(
         id=staff.id,
@@ -196,8 +181,7 @@ def update_staff(
     if not staff:
         raise NotFoundError("Staff member not found.")
 
-    if staff.property_id:
-        verify_property_access(staff.property_id, current_user, db)
+    verify_record_access(staff.company_id, staff.property_id, current_user, db)
 
     update_data = payload.model_dump(exclude_unset=True)
     if not update_data:
@@ -239,8 +223,8 @@ def update_staff(
     if "is_active" in update_data and update_data["is_active"] is not None:
         staff.is_active = update_data["is_active"]
     if "property_id" in update_data:
-        if update_data["property_id"]:
-            verify_property_access(update_data["property_id"], current_user, db)
+        if update_data["property_id"] != staff.property_id:
+            verify_record_access(staff.company_id, update_data["property_id"], current_user, db)
         staff.property_id = update_data["property_id"]
 
     record_audit_log(
@@ -293,8 +277,7 @@ def delete_staff(
     if not staff:
         raise NotFoundError("Staff member not found.")
 
-    if staff.property_id:
-        verify_property_access(staff.property_id, current_user, db)
+    verify_record_access(staff.company_id, staff.property_id, current_user, db)
 
     staff.is_active = False
 

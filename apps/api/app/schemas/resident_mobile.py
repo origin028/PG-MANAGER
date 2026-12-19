@@ -286,9 +286,9 @@ VALID_COMPLAINT_PRIORITIES = {"LOW", "MEDIUM", "HIGH", "EMERGENCY"}
 class ResidentComplaintCreate(BaseModel):
     category: str = Field("OTHER", description="ELECTRICAL, PLUMBING, CLEANING, WIFI, FOOD, CARPENTRY, OTHER")
     title: str = Field(..., max_length=200, description="Short summary of the issue")
-    description: str = Field(..., description="Detailed description of the problem")
+    description: str = Field(..., max_length=5000, description="Detailed description of the problem")
     priority: str = Field("MEDIUM", description="LOW, MEDIUM, HIGH, EMERGENCY")
-    photo_path: Optional[str] = None
+    photo_path: Optional[str] = Field(None, max_length=512)
 
     @field_validator("category")
     @classmethod

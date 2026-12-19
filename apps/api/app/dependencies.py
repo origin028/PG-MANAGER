@@ -134,15 +134,54 @@ def verify_property_access(property_id: uuid.UUID, user: User, db: Session) -> N
             raise PermissionDeniedError(f"You do not have access rights for property '{property_id}'.")
         return
 
-    # Check property assignment junction table
-    has_specific_access = db.query(UserPropertyAccess).filter_by(user_id=user.id).first() is not None
-    if has_specific_access:
-        access = db.query(UserPropertyAccess).filter_by(
-            user_id=user.id, property_id=property_id
-        ).first()
-        if not access:
-            raise PermissionDeniedError(f"You do not have access rights for property '{property_id}'.")
-        return
+    # No assignment rows means company-wide access: self-registered owners rely on this.
+    assigned = assigned_property_ids(user, db)
+    if assigned and property_id not in assigned:
+        raise PermissionDeniedError(f"You do not have access rights for property '{property_id}'.")
+
+
+def assigned_property_ids(user: User, db: Session) -> list:
+    """Homes explicitly assigned to this user. Rows pointing at another company are ignored."""
+    return list(db.scalars(
+        sa.select(UserPropertyAccess.property_id)
+        .join(Property, Property.id == UserPropertyAccess.property_id)
+        .where(UserPropertyAccess.user_id == user.id, Property.company_id == user.company_id)
+    ).all())
+
+
+def has_company_wide_access(user: User, db: Session) -> bool:
+    """True for anyone who runs the whole company, not just some of its homes.
+
+    Owners can hold the PROPERTY_MANAGER role and get an assignment row for each home they
+    create, so having rows does not make someone a restricted manager. Leaving an active
+    home uncovered does.
+    """
+    if user.role.name == "SUPER_ADMIN":
+        return True
+    if user.role.name not in ("ADMIN", "OWNER", "PROPERTY_MANAGER"):
+        return False
+    assigned = assigned_property_ids(user, db)
+    if not assigned:
+        return True
+    uncovered = db.scalar(
+        sa.select(Property.id)
+        .where(Property.company_id == user.company_id, Property.is_active.is_(True), Property.id.not_in(assigned))
+        .limit(1)
+    )
+    return uncovered is None
+
+
+def verify_record_access(company_id: uuid.UUID, property_id: Optional[uuid.UUID], user: User, db: Session) -> None:
+    """Management access to a company record whose property is optional.
+
+    A record without a property belongs to the whole company, so it needs company-wide access.
+    """
+    if company_id != user.company_id:
+        raise PermissionDeniedError("Access to this record is not permitted.")
+    if property_id:
+        verify_property_access(property_id, user, db)
+    elif not has_company_wide_access(user, db):
+        raise PermissionDeniedError("Only someone who manages every home can do this. Please choose one of your homes.")
 
 
 def accessible_property_ids(user: User, db: Session) -> list:
@@ -156,7 +195,7 @@ def accessible_property_ids(user: User, db: Session) -> list:
         return [rp.property_id] if rp and rp.property_id else []
     in_company = sa.select(Property.id).where(Property.company_id == user.company_id)
     if user.role.name != "SUPER_ADMIN":
-        assigned = db.scalars(sa.select(UserPropertyAccess.property_id).where(UserPropertyAccess.user_id == user.id)).all()
+        assigned = assigned_property_ids(user, db)
         if assigned:
             in_company = in_company.where(Property.id.in_(assigned))
     return list(db.scalars(in_company).all())

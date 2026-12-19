@@ -4,18 +4,20 @@ from fastapi import APIRouter, Depends, Query, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError, PermissionDeniedError
+from app.core.exceptions import NotFoundError
 from app.dependencies import (
+    accessible_property_ids,
     get_current_active_resident,
     get_current_user,
     get_db,
     require_roles,
     verify_property_access,
+    verify_record_access,
 )
 from app.models.announcement import Announcement
 from app.models.property import Property
 from app.models.resident import Resident
-from app.models.user import User, UserPropertyAccess
+from app.models.user import User
 from app.schemas.announcement import (
     AnnouncementCreate,
     AnnouncementRead,
@@ -26,6 +28,16 @@ from app.schemas.common import APIResponse
 from app.services.audit_service import record_audit_log
 
 router = APIRouter()
+MANAGEMENT_ROLES = ("SUPER_ADMIN", "ADMIN", "OWNER", "PROPERTY_MANAGER")
+
+
+def _get_writable(announcement_id: uuid.UUID, user: User, db: Session) -> Announcement:
+    """Loads an announcement this user may change. Company-wide ones need company-wide access."""
+    ann = db.get(Announcement, announcement_id)
+    if not ann or ann.company_id != user.company_id:
+        raise NotFoundError("Announcement not found.")
+    verify_record_access(ann.company_id, ann.property_id, user, db)
+    return ann
 
 
 def _to_read_dto(ann: Announcement, db: Session) -> AnnouncementRead:
@@ -65,8 +77,7 @@ def create_announcement(
     db: Session = Depends(get_db),
 ):
     """Creates a new property or company-wide announcement."""
-    if payload.property_id:
-        verify_property_access(payload.property_id, current_user, db)
+    verify_record_access(current_user.company_id, payload.property_id, current_user, db)
 
     announcement = Announcement(
         company_id=current_user.company_id,
@@ -121,27 +132,18 @@ def list_announcements(
                 Announcement.property_id.is_(None),
             ),
         )
-    elif current_user.role.name == "PROPERTY_MANAGER":
-        has_specific_access = db.query(UserPropertyAccess).filter_by(user_id=current_user.id).first() is not None
-        if has_specific_access:
-            allowed_prop_ids = [
-                row.property_id
-                for row in db.query(UserPropertyAccess.property_id).filter_by(user_id=current_user.id).all()
-            ]
+    else:
+        if current_user.role.name != "SUPER_ADMIN":
             query = query.filter(
                 sa.or_(
-                    Announcement.property_id.in_(allowed_prop_ids),
+                    Announcement.property_id.in_(accessible_property_ids(current_user, db)),
                     Announcement.property_id.is_(None),
                 )
             )
-
-        if property_id:
-            verify_property_access(property_id, current_user, db)
-            query = query.filter(Announcement.property_id == property_id)
-        if is_active is not None:
-            query = query.filter(Announcement.is_active == is_active)
-    else:
-        # SUPER_ADMIN / OWNER
+            if property_id:
+                verify_property_access(property_id, current_user, db)
+        if current_user.role.name not in MANAGEMENT_ROLES:
+            query = query.filter(Announcement.is_active == True)
         if property_id:
             query = query.filter(Announcement.property_id == property_id)
         if is_active is not None:
@@ -213,8 +215,11 @@ def get_announcement(
             raise NotFoundError("Announcement not found.")
         if ann.property_id and ann.property_id != res_profile.property_id:
             raise NotFoundError("Announcement not found.")
-    elif current_user.role.name == "PROPERTY_MANAGER" and ann.property_id:
-        verify_property_access(ann.property_id, current_user, db)
+    else:
+        if not ann.is_active and current_user.role.name not in MANAGEMENT_ROLES:
+            raise NotFoundError("Announcement not found.")
+        if ann.property_id:
+            verify_property_access(ann.property_id, current_user, db)
 
     return APIResponse(
         success=True,
@@ -231,12 +236,7 @@ def update_announcement(
     db: Session = Depends(get_db),
 ):
     """Updates an existing announcement."""
-    ann = db.get(Announcement, announcement_id)
-    if not ann or ann.company_id != current_user.company_id:
-        raise NotFoundError("Announcement not found.")
-
-    if ann.property_id:
-        verify_property_access(ann.property_id, current_user, db)
+    ann = _get_writable(announcement_id, current_user, db)
 
     if payload.property_id is not None:
         if payload.property_id:
@@ -280,12 +280,7 @@ def update_announcement_status(
     db: Session = Depends(get_db),
 ):
     """Toggles or sets active/inactive status."""
-    ann = db.get(Announcement, announcement_id)
-    if not ann or ann.company_id != current_user.company_id:
-        raise NotFoundError("Announcement not found.")
-
-    if ann.property_id:
-        verify_property_access(ann.property_id, current_user, db)
+    ann = _get_writable(announcement_id, current_user, db)
 
     ann.is_active = payload.is_active
     db.commit()
@@ -317,12 +312,7 @@ def delete_announcement(
     db: Session = Depends(get_db),
 ):
     """Deletes an announcement permanently."""
-    ann = db.get(Announcement, announcement_id)
-    if not ann or ann.company_id != current_user.company_id:
-        raise NotFoundError("Announcement not found.")
-
-    if ann.property_id:
-        verify_property_access(ann.property_id, current_user, db)
+    ann = _get_writable(announcement_id, current_user, db)
 
     db.delete(ann)
     db.commit()

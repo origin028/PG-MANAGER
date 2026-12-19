@@ -48,6 +48,10 @@ from app.schemas.resident_mobile import (
 from app.services.upi_payment_service import compute_reconciliation_status
 
 
+MAX_COMPLAINTS_LISTED = 200  # newest first
+MAX_OPEN_COMPLAINTS = 50  # per resident
+
+
 class ResidentMobileService:
     def __init__(self, db: Session):
         self.db = db
@@ -560,14 +564,22 @@ class ResidentMobileService:
             sa.select(Complaint)
             .where(Complaint.resident_id == active_resident.id)
             .order_by(Complaint.created_at.desc())
+            .limit(MAX_COMPLAINTS_LISTED)
         ).all()
+        staff_names = dict(
+            self.db.execute(
+                sa.select(Staff.id, Staff.name)
+                .join(Property, Property.company_id == Staff.company_id)
+                .where(
+                    Property.id == active_resident.property_id,
+                    Staff.id.in_({c.assigned_staff_id for c in complaints if c.assigned_staff_id}),
+                )
+            ).tuples().all()
+        )
 
         items = []
         for c in complaints:
-            staff_name = None
-            if c.assigned_staff_id:
-                staff_member = self.db.get(Staff, c.assigned_staff_id)
-                staff_name = staff_member.name if staff_member else None
+            staff_name = staff_names.get(c.assigned_staff_id)
             items.append(
                 ResidentComplaintRead(
                     id=c.id,
@@ -591,6 +603,14 @@ class ResidentMobileService:
         self, active_resident: Resident, payload: ResidentComplaintCreate
     ) -> ResidentComplaintRead:
         """Creates a maintenance complaint for the resident's assigned PG."""
+        open_count = self.db.scalar(
+            sa.select(sa.func.count(Complaint.id)).where(
+                Complaint.resident_id == active_resident.id, Complaint.status.not_in(("RESOLVED", "CLOSED"))
+            )
+        ) or 0
+        if open_count >= MAX_OPEN_COMPLAINTS:
+            raise BadRequestError("You have too many open complaints. Please wait for some to be resolved first.")
+
         desc = payload.description.strip()
         complaint = Complaint(
             property_id=active_resident.property_id,

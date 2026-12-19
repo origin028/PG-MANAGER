@@ -143,6 +143,9 @@ class Settings(BaseSettings):
     # ---- Business rules ----------------------------------------------------
     DEPOSIT_REFUND_PERCENT: int = 50
     ATTENDANCE_DEVICE_KEY: str = ""  # shared secret the fingerprint bridge sends as X-Device-Key
+    # Company or property ids (comma separated) the shared key above may write for. Empty: it only works while
+    # the deployment has exactly one company. Per-property keys (POST /attendance/device-keys) replace it.
+    ATTENDANCE_DEVICE_KEY_SCOPE: str = ""
     RENT_DUE_DAY: int = 5
     PG_TIMEZONE: str = "Asia/Kolkata"  # meal times and 'today' are evaluated in this zone
     MEAL_PASS_TTL_SECONDS: int = 90  # resident QR rotates; a screenshot expires quickly

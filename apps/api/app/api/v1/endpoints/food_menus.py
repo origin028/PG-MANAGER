@@ -100,8 +100,7 @@ def list_food_menu(
     db: Session = Depends(get_db),
 ):
     """Lists weekly food menu items for a property."""
-    if current_user.role.name != "RESIDENT":
-        verify_property_access(property_id, current_user, db)
+    verify_property_access(property_id, current_user, db)
 
     query = sa.select(FoodMenu).where(FoodMenu.property_id == property_id)
 
@@ -154,8 +153,7 @@ def get_food_menu_item(
     if not item:
         raise NotFoundError("Food menu item not found.")
 
-    if current_user.role.name != "RESIDENT":
-        verify_property_access(item.property_id, current_user, db)
+    verify_property_access(item.property_id, current_user, db)
 
     read_data = FoodMenuRead(
         id=item.id,

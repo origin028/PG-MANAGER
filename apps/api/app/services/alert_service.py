@@ -15,11 +15,12 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.dependencies import assigned_property_ids
 from app.models.device_token import DeviceToken
 from app.models.notification import Notification
 from app.models.property import Property
 from app.models.role import Role
-from app.models.user import User, UserPropertyAccess
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -37,7 +38,7 @@ def recipients(db: Session, property_id: uuid.UUID) -> list[User]:
     out = []
     for u in users:
         if u.role.name == "PROPERTY_MANAGER":
-            assigned = db.scalars(sa.select(UserPropertyAccess.property_id).where(UserPropertyAccess.user_id == u.id)).all()
+            assigned = assigned_property_ids(u, db)
             if assigned and property_id not in assigned:
                 continue
         out.append(u)

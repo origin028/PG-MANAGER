@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
@@ -26,40 +26,81 @@ from app.services.notification_service import NotificationService
 router = APIRouter()
 
 
-def _enrich_complaint(c: Complaint, db: Session) -> ComplaintRead:
-    res = db.get(Resident, c.resident_id)
-    res_user = res.user if res else None
-    staff = db.get(Staff, c.assigned_staff_id) if c.assigned_staff_id else None
-    prop = db.get(Property, c.property_id)
+def _enrich_complaints(complaints: List[Complaint], db: Session) -> List[ComplaintRead]:
+    """Adds names in three queries however many complaints there are."""
+    residents = {
+        r.id: r for r in db.execute(
+            sa.select(Resident.id, User.full_name, User.phone)
+            .join(User, User.id == Resident.user_id)
+            .where(Resident.id.in_({c.resident_id for c in complaints}))
+        )
+    }
+    properties = {
+        p.id: p for p in db.execute(
+            sa.select(Property.id, Property.name, Property.company_id)
+            .where(Property.id.in_({c.property_id for c in complaints}))
+        )
+    }
+    staff = {
+        s.id: s for s in db.execute(
+            sa.select(Staff.id, Staff.name, Staff.company_id)
+            .where(Staff.id.in_({c.assigned_staff_id for c in complaints if c.assigned_staff_id}))
+        )
+    }
 
-    return ComplaintRead(
-        id=c.id,
-        property_id=c.property_id,
-        resident_id=c.resident_id,
-        assigned_staff_id=c.assigned_staff_id,
-        category=c.category,
-        title=c.title,
-        description=c.description,
-        priority=c.priority,
-        status=c.status,
-        resolution_notes=c.resolution_notes,
-        photo_path=c.photo_path,
-        resolved_at=c.resolved_at if hasattr(c, "resolved_at") else None,
-        created_at=c.created_at,
-        updated_at=c.updated_at,
-        assigned_staff_name=staff.name if staff else None,
-        resident_name=res_user.full_name if res_user else None,
-        resident_phone=res_user.phone if res_user else None,
-        property_name=prop.name if prop else None,
-    )
+    def _staff_name(c: Complaint) -> Optional[str]:
+        # Assignments made before the tenant check may still point at another company's staff.
+        member, prop = staff.get(c.assigned_staff_id), properties.get(c.property_id)
+        return member.name if member and prop and member.company_id == prop.company_id else None
+
+    return [
+        ComplaintRead(
+            id=c.id,
+            property_id=c.property_id,
+            resident_id=c.resident_id,
+            assigned_staff_id=c.assigned_staff_id,
+            category=c.category,
+            title=c.title,
+            description=c.description,
+            priority=c.priority,
+            status=c.status,
+            resolution_notes=c.resolution_notes,
+            photo_path=c.photo_path,
+            resolved_at=c.resolved_at if hasattr(c, "resolved_at") else None,
+            created_at=c.created_at,
+            updated_at=c.updated_at,
+            assigned_staff_name=_staff_name(c),
+            resident_name=residents[c.resident_id].full_name if c.resident_id in residents else None,
+            resident_phone=residents[c.resident_id].phone if c.resident_id in residents else None,
+            property_name=properties[c.property_id].name if c.property_id in properties else None,
+        )
+        for c in complaints
+    ]
+
+
+def _enrich_complaint(c: Complaint, db: Session) -> ComplaintRead:
+    return _enrich_complaints([c], db)[0]
+
+
+def _get_assignable_staff(staff_id: uuid.UUID, complaint: Complaint, user: User, db: Session) -> Staff:
+    """Staff of the complaint's own company whose home (if they have one) the caller also manages."""
+    staff = db.get(Staff, staff_id)
+    if not staff or staff.company_id != user.company_id:
+        raise NotFoundError("Staff member not found.")
+    if staff.property_id and staff.property_id != complaint.property_id:
+        verify_property_access(staff.property_id, user, db)
+    return staff
 
 
 @router.get("", response_model=APIResponse[List[ComplaintRead]], status_code=status.HTTP_200_OK)
 def list_complaints(
+    response: Response,
     property_id: Optional[uuid.UUID] = Query(None, description="Property ID filter"),
     status: Optional[str] = Query(None, description="Status filter (PENDING, ASSIGNED, IN_PROGRESS, RESOLVED, CLOSED)"),
     category: Optional[str] = Query(None, description="Category filter"),
     priority: Optional[str] = Query(None, description="Priority filter"),
+    limit: int = Query(500, ge=1, le=500, description="Most complaints to return, newest first"),
+    offset: int = Query(0, ge=0, description="How many to skip, for reading older pages"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -83,9 +124,10 @@ def list_complaints(
     if priority:
         query = query.where(Complaint.priority == priority.strip().upper())
 
-    query = query.order_by(Complaint.created_at.desc())
-    complaints = db.scalars(query).all()
-    items = [_enrich_complaint(c, db) for c in complaints]
+    total = db.scalar(sa.select(sa.func.count()).select_from(query.subquery())) or 0
+    query = query.order_by(Complaint.created_at.desc(), Complaint.id.desc()).limit(limit).offset(offset)
+    items = _enrich_complaints(db.scalars(query).all(), db)
+    response.headers["X-Total-Count"] = str(total)
 
     return APIResponse(
         success=True,
@@ -152,9 +194,7 @@ def update_complaint(
         complaint.resolution_notes = update_data["resolution_notes"]
     if "assigned_staff_id" in update_data:
         if update_data["assigned_staff_id"]:
-            staff = db.get(Staff, update_data["assigned_staff_id"])
-            if not staff:
-                raise NotFoundError("Assigned staff member not found.")
+            staff = _get_assignable_staff(update_data["assigned_staff_id"], complaint, current_user, db)
             complaint.assigned_staff_id = staff.id
             if complaint.status == "PENDING":
                 complaint.status = "ASSIGNED"
@@ -197,9 +237,7 @@ def assign_complaint(
 
     verify_property_access(complaint.property_id, current_user, db)
 
-    staff = db.get(Staff, payload.assigned_staff_id)
-    if not staff:
-        raise NotFoundError("Staff member not found.")
+    staff = _get_assignable_staff(payload.assigned_staff_id, complaint, current_user, db)
 
     complaint.assigned_staff_id = staff.id
     if complaint.status == "PENDING":
