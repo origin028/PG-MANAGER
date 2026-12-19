@@ -111,7 +111,8 @@ Environment variables: `NEXT_PUBLIC_API_URL` = `https://<api>`, `NEXT_PUBLIC_APP
 - `LICENSE_ENFORCED=false` (default): nothing is blocked. Keep it off while testing.
 - To sell to another customer later: `python scripts/license_keys.py genkeys` once (keep the private key
   offline), put the public key in `LICENSE_PUBLIC_KEY`, issue a key with
-  `LICENSE_PRIVATE_KEY=... python scripts/license_keys.py issue --beds 250 --to "Customer"`, set
+  `LICENSE_PRIVATE_KEY=... python scripts/license_keys.py issue --beds 250 --to "Customer" --company-id <id>`
+  (the owner sees the id as `company_id` in `GET /api/v1/settings/license`; only that company can use the key), set
   `LICENSE_ENFORCED=true`. The owner enters the key once (API: `POST /api/v1/settings/license/activate`);
   the key fixes the maximum number of beds and cannot be edited or forged.
 

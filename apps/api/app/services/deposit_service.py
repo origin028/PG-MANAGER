@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.exceptions import BadRequestError, ConflictError
 from app.models.deposit_ledger import (
     DEPOSIT_DEDUCTED,
     DEPOSIT_FORFEITED,
@@ -97,6 +98,38 @@ class DepositService:
             - totals.get(DEPOSIT_DEDUCTED, Decimal(0))
         )
 
+    def has_history(self, resident_id: uuid.UUID) -> bool:
+        return self.db.scalar(
+            sa.select(DepositLedgerEntry.id).where(DepositLedgerEntry.resident_id == resident_id).limit(1)
+        ) is not None
+
+    def held(self, resident: Resident) -> Decimal:
+        """Deposit held. Once any ledger entry exists only the ledger counts, even when its balance is 0.
+
+        Resident.security_deposit is used only for a resident who has never had a ledger entry.
+        """
+        if self.has_history(resident.id):
+            return max(self.balance(resident.id), Decimal(0))
+        return money(resident.security_deposit)
+
+    def set_agreed(self, resident: Resident, amount) -> None:
+        """Sets the deposit on the resident record. Not allowed to disagree with the ledger once there is one."""
+        value = Decimal(str(amount or 0))
+        if not value.is_finite() or value < 0:
+            raise BadRequestError("Security deposit must be zero or more.")
+        if money(value) == money(resident.security_deposit):
+            return
+        if resident.id and self.has_history(resident.id):
+            raise ConflictError(
+                "This resident's deposit is tracked by recorded receipts and refunds, so it cannot be typed over. "
+                "Record a deposit receipt instead."
+            )
+        resident.security_deposit = money(value)
+
+    def _lock(self, resident: Resident) -> None:
+        """Every ledger write for a resident waits its turn, so two requests cannot both see the same balance."""
+        self.db.execute(sa.select(Resident.id).where(Resident.id == resident.id).with_for_update())
+
     def entries(self, resident_id: uuid.UUID) -> List[DepositLedgerEntry]:
         return list(
             self.db.scalars(
@@ -110,6 +143,7 @@ class DepositService:
         amt = money(amount)
         if amt <= 0:
             raise ValueError("Deposit amount must be positive.")
+        self._lock(resident)
         entry = self._add(resident, company_id, DEPOSIT_RECEIVED, amt, note or "Security deposit received", user_id)
         resident.security_deposit = self.balance(resident.id) + amt  # running total held
         return entry
@@ -117,13 +151,13 @@ class DepositService:
     def settle_exit(
         self, resident: Resident, company_id, unpaid_dues, damage_charges, user_id
     ) -> ExitSettlement:
-        """Writes the exit entries. Deposit held is taken from the ledger, not from a mutable field."""
-        held = self.balance(resident.id)
-        if held == 0 and resident.security_deposit:
-            # Resident predates the ledger: seed it so history stays auditable.
-            self._add(resident, company_id, DEPOSIT_RECEIVED, resident.security_deposit,
+        """Writes the exit entries. The ledger decides what is held; afterwards nothing is."""
+        self._lock(resident)
+        held = self.held(resident)
+        if held > 0 and not self.has_history(resident.id):
+            # Resident predates the ledger: seed it, once ever, so history stays auditable.
+            self._add(resident, company_id, DEPOSIT_RECEIVED, held,
                       "Opening balance (migrated from resident record)", user_id)
-            held = money(resident.security_deposit)
         s = compute_exit_settlement(held, unpaid_dues, damage_charges)
         pct = settings.DEPOSIT_REFUND_PERCENT
         if s.forfeited > 0:
@@ -134,4 +168,5 @@ class DepositService:
                       "Unpaid dues / damage charges", user_id)
         if s.refund > 0:
             self._add(resident, company_id, DEPOSIT_REFUNDED, s.refund, "Refund to resident on move-out", user_id)
+        resident.security_deposit = Decimal("0.00")  # refunded, deducted or retained in full
         return s

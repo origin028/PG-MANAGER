@@ -42,12 +42,13 @@ def record_deposit(
     """Records a security deposit received from the resident (cash / UPI to the owner)."""
     resident = _load(db, resident_id, current_user)
     svc = DepositService(db)
+    before = svc.held(resident)
     entry = svc.record_received(resident, current_user.company_id, payload.amount, payload.note, current_user.id)
     db.commit()
     record_audit_log(
         db=db, action="DEPOSIT_RECEIVED", resource_type="resident", user_id=current_user.id,
         user_email=current_user.email, user_role=current_user.role.name, property_id=resident.property_id,
-        resource_id=str(resident.id), details={"amount": str(entry.amount)},
+        resource_id=str(resident.id), details={"amount": str(entry.amount), "held_before": str(before)},
     )
     return APIResponse(
         success=True, message="Deposit recorded.",
@@ -64,7 +65,7 @@ def get_deposit(
     """Ledger, current balance and what a move-out today would refund (50% policy)."""
     resident = _load(db, resident_id, current_user)
     svc = DepositService(db)
-    held = svc.balance(resident.id)
+    held = svc.held(resident)
     preview = compute_exit_settlement(held)
     return APIResponse(
         success=True, message="Deposit ledger retrieved.",

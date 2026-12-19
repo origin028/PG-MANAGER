@@ -23,13 +23,14 @@ from app.schemas.room import (
     RoomSummary,
     RoomUpdate,
 )
+from app.services.bed_allocation_service import may_see_occupant
 from app.services.bed_capacity_service import BedCapacityService
 from app.services.property_service import PropertyService
 
 router = APIRouter()
 
 
-def _build_room_read(room: Room, db: Session) -> RoomRead:
+def _build_room_read(room: Room, db: Session, viewer: User) -> RoomRead:
     beds = (
         db.query(Bed)
         .filter(Bed.room_id == room.id, Bed.is_deleted == False)
@@ -47,6 +48,7 @@ def _build_room_read(room: Room, db: Session) -> RoomRead:
         is_occ = (b.status == "OCCUPIED") or (res is not None)
         if is_occ:
             occupied_count += 1
+        show = may_see_occupant(viewer, res)
         bed_infos.append(
             BedInfoInRoom(
                 id=b.id,
@@ -54,8 +56,8 @@ def _build_room_read(room: Room, db: Session) -> RoomRead:
                 status="OCCUPIED" if res else b.status,
                 monthly_rent=float(b.monthly_rent) if b.monthly_rent is not None else float(room.base_monthly_rent or 0.0),
                 is_active=b.is_active,
-                resident_id=res.id if res else None,
-                resident_name=res.full_name if res else None,
+                resident_id=res.id if show else None,
+                resident_name=res.full_name if show else None,
             )
         )
     total_beds = len(beds)
@@ -171,7 +173,7 @@ def create_room(
     return APIResponse(
         success=True,
         message="Room created successfully.",
-        data=_build_room_read(room, db),
+        data=_build_room_read(room, db, current_user),
     )
 
 
@@ -338,7 +340,7 @@ def get_room_details(
     return APIResponse(
         success=True,
         message="Room details retrieved.",
-        data=_build_room_read(room, db),
+        data=_build_room_read(room, db, current_user),
     )
 
 
@@ -424,7 +426,7 @@ def update_room(
     return APIResponse(
         success=True,
         message="Room updated successfully.",
-        data=_build_room_read(room, db),
+        data=_build_room_read(room, db, current_user),
     )
 
 
@@ -466,6 +468,9 @@ def delete_room(
     if not room:
         raise NotFoundError("Room not found.")
     verify_property_access(room.property_id, current_user, db)
+
+    # Wait for anyone being given one of these beds right now (see claim_bed), then check.
+    db.execute(sa.select(Bed.id).where(Bed.room_id == room.id).order_by(Bed.id).with_for_update())
 
     # Check 1: Is the room or any of its beds currently occupied?
     active_resident = db.scalar(

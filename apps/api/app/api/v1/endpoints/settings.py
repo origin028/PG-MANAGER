@@ -198,10 +198,12 @@ def activate_license(
 
     if hit(f"license:{current_user.company_id}", 10, 3600):
         raise BadRequestError("Too many attempts. Try again in an hour.")
-    company = db.get(Company, current_user.company_id)
+    company = db.scalar(
+        sa.select(Company).where(Company.id == current_user.company_id).with_for_update().execution_options(populate_existing=True)
+    )
     if not company:
         raise NotFoundError("Company record not found.")
-    lic = license_service.activate(company, payload.key)
+    lic = license_service.activate(db, company, payload.key)
     record_audit_log(
         db=db, action="LICENSE_ACTIVATED", resource_type="companies", user_id=current_user.id, user_email=current_user.email,
         user_role=current_user.role.name if current_user.role else None, property_id=None, resource_id=str(company.id),

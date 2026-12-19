@@ -10,12 +10,14 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.services.file_service import FileService
-from app.services.deposit_service import DepositService, compute_exit_settlement, money
+from app.services.deposit_service import DepositService, compute_exit_settlement
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.core.security import get_password_hash
 from pydantic import BaseModel, Field
 
 from app.services.audit_service import record_audit_log
+from app.services.bed_allocation_service import claim_bed, release_bed, usable_room
+from app.services.finance_service import OPEN
 from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access
 from app.models.bed import Bed
 from app.models.invoice import Invoice
@@ -44,6 +46,17 @@ from app.schemas.resident_registration import (
 )
 from app.services.otp_service import normalize_phone
 from app.services.property_service import PropertyService
+
+
+def _login_account(resident: Resident, current_user: User, db: Session) -> Optional[User]:
+    """The resident's own login. Refuses a link to a staff, owner or other-company account."""
+    user = db.get(User, resident.user_id) if resident.user_id else None
+    if user and (user.company_id != current_user.company_id or not user.role or user.role.name != "RESIDENT"):
+        raise ConflictError(
+            "This resident record is linked to a login that is not a resident account of your company, "
+            "so it cannot be changed from here. Please contact support."
+        )
+    return user
 
 
 def mask_kyc_number(num: Optional[str]) -> Optional[str]:
@@ -116,6 +129,8 @@ def _build_resident_detail(resident: Resident, db: Session) -> ResidentDetailRea
         if getattr(resident, f"{kind}_path", None)
     ]
     return detail
+
+LIVING = ("ACTIVE", "NOTICE_PERIOD")
 
 router = APIRouter()
 
@@ -200,24 +215,10 @@ def onboard_resident(
     room_id = payload.room_id
     bed = None
     if payload.bed_id:
-        bed = db.scalar(sa.select(Bed).where(Bed.id == payload.bed_id).with_for_update())
-        if not bed:
-            raise NotFoundError("Specified bed not found.")
-        if bed.property_id != payload.property_id:
-            raise BadRequestError("Bed does not belong to the selected property.")
-
-        occ = db.scalar(sa.select(Resident).where(Resident.bed_id == bed.id, Resident.status == "ACTIVE"))
-        if occ or bed.status != "AVAILABLE":
-            raise ConflictError(f"Bed '{bed.bed_number}' is already occupied or unavailable.")
-
-        bed.status = "OCCUPIED"
+        bed = claim_bed(db, payload.bed_id, payload.property_id, room_id=payload.room_id)
         room_id = bed.room_id
     elif payload.room_id:
-        room = db.scalar(sa.select(Room).where(Room.id == payload.room_id))
-        if not room:
-            raise NotFoundError("Specified room not found.")
-        if room.property_id != payload.property_id:
-            raise BadRequestError("Room does not belong to the selected property.")
+        usable_room(db, payload.room_id, payload.property_id)
 
     # Get Resident Role
     resident_role = db.scalar(sa.select(Role).where(Role.name == "RESIDENT"))
@@ -265,12 +266,12 @@ def onboard_resident(
         pincode=payload.pincode,
         check_in_date=payload.check_in_date or date.today(),
         monthly_rent=rent_val,
-        security_deposit=payload.security_deposit or 0.00,
         status="ACTIVE",
         kyc_status="PENDING",
         id_proof_type=payload.id_proof_type,
         id_proof_number_masked=masked_doc,
     )
+    DepositService(db).set_agreed(resident, payload.security_deposit)
     db.add(resident)
     db.flush()
     from app.services import portal_service
@@ -355,6 +356,7 @@ def set_resident_password(
     admin account.
     """
     from app.core.rate_limit import hit
+    from app.services.auth_service import revoke_all_sessions
 
     wait = hit(f"set-password:{current_user.id}", 10, 3600)
     if wait:
@@ -364,10 +366,11 @@ def set_resident_password(
     if not resident:
         raise NotFoundError("Resident not found.")
     verify_property_access(resident.property_id, current_user, db)
-    user = db.get(User, resident.user_id) if resident.user_id else None
+    user = _login_account(resident, current_user, db)
     if not user:
         raise BadRequestError("This resident has no linked login account.")
     user.password_hash = get_password_hash(payload.password)
+    revoke_all_sessions(db, user.id)  # whoever was signed in with the old password is signed out
     record_audit_log(
         db=db, action="RESIDENT_PASSWORD_SET", resource_type="residents",
         user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,
@@ -391,7 +394,7 @@ def send_login_invite(
     if not resident:
         raise NotFoundError("Resident not found.")
     verify_property_access(resident.property_id, current_user, db)
-    user = db.get(User, resident.user_id) if resident.user_id else None
+    user = _login_account(resident, current_user, db)
     if not user or not user.email:
         raise BadRequestError("Add the resident's email address first.")
     if not user.is_active or resident.status not in ("ACTIVE", "NOTICE_PERIOD"):
@@ -595,7 +598,9 @@ def approve_resident_registration(
     """
     from app.services.audit_service import record_audit_log
 
-    resident = db.get(Resident, resident_id)
+    resident = db.scalar(
+        sa.select(Resident).where(Resident.id == resident_id).with_for_update()
+    )
     if not resident:
         raise NotFoundError("Resident record not found.")
 
@@ -612,58 +617,26 @@ def approve_resident_registration(
             f"Resident is not pending approval (current status: '{resident.status}')."
         )
 
-    user = db.get(User, resident.user_id)
+    user = _login_account(resident, current_user, db)
     if not user:
         raise NotFoundError("User record linked to resident not found.")
 
     # Handle optional room/bed allocation
     if payload.bed_id:
-        # Use SELECT ... FOR UPDATE to serialize concurrent approvals competing for the same bed
-        bed = db.scalar(
-            sa.select(Bed).where(Bed.id == payload.bed_id).with_for_update()
+        bed = claim_bed(
+            db, payload.bed_id, resident.property_id, room_id=payload.room_id, resident_id=resident.id
         )
-        if not bed:
-            raise NotFoundError("Specified bed not found.")
-
-        bed_room = db.get(Room, bed.room_id)
-        if not bed_room:
-            raise NotFoundError("Room associated with the specified bed not found.")
-
-        if bed_room.property_id != resident.property_id:
-            raise BadRequestError("Specified bed does not belong to this property.")
-
-        if payload.room_id and payload.room_id != bed.room_id:
-            raise BadRequestError("Specified bed does not belong to the selected room.")
-
-        # Check bed occupancy: active resident allocation or non-available status
-        occupied = db.scalar(
-            sa.select(Resident).where(
-                Resident.bed_id == payload.bed_id,
-                Resident.status == "ACTIVE",
-                Resident.id != resident.id,
-            )
-        )
-        if occupied or bed.status != "AVAILABLE":
-            raise ConflictError("The selected bed is already occupied by another active resident.")
-
         resident.room_id = bed.room_id
         resident.bed_id = bed.id
-        bed.status = "OCCUPIED"
-
     elif payload.room_id:
-        room = db.get(Room, payload.room_id)
-        if not room:
-            raise NotFoundError("Specified room not found.")
-        if room.property_id != resident.property_id:
-            raise BadRequestError("Specified room does not belong to this property.")
-        resident.room_id = room.id
+        resident.room_id = usable_room(db, payload.room_id, resident.property_id).id
 
     if payload.monthly_rent is not None:
         resident.monthly_rent = payload.monthly_rent
     if payload.rent_due_day is not None:
         resident.rent_due_day = payload.rent_due_day
     if payload.security_deposit is not None:
-        resident.security_deposit = payload.security_deposit
+        DepositService(db).set_agreed(resident, payload.security_deposit)
     if payload.check_in_date is not None:
         resident.check_in_date = payload.check_in_date
 
@@ -784,7 +757,9 @@ def reject_resident_registration(
     if not payload.reason or not payload.reason.strip():
         raise BadRequestError("A non-empty rejection reason is required.")
 
-    resident = db.get(Resident, resident_id)
+    resident = db.scalar(
+        sa.select(Resident).where(Resident.id == resident_id).with_for_update().execution_options(populate_existing=True)
+    )
     if not resident:
         raise NotFoundError("Resident record not found.")
 
@@ -798,7 +773,7 @@ def reject_resident_registration(
             f"Resident is not pending approval (current status: '{resident.status}')."
         )
 
-    user = db.get(User, resident.user_id)
+    user = _login_account(resident, current_user, db)
     if not user:
         raise NotFoundError("User record linked to resident not found.")
 
@@ -895,7 +870,7 @@ def checkout_resident(
     from app.services.audit_service import record_audit_log
 
     resident = db.scalar(
-        sa.select(Resident).where(Resident.id == resident_id).with_for_update()
+        sa.select(Resident).where(Resident.id == resident_id).with_for_update().execution_options(populate_existing=True)
     )
     if not resident:
         raise NotFoundError("Resident record not found.")
@@ -909,7 +884,7 @@ def checkout_resident(
     unpaid_invoices = db.scalars(
         sa.select(Invoice).where(
             Invoice.resident_id == resident.id,
-            Invoice.status.in_(("PENDING", "PARTIALLY_PAID")),
+            Invoice.status.in_(OPEN),
         )
     ).all()
     unpaid_dues = sum((Decimal(str(inv.amount)) - Decimal(str(inv.paid_amount)) for inv in unpaid_invoices), Decimal("0.00"))
@@ -918,7 +893,7 @@ def checkout_resident(
     # Owner policy: a fixed share (default 50%) of the deposit is refundable regardless of stay length;
     # unpaid dues and damages come out of that refundable share.
     deposit_service = DepositService(db)
-    held = deposit_service.balance(resident.id) or money(resident.security_deposit)
+    held = deposit_service.held(resident)
     preview = compute_exit_settlement(held, unpaid_dues, damage_charges)
     if preview.net_payable_by_resident > 0 and not payload.force_checkout:
         raise ConflictError(
@@ -936,9 +911,8 @@ def checkout_resident(
     bed_number = None
     old_bed_id = resident.bed_id
     if resident.bed_id:
-        bed = db.scalar(sa.select(Bed).where(Bed.id == resident.bed_id).with_for_update())
+        bed = release_bed(db, resident.bed_id)
         if bed:
-            bed.status = "AVAILABLE"
             bed_number = bed.bed_number
             bed_released = True
         resident.bed_id = None
@@ -950,7 +924,8 @@ def checkout_resident(
     resident.actual_check_out_date = checkout_dt
 
     user = db.get(User, resident.user_id)
-    if user:
+    # A badly linked record must not be able to switch off an owner's or another company's login.
+    if user and user.company_id == current_user.company_id and user.role.name == "RESIDENT":
         user.is_active = False
 
     db.commit()
@@ -1100,45 +1075,53 @@ def update_resident_details(
     db: Session = Depends(get_db),
 ):
     """Updates resident profile, contacts, rent, or handles room/bed reallocation."""
-    resident = db.scalar(sa.select(Resident).where(Resident.id == resident_id))
+    resident = db.scalar(
+        sa.select(Resident).where(Resident.id == resident_id).with_for_update().execution_options(populate_existing=True)
+    )
     if not resident:
         raise NotFoundError("Resident record not found.")
     verify_property_access(resident.property_id, current_user, db)
 
-    user = db.get(User, resident.user_id) if resident.user_id else None
-
     update_dict = payload.model_dump(exclude_unset=True)
+    changed_fields = sorted(update_dict)
+    old_status = resident.status
+
+    # Name, phone and email live on the login account, so it has to be this company's resident account.
+    edits_login = any(update_dict.get(f) for f in ("full_name", "name", "phone", "email"))
+    user = _login_account(resident, current_user, db) if edits_login else None
+
+    new_status = (update_dict.pop("status", None) or resident.status).strip().upper()
+    if new_status != resident.status:
+        if new_status == "CHECKED_OUT":
+            raise BadRequestError("Use check-out to move a resident out, so their dues and deposit are settled.")
+        if new_status not in LIVING or resident.status not in (*LIVING, "CHECKED_OUT"):
+            raise BadRequestError(f"A resident cannot be changed from '{resident.status}' to '{new_status}' here.")
+        resident.status = new_status
 
     # Reallocation logic
+    new_room_id = update_dict.pop("room_id", None)
     if "bed_id" in update_dict:
-        new_bed_id = update_dict["bed_id"]
+        new_bed_id = update_dict.pop("bed_id")
         if new_bed_id != resident.bed_id:
-            # Free old bed
-            if resident.bed_id:
-                old_bed = db.get(Bed, resident.bed_id)
-                if old_bed:
-                    old_bed.status = "AVAILABLE"
-
+            old_bed_id = resident.bed_id
             if new_bed_id is not None:
-                new_bed = db.scalar(sa.select(Bed).where(Bed.id == new_bed_id).with_for_update())
-                if not new_bed:
-                    raise NotFoundError("New bed not found.")
-                if new_bed.property_id != resident.property_id:
-                    raise BadRequestError("New bed does not belong to this property.")
-                occ = db.scalar(sa.select(Resident).where(Resident.bed_id == new_bed.id, Resident.status == "ACTIVE", Resident.id != resident.id))
-                if occ or new_bed.status != "AVAILABLE":
-                    raise ConflictError(f"Bed '{new_bed.bed_number}' is already occupied.")
-
-                new_bed.status = "OCCUPIED"
-                resident.bed_id = new_bed.id
+                if resident.status in ("CHECKED_OUT", "REJECTED"):
+                    raise BadRequestError("This resident is not living here, so they cannot be given a bed.")
+                new_bed = claim_bed(
+                    db, new_bed_id, resident.property_id, room_id=new_room_id, resident_id=resident.id
+                )
                 resident.room_id = new_bed.room_id
-            else:
-                resident.bed_id = None
-        update_dict.pop("bed_id")
-
-    if "room_id" in update_dict and "bed_id" not in payload.model_fields_set:
-        resident.room_id = update_dict["room_id"]
-        update_dict.pop("room_id")
+            elif new_room_id:
+                resident.room_id = usable_room(db, new_room_id, resident.property_id).id
+            resident.bed_id = new_bed_id
+            if old_bed_id:
+                release_bed(db, old_bed_id)
+    elif new_room_id and new_room_id != resident.room_id:
+        if resident.bed_id:
+            raise BadRequestError("Choose a bed in the new room to move this resident.")
+        resident.room_id = usable_room(db, new_room_id, resident.property_id).id
+    elif "room_id" in payload.model_fields_set and new_room_id is None and not resident.bed_id:
+        resident.room_id = None
 
     full_name_val = update_dict.pop("full_name", None) or update_dict.pop("name", None)
     if full_name_val and str(full_name_val).strip():
@@ -1183,8 +1166,11 @@ def update_resident_details(
         resident.monthly_rent = float(rent_val)
 
     deposit_val = update_dict.pop("deposit", None)
+    if deposit_val is None:
+        deposit_val = update_dict.get("security_deposit")
+    update_dict.pop("security_deposit", None)
     if deposit_val is not None:
-        resident.security_deposit = float(deposit_val)
+        DepositService(db).set_agreed(resident, deposit_val)
 
     dob_val = update_dict.pop("dob", None)
     if dob_val and isinstance(dob_val, str) and dob_val.strip():
@@ -1204,6 +1190,12 @@ def update_resident_details(
         if hasattr(resident, f):
             setattr(resident, f, v)
 
+    record_audit_log(
+        db=db, action="RESIDENT_UPDATED", resource_type="residents",
+        user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,
+        company_id=current_user.company_id, property_id=resident.property_id, resource_id=str(resident.id),
+        details={"updated_fields": changed_fields, "old_status": old_status, "new_status": resident.status}, commit=False,
+    )
     db.commit()
     db.refresh(resident)
 

@@ -13,15 +13,17 @@ from app.models.room import Room
 from app.models.user import User
 from app.schemas.bed import BedBulkCreate, BedCreate, BedRead, BedSummary, BedUpdate
 from app.schemas.common import APIResponse
+from app.services.bed_allocation_service import may_see_occupant
 from app.services.bed_capacity_service import BedCapacityService
 from app.services.property_service import PropertyService
 
 router = APIRouter()
 
 
-def _build_bed_read(bed: Bed, db: Session) -> BedRead:
+def _build_bed_read(bed: Bed, db: Session, viewer: User) -> BedRead:
     res = db.query(Resident).filter(Resident.bed_id == bed.id, Resident.status.in_(("ACTIVE", "NOTICE_PERIOD"))).first()
     room = db.scalar(sa.select(Room).where(Room.id == bed.room_id))
+    show = may_see_occupant(viewer, res)
     return BedRead(
         id=bed.id,
         property_id=bed.property_id,
@@ -31,8 +33,8 @@ def _build_bed_read(bed: Bed, db: Session) -> BedRead:
         status="OCCUPIED" if res else bed.status,
         monthly_rent=float(bed.monthly_rent) if bed.monthly_rent is not None else (float(room.base_monthly_rent) if room else 0.0),
         is_active=bed.is_active,
-        current_resident_id=res.id if res else None,
-        current_resident_name=res.full_name if res else None,
+        current_resident_id=res.id if show else None,
+        current_resident_name=res.full_name if show else None,
         created_at=bed.created_at,
         updated_at=bed.updated_at,
     )
@@ -92,7 +94,7 @@ def create_bed(
     return APIResponse(
         success=True,
         message=f"Bed '{clean_num}' added to room '{room.room_number}'.",
-        data=_build_bed_read(bed, db),
+        data=_build_bed_read(bed, db, current_user),
     )
 
 
@@ -158,7 +160,7 @@ def create_beds_bulk(
     return APIResponse(
         success=True,
         message=f"Added {len(created_beds)} beds to room '{room.room_number}'.",
-        data=[_build_bed_read(b, db) for b in created_beds],
+        data=[_build_bed_read(b, db, current_user) for b in created_beds],
     )
 
 
@@ -240,7 +242,7 @@ def get_bed_details(
     return APIResponse(
         success=True,
         message="Bed details retrieved.",
-        data=_build_bed_read(bed, db),
+        data=_build_bed_read(bed, db, current_user),
     )
 
 
@@ -252,7 +254,8 @@ def update_bed(
     db: Session = Depends(get_db),
 ):
     """Updates bed details, status (MAINTENANCE, AVAILABLE), or monthly rent."""
-    bed = db.scalar(sa.select(Bed).where(Bed.id == bed_id, Bed.is_deleted == False))
+    # Locked so this cannot overlap with a resident being given the bed (see claim_bed).
+    bed = db.scalar(sa.select(Bed).where(Bed.id == bed_id, Bed.is_deleted == False).with_for_update())
     if not bed:
         raise NotFoundError("Bed not found.")
     verify_property_access(bed.property_id, current_user, db)
@@ -293,7 +296,7 @@ def update_bed(
     return APIResponse(
         success=True,
         message="Bed updated successfully.",
-        data=_build_bed_read(bed, db),
+        data=_build_bed_read(bed, db, current_user),
     )
 
 
@@ -304,7 +307,8 @@ def delete_bed(
     db: Session = Depends(get_db),
 ):
     """Soft-deletes a bed if not currently occupied."""
-    bed = db.scalar(sa.select(Bed).where(Bed.id == bed_id, Bed.is_deleted == False))
+    # Locked so this cannot overlap with a resident being given the bed (see claim_bed).
+    bed = db.scalar(sa.select(Bed).where(Bed.id == bed_id, Bed.is_deleted == False).with_for_update())
     if not bed:
         raise NotFoundError("Bed not found.")
     verify_property_access(bed.property_id, current_user, db)

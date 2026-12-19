@@ -23,6 +23,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.dependencies import accessible_property_ids
 from app.models.bed import Bed
 from app.models.deposit_ledger import DEPOSIT_RECEIVED, DEPOSIT_REFUNDED, DepositLedgerEntry
 from app.models.expense import Expense
@@ -31,6 +32,7 @@ from app.models.payment import Payment
 from app.models.property import Property
 from app.models.resident import Resident
 from app.models.room import Room
+from app.models.user import User, UserPropertyAccess
 from app.services.meal_service import tz
 
 PAID = ("SUCCESS", "PAID")
@@ -61,6 +63,7 @@ def previous_month(month: date) -> date:
 class Scope:
     company_id: uuid.UUID
     property_ids: list[uuid.UUID]
+    include_company_costs: bool = True  # expenses that belong to no single property
 
 
 def scope_for(db: Session, company_id: uuid.UUID, property_id: Optional[uuid.UUID]) -> Scope:
@@ -68,6 +71,17 @@ def scope_for(db: Session, company_id: uuid.UUID, property_id: Optional[uuid.UUI
     if property_id is not None:
         ids = [i for i in ids if i == property_id]
     return Scope(company_id, ids)
+
+
+def scope_for_user(db: Session, user: User, property_id: Optional[uuid.UUID]) -> Scope:
+    """scope_for, cut down to what this user may see. Someone assigned to some PGs gets only those PGs' figures."""
+    scope = scope_for(db, user.company_id, property_id)
+    allowed = set(accessible_property_ids(user, db))
+    scope.property_ids = [i for i in scope.property_ids if i in allowed]
+    scope.include_company_costs = user.role.name == "SUPER_ADMIN" or not db.scalar(
+        sa.select(UserPropertyAccess.id).where(UserPropertyAccess.user_id == user.id).limit(1)
+    )
+    return scope
 
 
 def month_summary(db: Session, scope: Scope, month: date, today: Optional[date] = None) -> dict:
@@ -93,7 +107,8 @@ def month_summary(db: Session, scope: Scope, month: date, today: Optional[date] 
     erows = db.execute(
         sa.select(Expense.category, sa.func.coalesce(sa.func.sum(Expense.amount), 0))
         .where(Expense.company_id == scope.company_id, Expense.date >= start, Expense.date < end,
-               sa.or_(Expense.property_id.in_(props), Expense.property_id.is_(None)))
+               sa.or_(Expense.property_id.in_(props), Expense.property_id.is_(None)) if scope.include_company_costs
+               else Expense.property_id.in_(props))
         .group_by(Expense.category)
     ).all()
     by_category = {c: _d(a) for c, a in erows}
