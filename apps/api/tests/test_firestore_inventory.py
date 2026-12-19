@@ -378,3 +378,11 @@ def test_the_same_person_cannot_live_in_two_homes(w):
     for clash in (SimpleNamespace(phone=who.phone, email=someone().email), SimpleNamespace(phone=someone().phone, email=who.email.upper())):
         assert onboard(second, who=clash).status_code == 409
         assert onboard(w, who=clash).status_code == 409
+
+
+def test_several_changes_to_one_person_at_once_all_get_an_answer(w):
+    r, room = ok(onboard(w), 201), new_room(w, beds=3)
+    url = f"/residents/{r['id']}"
+    calls = [("POST", f"{url}/kyc/verify", {}), ("POST", f"{url}/kyc/reject", {"notes": "Blurry"}), ("POST", f"{url}/access", {"enabled": True}),
+             ("POST", f"{url}/kyc/verify", {}), ("PATCH", f"/rooms/{room['id']}", {"room_number": "102"})]
+    assert [x.status_code for x in at_once(len(calls), lambda i: w.call(calls[i][0], calls[i][1], json=calls[i][2]))] == [200] * len(calls)

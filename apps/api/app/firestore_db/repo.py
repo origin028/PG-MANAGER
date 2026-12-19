@@ -1164,7 +1164,14 @@ def set_resident_access(resident_id: str, enabled: bool, *, actor: Optional[dict
     patch: dict = {"portal_enabled": enabled, "portal_reason": None if enabled else PAUSED_BY_OWNER, "updated_at": now_iso()}
     if enabled and r["kyc_days_left"] == 0:
         patch["kyc_due_at"] = _kyc_due_at(r["company_id"])
-    db().collection("residents").document(resident_id).update(patch)
+    ref = db().collection("residents").document(resident_id)
+
+    def body(txn):
+        if _resident_in_txn(txn, resident_id)[1].get("status") not in LIVE_STATUSES:
+            raise BadRequestError("App access can only be changed for a current resident.")
+        txn.update(ref, patch)
+
+    run_transaction(body)
     if not enabled and r.get("user_id"):
         revoke_sessions(r["user_id"])
     write_audit("RESIDENT_ACCESS_ON" if enabled else "RESIDENT_ACCESS_OFF", company_id=r["company_id"], resource_id=resident_id, actor=actor)
@@ -1269,7 +1276,8 @@ def checkout_resident(resident_id: str, *, deductions: float, force: bool = Fals
 def update_resident(resident_id: str, patch: dict) -> dict:
     patch = {k: v for k, v in patch.items() if v is not None}
     patch["updated_at"] = now_iso()
-    db().collection("residents").document(resident_id).update(patch)
+    ref = db().collection("residents").document(resident_id)
+    run_transaction(lambda txn: txn.update(ref, patch))  # waits its turn when someone is editing the same person
     return get_resident(resident_id) or {}
 
 
