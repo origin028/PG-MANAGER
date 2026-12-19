@@ -43,7 +43,7 @@ module.exports = {
       output: "single",
     },
     plugins: [
-      "expo-router",
+      ["expo-router", { sitemap: false }],
       "expo-secure-store",
       ["expo-image-picker", {
         photosPermission: "Choose ID documents and complaint photos.",
