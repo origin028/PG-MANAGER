@@ -189,7 +189,11 @@ def get_my_deposit(current_user: FSUser = Depends(require_active_resident)):
 @router.post("/exit-request", status_code=status.HTTP_200_OK)
 def request_exit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    repo.update_resident(r["id"], {"status": "NOTICE_PERIOD"})
+    _, new = ops.request_exit(r["id"])
+    if new:
+        ops.notify_owners(r["company_id"], title=f"Moving out: {r.get('full_name')}",
+                          body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) wants to move out. Agree a date and their deposit.",
+                          kind="EXIT_REQUEST", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT_REQUEST:{r['id']}")
     return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
 
 
@@ -266,7 +270,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
 def get_property_contacts(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"]) or {}
-    staff = [s for s in repo.list_staff(current_user.company_id) if s.get("property_id") == r["property_id"]]
+    staff = [s for s in repo.list_staff(current_user.company_id) if s.get("is_active", True) and s.get("property_id") in (None, "", r["property_id"])]
 
     def _contact(s: dict) -> dict:
         role = (s.get("role") or "").upper()

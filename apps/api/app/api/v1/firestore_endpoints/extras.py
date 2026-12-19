@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
-from app.firestore_db import ops, repo
+from app.firestore_db import meals, ops, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
@@ -165,8 +165,8 @@ class LeadPatch(BaseModel):
 class LeadConvertIn(BaseModel):
     room_id: Optional[str] = None
     bed_id: Optional[str] = None
-    monthly_rent: Optional[float] = None
-    security_deposit: Optional[float] = None
+    monthly_rent: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
+    security_deposit: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
 
 
 def _own_lead(lead_id: str, current_user: FSUser) -> dict:
@@ -201,7 +201,7 @@ def get_lead(lead_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNE
 @leads_router.patch("/{lead_id}", status_code=status.HTTP_200_OK)
 def update_lead(lead_id: str, payload: LeadPatch, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_lead(lead_id, current_user)
-    patch = payload.model_dump(exclude_none=True)
+    patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k not in ("name", "phone", "status")}
     if "status" in patch:
         patch["status"] = patch["status"].upper()
         if patch["status"] not in LEAD_STATUSES:
@@ -231,7 +231,7 @@ def convert_lead(lead_id: str, payload: LeadConvertIn, current_user: FSUser = De
         company_id=current_user.company_id, property_id=prop["id"], property_name=prop.get("name", ""),
         full_name=lead["name"], phone=re.sub(r"\D", "", lead["phone"])[-10:], email=lead.get("email"),
         extra={"monthly_rent": payload.monthly_rent or 0, "security_deposit": payload.security_deposit or 0,
-               "check_in_date": date.today().isoformat(), "room_id": payload.room_id, "bed_id": payload.bed_id},
+               "check_in_date": meals.local().date().isoformat(), "room_id": payload.room_id, "bed_id": payload.bed_id},
     )
     invite = send_resident_welcome_email(doc) if doc.get("email") else False
     ops.update_lead(lead_id, {"status": "BOOKED", "resident_id": doc["id"]})

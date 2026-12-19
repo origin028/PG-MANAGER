@@ -70,8 +70,8 @@ def test_one_entry_per_meal(w):
 
 def test_duplicates_saved_earlier_show_as_one_everywhere(w):
     for i, dish in enumerate(("Old", "New")):
-        m = w.repo.create_food_menu(property_id=w.pid, day_of_week="MONDAY", meal_type="LUNCH", dishes=[dish])
-        w.repo.db().collection("food_menus").document(m["id"]).update({"updated_at": f"2026-01-0{i + 1}"})
+        w.repo.db().collection("food_menus").document(str(uuid.uuid4())).set({
+            "property_id": w.pid, "day_of_week": "MONDAY", "meal_type": "LUNCH", "dishes": [dish], "is_active": True, "updated_at": f"2026-01-0{i + 1}"})
     assert [i["dishes"] for i in data(w.call("GET", f"/food-menus?property_id={w.pid}"))] == [["New"]]
     shown = data(w.call("GET", "/resident/food-menu", w.resident().headers))["menu_by_day"]["MONDAY"]
     assert [m["dishes"] for m in shown] == [["New"]]
@@ -102,6 +102,14 @@ def test_a_deleted_meals_photo_goes_with_it(w):
     w.call("DELETE", f"/food-menus/{item}")
     assert w.call("GET", f"/food-menus/{item}/image", r.headers).status_code == 404
     assert not w.repo.db().collection("meal_photos").document(item).get().exists
+
+
+def test_reading_meal_times():
+    from app.firestore_db.meals import _parse
+
+    read = {t: (v := _parse(t)) and v.strftime("%H:%M") for t in ("07:30 AM", "7:30am", "7.30 p.m.", "12 am", "12:15 PM", "13:30", "13:30:00", "7", "", "25:00", "13 PM", "7:75", "noon")}
+    assert read == {"07:30 AM": "07:30", "7:30am": "07:30", "7.30 p.m.": "19:30", "12 am": "00:00", "12:15 PM": "12:15", "13:30": "13:30", "13:30:00": "13:30",
+                    "7": None, "": None, "25:00": None, "13 PM": None, "7:75": None, "noon": None}
 
 
 # --- complaints ---------------------------------------------------------------------------------

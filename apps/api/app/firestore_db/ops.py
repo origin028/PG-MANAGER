@@ -406,6 +406,22 @@ def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, byt
     run_transaction(body)
 
 
+def request_exit(resident_id: str) -> tuple[dict, bool]:
+    """Puts a current resident on notice. Returns (resident, whether this changed anything)."""
+    ref = db().collection("residents").document(resident_id)
+
+    def body(txn):
+        r = ref.get(transaction=txn).to_dict() or {}
+        if r.get("status") == "NOTICE_PERIOD":
+            return r, False
+        if r.get("status") != "ACTIVE":  # e.g. checked out a moment ago
+            raise ConflictError("You can only request an exit while your stay is active.")
+        txn.update(ref, {"status": "NOTICE_PERIOD", "updated_at": now_iso()})
+        return r, True
+
+    return run_transaction(body)
+
+
 def save_device_token(user_id: str, token: str, platform: str, device_name: Optional[str]) -> dict:
     # Document id is derived from the token so re-registering the same device is an overwrite.
     import hashlib

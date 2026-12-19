@@ -3,7 +3,7 @@ own complaints via /resident/complaints in resident_mobile.py."""
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
@@ -19,8 +19,10 @@ class AssignRequest(BaseModel):
 
 
 class ResolveRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     resolution_notes: str = Field(min_length=3, max_length=1000)
-    status: str = "RESOLVED"
+    status: str = Field(default="RESOLVED", pattern=r"(?i)^(resolved|closed)$")
 
 
 def _own_complaint(complaint_id: str, current_user: FSUser) -> dict:
@@ -41,7 +43,7 @@ def list_complaints(page_size: int = Query(100, ge=1, le=500), after: Optional[s
 def assign_complaint(complaint_id: str, payload: AssignRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_complaint(complaint_id, current_user)
     staff = repo.get_staff(payload.assigned_staff_id)
-    if not staff or staff.get("company_id") != current_user.company_id:
+    if not staff or not staff.get("is_active", True) or staff.get("company_id") != current_user.company_id:
         raise NotFoundError("Staff member not found.")
     c = repo.assign_complaint(complaint_id, staff_id=staff["id"], staff_name=staff["name"])
     return APIResponse(success=True, message="Complaint assigned.", data=c)
@@ -50,5 +52,5 @@ def assign_complaint(complaint_id: str, payload: AssignRequest, current_user: FS
 @router.post("/{complaint_id}/resolve", status_code=status.HTTP_200_OK)
 def resolve_complaint(complaint_id: str, payload: ResolveRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_complaint(complaint_id, current_user)
-    c = repo.resolve_complaint(complaint_id, resolution_notes=payload.resolution_notes, status=payload.status)
+    c = repo.resolve_complaint(complaint_id, resolution_notes=payload.resolution_notes, status=payload.status.upper())
     return APIResponse(success=True, message="Complaint resolved.", data=c)

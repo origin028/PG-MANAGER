@@ -550,6 +550,8 @@ def list_properties(company_id: str) -> list[dict]:
 
 
 def get_property(property_id: str) -> Optional[dict]:
+    if not property_id or "/" in property_id:  # not a document id, so Firestore would raise
+        return None
     snap = db().collection("properties").document(property_id).get()
     return _with_id(snap) if snap.exists else None
 
@@ -1437,6 +1439,7 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         "assigned_staff_id": None, "assigned_staff_name": None, "resolution_notes": None,
         "photo_path": photo_path, "created_at": now_iso(),
     }
+    doc["updated_at"] = doc["created_at"]
     lock = db().collection("resident_limits").document(resident_id)  # written each time, so overlapping sends are counted
 
     def body(txn):
@@ -1452,31 +1455,43 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
     return {**doc, "id": cid}
 
 
+def _complaint(d: dict) -> dict:
+    """Complaints from before `updated_at` was kept last changed when resolved, else when raised."""
+    return {**d, "updated_at": d.get("updated_at") or d.get("resolved_at") or d.get("created_at")}
+
+
 def list_complaints(company_id: str, limit: int = 100, after: Optional[str] = None) -> list[dict]:
-    return newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)
+    return [_complaint(c) for c in newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)]
 
 
 def list_complaints_for_resident(resident_id: str) -> list[dict]:
     q = db().collection("complaints").where("resident_id", "==", resident_id)
-    out = [_with_id(d) for d in q.stream()]
+    out = [_complaint(_with_id(d)) for d in q.stream()]
     out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
     return out
 
 
 def get_complaint(complaint_id: str) -> Optional[dict]:
     snap = db().collection("complaints").document(complaint_id).get()
-    return _with_id(snap) if snap.exists else None
+    return _complaint(_with_id(snap)) if snap.exists else None
 
 
 def assign_complaint(complaint_id: str, *, staff_id: str, staff_name: str) -> dict:
     ref = db().collection("complaints").document(complaint_id)
-    ref.update({"assigned_staff_id": staff_id, "assigned_staff_name": staff_name, "status": "ASSIGNED"})
+
+    def body(txn):
+        if (ref.get(transaction=txn).to_dict() or {}).get("status") not in OPEN_COMPLAINTS:
+            raise ConflictError("This complaint is already resolved.")
+        txn.update(ref, {"assigned_staff_id": staff_id, "assigned_staff_name": staff_name, "status": "ASSIGNED", "updated_at": now_iso()})
+
+    run_transaction(body)
     return _with_id(ref.get())
 
 
 def resolve_complaint(complaint_id: str, *, resolution_notes: str, status: str = "RESOLVED") -> dict:
     ref = db().collection("complaints").document(complaint_id)
-    ref.update({"status": status, "resolution_notes": resolution_notes, "resolved_at": now_iso()})
+    now = now_iso()
+    ref.update({"status": status, "resolution_notes": resolution_notes, "resolved_at": now, "updated_at": now})
     return _with_id(ref.get())
 
 
@@ -1501,6 +1516,8 @@ def list_staff(company_id: str) -> list[dict]:
 
 
 def get_staff(staff_id: str) -> Optional[dict]:
+    if not staff_id or "/" in staff_id:
+        return None
     snap = db().collection("staff").document(staff_id).get()
     return _with_id(snap) if snap.exists else None
 
@@ -1518,10 +1535,11 @@ def deactivate_staff(staff_id: str) -> None:
 # announcements
 # ---------------------------------------------------------------------------
 
-def create_announcement(*, company_id: str, title: str, content: str, property_id: Optional[str] = None) -> dict:
+def create_announcement(*, company_id: str, title: str, content: str, property_id: Optional[str] = None,
+                        is_active: bool = True) -> dict:
     aid = new_id()
     doc = {"company_id": company_id, "property_id": property_id, "title": title, "content": content,
-           "is_active": True, "created_at": now_iso(), "updated_at": now_iso()}
+           "is_active": is_active, "created_at": now_iso(), "updated_at": now_iso()}
     db().collection("announcements").document(aid).set(doc)
     doc["id"] = aid
     return doc
@@ -1564,20 +1582,43 @@ def delete_announcement(announcement_id: str) -> None:
 # food menus
 # ---------------------------------------------------------------------------
 
+def _menu_slot(m: dict) -> tuple[str, str]:
+    return str(m.get("day_of_week")).strip().upper(), str(m.get("meal_type")).strip().upper()
+
+
+def _save_menu_slot(property_id: str, slot: tuple[str, str], ref, write: Callable) -> None:
+    """Runs write(txn) unless another entry already holds that day and meal."""
+    lock = db().collection("food_menu_locks").document(property_id)  # written each time, so overlapping saves are seen
+
+    def body(txn):
+        lock.get(transaction=txn)
+        q = db().collection("food_menus").where("property_id", "==", property_id)
+        if any(d.id != ref.id and _menu_slot(d.to_dict() or {}) == slot for d in q.stream(transaction=txn)):
+            raise ConflictError(f"There is already a {slot[1].lower()} for {slot[0].capitalize()}. Refresh and edit that one.")
+        txn.set(lock, {"updated_at": now_iso()})
+        write(txn)
+
+    run_transaction(body)
+
+
 def create_food_menu(*, property_id: str, day_of_week: str, meal_type: str, dishes: list[str],
-                      start_time: Optional[str] = None, end_time: Optional[str] = None) -> dict:
+                      start_time: Optional[str] = None, end_time: Optional[str] = None, is_active: bool = True) -> dict:
+    """Raises ConflictError if that day already has that meal."""
     mid = new_id()
     doc = {"property_id": property_id, "day_of_week": day_of_week, "meal_type": meal_type,
-           "dishes": dishes, "start_time": start_time, "end_time": end_time, "is_active": True,
+           "dishes": dishes, "start_time": start_time, "end_time": end_time, "is_active": is_active,
            "has_image": False, "created_at": now_iso(), "updated_at": now_iso()}
-    db().collection("food_menus").document(mid).set(doc)
+    ref = db().collection("food_menus").document(mid)
+    _save_menu_slot(property_id, _menu_slot(doc), ref, lambda txn: txn.set(ref, doc))
     doc["id"] = mid
     return doc
 
 
 def list_food_menu(property_id: str) -> list[dict]:
+    """One entry per day and meal. Where duplicates were saved in the past, the one changed last counts."""
     q = db().collection("food_menus").where("property_id", "==", property_id)
-    return [_with_id(d) for d in q.stream()]
+    items = sorted((_with_id(d) for d in q.stream()), key=lambda m: (m.get("updated_at") or "", m["id"]))
+    return list({_menu_slot(m): m for m in items}.values())
 
 
 def get_food_menu_item(menu_id: str) -> Optional[dict]:
@@ -1587,11 +1628,17 @@ def get_food_menu_item(menu_id: str) -> Optional[dict]:
 
 def update_food_menu_item(menu_id: str, patch: dict) -> dict:
     patch = {**patch, "updated_at": now_iso()}
-    db().collection("food_menus").document(menu_id).update(patch)
+    ref = db().collection("food_menus").document(menu_id)
+    if "day_of_week" in patch or "meal_type" in patch:
+        merged = {**(get_food_menu_item(menu_id) or {}), **patch}
+        _save_menu_slot(merged["property_id"], _menu_slot(merged), ref, lambda txn: txn.update(ref, patch))
+    else:
+        ref.update(patch)
     return get_food_menu_item(menu_id)
 
 
 def delete_food_menu_item(menu_id: str) -> None:
+    db().collection("meal_photos").document(menu_id).delete()
     db().collection("food_menus").document(menu_id).delete()
 
 
