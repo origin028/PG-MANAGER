@@ -105,7 +105,7 @@ def test_a_deleted_meals_photo_goes_with_it(w):
 
 
 def test_reading_meal_times():
-    from app.firestore_db.meals import _parse
+    from app.core.meal_times import parse_time as _parse
 
     read = {t: (v := _parse(t)) and v.strftime("%H:%M") for t in ("07:30 AM", "7:30am", "7.30 p.m.", "12 am", "12:15 PM", "13:30", "13:30:00", "7", "", "25:00", "13 PM", "7:75", "noon")}
     assert read == {"07:30 AM": "07:30", "7:30am": "07:30", "7.30 p.m.": "19:30", "12 am": "00:00", "12:15 PM": "12:15", "13:30": "13:30", "13:30:00": "13:30",
