@@ -497,6 +497,10 @@ def _kyc_doc(resident_id: str, doc_type: str, content_type: str, data: bytes) ->
             "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso()}
 
 
+def id_proof_type(photos: Optional[dict]) -> Optional[str]:
+    return "PASSPORT" if "passport" in (photos or {}) else "AADHAAR" if "aadhaar_front" in (photos or {}) else None
+
+
 def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: bytes) -> None:
     db().collection("kyc_documents").document(f"{resident_id}_{doc_type}").set(_kyc_doc(resident_id, doc_type, content_type, data))
 
@@ -545,18 +549,47 @@ def list_properties(company_id: str) -> list[dict]:
 
 
 def get_property(property_id: str) -> Optional[dict]:
-    snap = db().collection("properties").document(property_id).get()
+    snap = db().collection("properties").document(_doc_key(property_id)).get()
     return _with_id(snap) if snap.exists else None
 
 
 def update_property(property_id: str, patch: dict) -> dict:
     db().collection("properties").document(property_id).update(patch)
+    if "name" in patch:  # residents carry a copy of it, shown in their app and emails
+        batch = db().batch()
+        for i, snap in enumerate(stream_all(db().collection("residents").where("property_id", "==", property_id).select([])), 1):
+            batch.update(snap.reference, {"property_name": patch["name"]})
+            if i % 400 == 0:
+                batch.commit()
+                batch = db().batch()
+        batch.commit()
     return get_property(property_id)
 
 
 def deactivate_property(property_id: str) -> dict:
-    db().collection("properties").document(property_id).update({"is_active": False})
+    """Only once nobody lives there or is waiting: the home disappears from every screen, and they with it."""
+    ref = db().collection("properties").document(property_id)
+
+    def body(txn):
+        ref.get(transaction=txn)
+        people = db().collection("residents").where("property_id", "==", property_id)
+        living, waiting = (sum(1 for st in group for _ in people.where("status", "==", st).stream(transaction=txn))
+                           for group in (LIVE_STATUSES, ("PENDING_APPROVAL",)))
+        if living:
+            raise BadRequestError(f"{living} resident(s) still live in this home. Check them out before deactivating it.")
+        if waiting:
+            raise BadRequestError(f"{waiting} sign-up(s) are waiting for this home. Approve or reject them before deactivating it.")
+        txn.update(ref, {"is_active": False})
+
+    run_transaction(body)
     return get_property(property_id)
+
+
+def _open_property(txn, property_id: str) -> dict:
+    prop = db().collection("properties").document(property_id).get(transaction=txn).to_dict()
+    if not prop or prop.get("is_active") is False:
+        raise BadRequestError("This home has been deactivated.")
+    return prop
 
 
 def list_all_active_properties() -> list[dict]:
@@ -582,11 +615,11 @@ def create_room(*, property_id: str, room_number: str, floor: int = 0, room_type
 
 def list_rooms(property_id: str) -> list[dict]:
     q = db().collection("rooms").where("property_id", "==", property_id).where("is_active", "==", True)
-    return [_with_id(d) for d in q.stream()]
+    return sorted((_with_id(d) for d in q.stream()), key=lambda r: _natural(r.get("room_number")))
 
 
 def get_room(room_id: str) -> Optional[dict]:
-    snap = db().collection("rooms").document(room_id).get()
+    snap = db().collection("rooms").document(_doc_key(room_id)).get()
     return _with_id(snap) if snap.exists else None
 
 
@@ -599,34 +632,33 @@ def create_bed(*, property_id: str, room_id: str, room_number: str, bed_number: 
     return doc
 
 
+def _in_bed_order(query) -> list[dict]:
+    return sorted((_with_id(d) for d in query.stream()), key=lambda b: (_natural(b.get("room_number")), _natural(b.get("bed_number"))))
+
+
 def list_available_beds(property_id: str) -> list[dict]:
     q = (db().collection("beds").where("property_id", "==", property_id)
          .where("status", "==", "AVAILABLE").where("is_active", "==", True))
-    return [_with_id(d) for d in q.stream()]
+    return _in_bed_order(q)
 
 
 def list_beds_by_room(room_id: str) -> list[dict]:
     q = db().collection("beds").where("room_id", "==", room_id).where("is_active", "==", True)
-    return [_with_id(d) for d in q.stream()]
+    return _in_bed_order(q)
 
 
 def list_beds_by_property(property_id: str) -> list[dict]:
     q = db().collection("beds").where("property_id", "==", property_id).where("is_active", "==", True)
-    return [_with_id(d) for d in q.stream()]
+    return _in_bed_order(q)
 
 
 def get_bed(bed_id: str) -> Optional[dict]:
-    snap = db().collection("beds").document(bed_id).get()
+    snap = db().collection("beds").document(_doc_key(bed_id)).get()
     return _with_id(snap) if snap.exists else None
 
 
 def set_bed_status(bed_id: str, status: str) -> None:
     db().collection("beds").document(bed_id).update({"status": status})
-
-
-def update_room(room_id: str, patch: dict) -> dict:
-    db().collection("rooms").document(room_id).update(patch)
-    return get_room(room_id)
 
 
 def archive_room(room_id: str) -> None:
@@ -635,22 +667,45 @@ def archive_room(room_id: str) -> None:
     db().collection("rooms").document(room_id).update({"is_active": False})
 
 
-def delete_room_hard(room_id: str) -> None:
-    """Only safe when nobody has ever lived in the room (checked by the caller)."""
-    db().collection("rooms").document(room_id).delete()
-
-
-def room_has_resident_history(room_id: str) -> bool:
-    q = db().collection("residents").where("room_id", "==", room_id).limit(1)
-    return bool(list(q.stream()))
-
-
 def deactivate_bed(bed_id: str) -> None:
     db().collection("beds").document(bed_id).update({"is_active": False})
 
 
+def delete_room(room_id: str) -> bool:
+    """Removes a room nobody lives in, with its beds. Returns True if it was archived instead, because
+    someone's record still points at it."""
+    ref = db().collection("rooms").document(room_id)
+
+    def body(txn):
+        if not ref.get(transaction=txn).exists:
+            raise NotFoundError("Room not found.")
+        beds = list(db().collection("beds").where("room_id", "==", room_id).stream(transaction=txn))
+        people = [s.to_dict() for s in db().collection("residents").where("room_id", "==", room_id).stream(transaction=txn)]
+        in_use = any(b.to_dict().get("status") == "OCCUPIED" and b.to_dict().get("is_active", True) for b in beds)
+        if in_use or any(p.get("status") in LIVE_STATUSES for p in people):
+            raise BadRequestError("This room has an active resident. Move them out before deleting it.")
+        for doc_ref in [ref, *(b.reference for b in beds)]:
+            if people:
+                txn.update(doc_ref, {"is_active": False})
+            else:
+                txn.delete(doc_ref)
+        return bool(people)
+
+    return run_transaction(body)
+
+
 def delete_bed(bed_id: str) -> None:
-    db().collection("beds").document(bed_id).delete()
+    ref = db().collection("beds").document(bed_id)
+
+    def body(txn):
+        bed = ref.get(transaction=txn).to_dict()
+        if not bed:
+            raise NotFoundError("Bed not found.")
+        if bed.get("status") == "OCCUPIED" or _others_in_bed(txn, bed_id, ""):
+            raise BadRequestError("This bed is occupied. Move the resident out before removing it.")
+        txn.delete(ref)
+
+    run_transaction(body)
 
 
 def _bed_limit(company: dict) -> int:
@@ -664,30 +719,60 @@ def _provisioned_beds(company_id: str, txn=None) -> int:
                    .count().get(transaction=txn)[0][0].value) for h in homes)
 
 
-def provision_beds(company_id: str, room: dict, count: int, monthly_rent: float, *, new_room: bool = False) -> list[dict]:
-    """Adds `count` beds to a room (creating the room too, if new) unless that takes the company over its
-    bed limit. The company document is the lock: two requests cannot both take the last free places."""
+def _natural(value: Any) -> list:
+    """Sort key that puts room 2 before room 10."""
+    return [(0, int(p), "") if p.isdigit() and p.isascii() else (1, 0, p) for p in re.split(r"([0-9]+)", str(value or "").lower()) if p]
+
+
+def _free_bed_names(beds: list[dict], count: int) -> list[str]:
+    """The next unused letters (A to Z, then numbers). Older beds may be called "101-A"."""
+    used = {str(b.get("bed_number") or "").rsplit("-", 1)[-1].strip().upper() for b in beds}
+    names = (chr(65 + i) if i < 26 else str(i + 1) for i in range(len(used) + count + 26))
+    return [n for n in names if n not in used][:count]
+
+
+def save_room(company_id: str, room: dict, *, patch: Optional[dict] = None, add_beds: int = 0, new_room: bool = False) -> dict:
+    """Creates a room, or changes one, together with its new beds: all or nothing. Refuses a number another
+    room of the home already has, and going over the company's bed limit. The company document is the lock:
+    two requests cannot both take the last free places."""
     company_ref = db().collection("companies").document(company_id)
     room_ref = db().collection("rooms").document(room["id"])
+    patch = patch or {}
 
     def body(txn):
-        limit = _bed_limit(company_ref.get(transaction=txn).to_dict() or {})
-        here = db().collection("beds").where("room_id", "==", room["id"]).where("is_active", "==", True)
-        start = 0 if new_room else len(list(here.stream(transaction=txn)))
-        if count and _provisioned_beds(company_id, txn) + count > limit:
+        company = company_ref.get(transaction=txn).to_dict() or {}
+        _open_property(txn, room["property_id"])
+        before = None if new_room else room_ref.get(transaction=txn).to_dict()
+        if not new_room and (not before or before.get("is_active") is False):
+            raise BadRequestError("This room has been deleted.")
+        after = {**(before or {k: v for k, v in room.items() if k != "id"}), **patch}
+        renamed = new_room or after["room_number"] != before["room_number"]
+        if renamed:
+            rooms = db().collection("rooms").where("property_id", "==", room["property_id"]).where("is_active", "==", True)
+            if any(s.id != room["id"] and str(s.to_dict().get("room_number")).strip().lower() == after["room_number"].lower()
+                   for s in rooms.stream(transaction=txn)):
+                raise ConflictError(f"This home already has a room {after['room_number']}.")
+        here = [] if new_room else list(db().collection("beds").where("room_id", "==", room["id"])
+                                        .where("is_active", "==", True).stream(transaction=txn))
+        people = [] if new_room or not renamed else list(
+            db().collection("residents").where("room_id", "==", room["id"]).stream(transaction=txn))
+        limit = _bed_limit(company)
+        if add_beds and _provisioned_beds(company_id, txn) + add_beds > limit:
             raise BedCapacityExceededError(f"Your organization has reached its maximum bed capacity of {limit}. Please contact Origin for assistance.")
         if new_room:
-            txn.set(room_ref, {k: v for k, v in room.items() if k != "id"})
-        beds = []
-        for i in range(start, start + count):
-            bed = {"property_id": room["property_id"], "room_id": room["id"], "room_number": room["room_number"],
-                   "bed_number": chr(65 + i) if i < 8 else str(i + 1), "monthly_rent": monthly_rent, "status": "AVAILABLE", "is_active": True}
-            ref = db().collection("beds").document(new_id())
-            txn.set(ref, bed)
-            beds.append({**bed, "id": ref.id})
-        if count:
+            txn.set(room_ref, after)
+        elif patch:
+            txn.update(room_ref, patch)
+        if renamed:  # beds and residents carry a copy of the number
+            for snap in [*here, *people]:
+                txn.update(snap.reference, {"room_number": after["room_number"]})
+        for name in _free_bed_names([b.to_dict() for b in here], add_beds):
+            txn.set(db().collection("beds").document(new_id()), {
+                "property_id": room["property_id"], "room_id": room["id"], "room_number": after["room_number"],
+                "bed_number": name, "monthly_rent": after.get("base_rent", 0), "status": "AVAILABLE", "is_active": True})
+        if add_beds or renamed:
             txn.update(company_ref, {"beds_changed_at": now_iso()})
-        return beds
+        return {**after, "id": room["id"]}
 
     return run_transaction(body)
 
@@ -813,6 +898,7 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
     user = _resident_login_doc(doc, secrets.token_urlsafe(16))
 
     def run(txn):
+        _open_property(txn, property_id)
         ops = _plan_claims(txn, {"user_id": uid}, [doc["phone"], doc["email"]])
         placed: dict = {}
         if extra.get("bed_id"):
@@ -845,13 +931,22 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
         "kyc_status": "SUBMITTED" if photos else "PENDING", "kyc_submitted": bool(photos),
         "portal_enabled": True, "rent_due_day": 5,
         "date_of_birth": extra.get("date_of_birth"), "gender": extra.get("gender"), "occupation": extra.get("occupation"),
-        "emergency_contact_name": extra.get("emergency_contact"),
+        "emergency_contact_name": extra.get("emergency_contact"), "id_proof_type": id_proof_type(photos),
         **{k: extra.get(k) for k in ("house_flat_no", "street", "landmark", "city", "state", "pincode")},
         "created_at": now_iso(), "updated_at": now_iso(),
     }
-    run_txn(lambda txn: _apply(txn, [("set", db().collection("residents").document(rid), doc)] + [
-        ("set", db().collection("kyc_documents").document(f"{rid}_{kind}"), _kyc_doc(rid, kind, *photo))
-        for kind, photo in (photos or {}).items()]))
+
+    def body(txn):
+        _open_property(txn, property_id)
+        # The email is proven by now, so this is the same person, not someone who typed their number.
+        same = db().collection("residents").where("email", "==", doc["email"]).where("status", "==", "PENDING_APPROVAL")
+        if doc["email"] and any(s.to_dict().get("property_id") == property_id for s in same.stream(transaction=txn)):
+            raise ConflictError("You have already signed up here. Your PG will email you once they have checked it.")
+        _apply(txn, [("set", db().collection("residents").document(rid), doc)] + [
+            ("set", db().collection("kyc_documents").document(f"{rid}_{kind}"), _kyc_doc(rid, kind, *photo))
+            for kind, photo in (photos or {}).items()])
+
+    run_transaction(body)
     doc["id"] = rid
     return doc
 
@@ -899,19 +994,26 @@ def link_resident_login(resident_id: str, password: str) -> dict:
     return {**user, "id": uid}
 
 
-def list_residents(property_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
+def list_residents(property_id: str, status: Optional[str] = None) -> list[dict]:
+    """Everyone, by name. Never truncated."""
     q = db().collection("residents").where("property_id", "==", property_id)
     if status:
         q = q.where("status", "==", status)
-    return [_with_portal(_with_id(d)) for d in q.limit(limit).stream()]
+    return sorted((_with_portal(_with_id(d)) for d in stream_all(q)), key=lambda r: ((r.get("full_name") or "").lower(), r["id"]))
+
+
+def list_residents_in_room(room_id: str) -> list[dict]:
+    q = db().collection("residents").where("room_id", "==", room_id)
+    return [r for r in map(_with_id, q.stream()) if r.get("status") in LIVE_STATUSES]
 
 
 def list_pending_approvals(property_id: str) -> list[dict]:
-    return list_residents(property_id, status="PENDING_APPROVAL")
+    """Longest waiting first."""
+    return sorted(list_residents(property_id, status="PENDING_APPROVAL"), key=lambda r: r.get("created_at") or "")
 
 
 def get_resident(resident_id: str) -> Optional[dict]:
-    snap = db().collection("residents").document(resident_id).get()
+    snap = db().collection("residents").document(_doc_key(resident_id)).get()
     return _with_portal(_with_id(snap)) if snap.exists else None
 
 
@@ -929,7 +1031,8 @@ def _resident_in_txn(txn, resident_id: str) -> tuple[Any, dict]:
     return ref, _with_id(snap)
 
 
-def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Optional[str], monthly_rent: float, rent_due_day: int) -> dict:
+def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Optional[str], monthly_rent: float, rent_due_day: int,
+                     check_in_date: Optional[str] = None) -> dict:
     """Pending sign-up -> resident with a bed and a login, all in one transaction."""
     if not bed_id:
         raise BadRequestError("Pick a room and bed first.")
@@ -943,6 +1046,8 @@ def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Option
         "check_in_date": datetime.now(timezone.utc).date().isoformat(), "updated_at": now_iso(),
         "kyc_due_at": _kyc_due_at(pending["company_id"]),
     }
+    if check_in_date:
+        patch["check_in_date"] = check_in_date
 
     def run(txn):
         ref, r = _resident_in_txn(txn, resident_id)
@@ -961,14 +1066,35 @@ def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Option
     return get_resident(resident_id) or {}
 
 
-def reject_resident(resident_id: str, reason: str) -> dict:
+def request_exit(resident_id: str) -> bool:
+    """The resident gives notice. False if they already had."""
+    def body(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        if r.get("status") not in LIVE_STATUSES:
+            raise BadRequestError("Only a current resident can give notice.")
+        if r["status"] == "NOTICE_PERIOD":
+            return False
+        txn.update(ref, {"status": "NOTICE_PERIOD", "updated_at": now_iso()})
+        return True
+
+    return run_transaction(body)
+
+
+def reject_resident(resident_id: str, reason: str, *, actor: Optional[dict] = None) -> dict:
+    """Turns a sign-up down. They may sign up again."""
     def run(txn):
         ref, r = _resident_in_txn(txn, resident_id)
         if r.get("status") != "PENDING_APPROVAL":
             raise BadRequestError("This sign-up has already been dealt with.")
-        txn.update(ref, {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason, "updated_at": now_iso()})
+        photos = list(db().collection("kyc_documents").where("resident_id", "==", resident_id).select([]).stream(transaction=txn))
+        txn.update(ref, {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason,
+                         "kyc_status": "REJECTED", "kyc_submitted": False, "updated_at": now_iso()})
+        for photo in photos:  # ID documents are not kept for someone who never moved in
+            txn.delete(photo.reference)
+        write_audit("SIGNUP_REJECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
+                    details={"reason": reason, "photos_deleted": len(photos)}, txn=txn)
 
-    run_txn(run)
+    run_transaction(run)
     return get_resident(resident_id) or {}
 
 
@@ -1053,8 +1179,17 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
         ref, r = _resident_in_txn(txn, resident_id)
         fields, ops = dict(patch), []
         bed_id, room_id = fields.pop("bed_id", None), fields.pop("room_id", None)
+        if "full_name" in fields:
+            fields["full_name"] = " ".join(fields["full_name"].split())
+            if not 2 <= len(fields["full_name"]) <= 150:
+                raise BadRequestError("Enter the resident's full name.")
+            user_ref = db().collection("users").document(r["user_id"]) if r.get("user_id") else None
+            if user_ref and fields["full_name"] != r.get("full_name") and user_ref.get(transaction=txn).exists:
+                ops.append(("update", user_ref, {"full_name": fields["full_name"]}))
         if "email" in fields:
             fields["email"] = fields["email"].strip().lower() or None
+            if fields["email"] and fields["email"] != r.get("email") and not re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", fields["email"]):
+                raise BadRequestError("Check the email address.")
         if "phone" in fields:
             fields["phone"] = normalize_phone(fields["phone"])
             if not fields["phone"]:
@@ -1251,12 +1386,12 @@ def homes_overview(company_id: str) -> dict:
         residents = residents_for_report(p["id"], ("ACTIVE", "NOTICE_PERIOD", "PENDING_APPROVAL"))
         active = [r for r in residents if r.get("status") in ("ACTIVE", "NOTICE_PERIOD")]
         pending = [r for r in residents if r.get("status") == "PENDING_APPROVAL"]
-        beds = [_with_id(d) for d in db().collection("beds").where("property_id", "==", p["id"]).stream()]
+        beds, rooms = list_beds_by_property(p["id"]), list_rooms(p["id"])
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
         waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
         collected = collected_by_property.get(p["id"], 0)
         pending_amt = sum(pay["amount"] for pay in waiting)
-        room_ids = {b["room_id"] for b in beds}
+        room_ids = {r["id"] for r in rooms}
         rooms_in_use = {b["room_id"] for b in occupied_beds}
         homes.append({
             "id": p["id"], "name": p["name"], "code": p["code"], "city": p.get("city"), "property_type": p.get("property_type"),
@@ -1265,7 +1400,9 @@ def homes_overview(company_id: str) -> dict:
             "occupancy_percent": round(len(occupied_beds) / len(beds) * 100, 1) if beds else None,
             "residents": len(active), "on_notice": len([r for r in active if r.get("status") == "NOTICE_PERIOD"]),
             "collected_this_month": collected, "rent_due": pending_amt,
-            "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
+            "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending),
+            "kyc_to_verify": sum(1 for r in active if r.get("kyc_status") == "SUBMITTED"),
+            "access_paused": sum(1 for r in active if not _with_portal(r).get("portal_enabled", True)),
             "upi_to_confirm": len(waiting),
         })
     total = lambda k: sum((h[k] or 0) for h in homes)  # noqa: E731
@@ -1277,8 +1414,8 @@ def homes_overview(company_id: str) -> dict:
             "occupied_beds": t_occ, "free_beds": max(0, t_beds - t_occ),
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
             "on_notice": total("on_notice"), "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
-            "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"), "kyc_to_verify": 0,
-            "access_paused": 0, "upi_to_confirm": total("upi_to_confirm"),
+            "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"), "kyc_to_verify": total("kyc_to_verify"),
+            "access_paused": total("access_paused"), "upi_to_confirm": total("upi_to_confirm"),
         },
         "capacity": None,
     }

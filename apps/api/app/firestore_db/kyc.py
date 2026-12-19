@@ -1,7 +1,7 @@
 """ID photos: reading them from a form, and holding them for a sign-up whose email isn't verified yet."""
 import asyncio
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.exceptions import BadRequestError
 from app.core.logging import logger
@@ -12,6 +12,15 @@ DOC_TYPES = ("aadhaar_front", "aadhaar_back", "pan_card", "passport", "resident_
 FILE_TYPES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"%PDF-", "application/pdf"))
 PENDING = "pending_registration_photos"
 Photos = dict[str, tuple[str, bytes]]
+
+
+def check_birth_date(value: str) -> None:
+    try:
+        ok = len(value) == 10 and date(1900, 1, 1) <= date.fromisoformat(value) <= date.today()
+    except ValueError:
+        ok = False
+    if not ok:
+        raise BadRequestError("Check the date of birth. It must look like 1999-08-14.")
 
 
 async def read_photos(form) -> Photos:

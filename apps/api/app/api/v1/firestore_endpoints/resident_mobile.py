@@ -1,7 +1,7 @@
 """DATA_BACKEND=firestore: the resident app's own home/pay screens, so a resident who logs in
 (owner-onboarded, or self-registered and approved) sees a working dashboard, not a broken one.
 """
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request, status
@@ -189,7 +189,10 @@ def get_my_deposit(current_user: FSUser = Depends(require_active_resident)):
 @router.post("/exit-request", status_code=status.HTTP_200_OK)
 def request_exit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    repo.update_resident(r["id"], {"status": "NOTICE_PERIOD"})
+    if repo.request_exit(r["id"]):
+        ops.notify_owners(r["company_id"], title=f"{r.get('full_name')} wants to move out",
+                          body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) requested to move out via the app. They're now on notice.",
+                          kind="RESIDENT_EXIT_REQUESTED", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT:{r['id']}")
     return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
 
 
@@ -248,10 +251,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
             raise BadRequestError(f"{key.replace('_', ' ').capitalize()} is too long.")
         patch[key] = value.strip()
     if "date_of_birth" in patch:
-        try:
-            date.fromisoformat(patch["date_of_birth"])
-        except ValueError:
-            raise BadRequestError("Date of birth must look like 1999-08-14.")
+        kyc.check_birth_date(patch["date_of_birth"])
 
     photos = await kyc.read_photos(form)
     ops.submit_kyc(r["id"], patch, photos)
