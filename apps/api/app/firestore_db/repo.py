@@ -114,7 +114,7 @@ def _index_refs(identifier: str) -> list:
 
 def _claim_is_stale(txn, claim: dict) -> bool:
     """True when the account behind an index entry is gone, or is a resident who no longer lives
-    anywhere, so the person (or the number's next owner) can be registered again."""
+    anywhere or a switched-off kitchen login, so the person (or the number's next owner) can be registered again."""
     if claim.get("kitchen_staff_id"):
         return not db().collection("kitchen_staff").document(claim["kitchen_staff_id"]).get(transaction=txn).exists
     if not claim.get("user_id"):
@@ -122,7 +122,10 @@ def _claim_is_stale(txn, claim: dict) -> bool:
     snap = db().collection("users").document(claim["user_id"]).get(transaction=txn)
     if not snap.exists:
         return True
-    if (snap.to_dict() or {}).get("role_name") != "RESIDENT":
+    user = snap.to_dict() or {}
+    if user.get("role_name") == "KITCHEN":  # switched off by the owner
+        return user.get("is_active") is False
+    if user.get("role_name") != "RESIDENT":
         return False
     homes = db().collection("residents").where("user_id", "==", claim["user_id"]).stream(transaction=txn)
     return not any((h.to_dict() or {}).get("status") in (*LIVE_STATUSES, "PENDING_APPROVAL") for h in homes)
@@ -292,8 +295,10 @@ def set_user_password(user_id: str, password: str) -> None:
 
 def get_user_by_email(email: str) -> Optional[dict]:
     """By any sign-in identifier: login_index is keyed by email, phone and username alike."""
-    user_id = (find_login(email) or {}).get("user_id")
-    return get_user(user_id) if user_id else None
+    claim = find_login(email) or {}
+    if claim.get("kitchen_staff_id"):
+        return get_kitchen_staff(claim["kitchen_staff_id"])
+    return get_user(claim["user_id"]) if claim.get("user_id") else None
 
 
 # --- sessions -------------------------------------------------------------
@@ -1289,44 +1294,112 @@ def homes_overview(company_id: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def get_kitchen_settings(property_id: str) -> dict:
+    """A home that was never switched on or off by itself (e.g. added later) follows its company."""
     snap = db().collection("kitchen_settings").document(property_id).get()
-    return snap.to_dict() if snap.exists else {"enabled": False}
+    if snap.exists:
+        return snap.to_dict()
+    prop = get_property(property_id)
+    return {"enabled": bool(prop) and company_kitchen_on(prop["company_id"])}
 
 
 def set_kitchen_settings(property_id: str, enabled: bool) -> None:
     db().collection("kitchen_settings").document(property_id).set({"enabled": enabled})
 
 
+def _kitchen_on_in(property_ids: list[str]) -> bool:
+    refs = [db().collection("kitchen_settings").document(pid) for pid in property_ids]
+    return any((s.to_dict() or {}).get("enabled") for s in db().get_all(refs)) if refs else False
+
+
+def company_kitchen_on(company_id: str) -> bool:
+    """On if the kitchen is on in any home. Companies last switched before `kitchen_enabled` was kept
+    on the company are worked out from their homes."""
+    flag = (get_company(company_id) or {}).get("kitchen_enabled")
+    return bool(flag) if flag is not None else _kitchen_on_in([p["id"] for p in list_properties(company_id)])
+
+
+def switch_kitchen(company_id: str, enabled: bool, property_id: Optional[str] = None) -> bool:
+    """Switches one home, or the whole company, and returns whether the kitchen is now on anywhere."""
+    homes = [p["id"] for p in list_properties(company_id)]
+    for pid in [property_id] if property_id else homes:
+        set_kitchen_settings(pid, enabled)
+    anywhere = enabled or bool(property_id and _kitchen_on_in(homes))
+    update_company(company_id, {"kitchen_enabled": anywhere})
+    return anywhere
+
+
+# A kitchen login is an ordinary `users` document with role KITCHEN, so sign-in, sessions and lockouts
+# work as for everyone else. Logins made before that sit in `kitchen_staff` and are moved over, under
+# the same id, the first time they are listed, changed or used.
+
+def _adopt_kitchen_staff(staff_id: str) -> None:
+    old = db().collection("kitchen_staff").document(staff_id)
+
+    def run(txn):
+        snap = old.get(transaction=txn)
+        if not snap.exists:
+            return
+        d = snap.to_dict()
+        mine, owner = {"kitchen_staff_id": staff_id}, {"user_id": staff_id}
+        user = _user_doc(company_id=d.get("company_id"), role_name="KITCHEN", full_name=d.get("name") or "Kitchen",
+                         password=secrets.token_urlsafe(16), phone=normalize_phone(d.get("phone")) or d.get("phone"),
+                         username=d.get("username"), is_active=d.get("is_active", True))
+        user["password_hash"] = d.get("password_hash") or user["password_hash"]
+        ops: list[tuple] = []
+        for ident in filter(None, (user["username"], user["phone"])):
+            refs = _index_refs(ident)
+            held = [(ref, ref.get(transaction=txn)) for ref in refs]
+            # A number or name that has gone to someone else meanwhile stays theirs.
+            if all(not s.exists or s.to_dict() == mine or _claim_is_stale(txn, s.to_dict() or {}) for _, s in held):
+                ops += [("set", refs[0], owner)] + [("delete", ref) for ref, s in held[1:] if s.exists]
+        _apply(txn, ops + [("set", db().collection("users").document(staff_id), user), ("delete", old)])
+
+    run_txn(run)
+
+
 def list_kitchen_staff(company_id: str) -> list[dict]:
-    q = db().collection("kitchen_staff").where("company_id", "==", company_id)
-    return [_with_id(d) for d in q.stream()]
+    for old in db().collection("kitchen_staff").where("company_id", "==", company_id).stream():
+        _adopt_kitchen_staff(old.id)
+    q = db().collection("users").where("company_id", "==", company_id).where("role_name", "==", "KITCHEN")
+    return sorted((_with_id(d) for d in q.stream()), key=lambda u: (u.get("created_at") or "", u["id"]))
 
 
 def create_kitchen_staff(*, company_id: str, full_name: str, username: str, phone: str, password: str) -> dict:
-    sid = new_id()
-    doc = {"company_id": company_id, "name": full_name.strip(), "username": username.strip().lower(),
-           "phone": phone.strip(), "password_hash": get_password_hash(password), "is_active": True}
-    # Same claim rules as every other sign-in name, so it can never take over another account's.
-    claim_login_identifiers({"kitchen_staff_id": sid}, [doc["username"]],
-                            also=[("set", db().collection("kitchen_staff").document(sid), doc)])
-    return {**doc, "id": sid}
+    """They sign in with the username or the mobile number, so both must be free."""
+    number = normalize_phone(phone)
+    if not number:
+        raise BadRequestError("Enter a valid 10-digit mobile number.")
+    if (normalize_phone(username) if re.fullmatch(r"[\d.-]+", username) else number) != number:
+        raise BadRequestError("A username cannot be someone else's mobile number. Use a name, or their own number.")
+    ensure_password_allowed({"role_name": "KITCHEN", "username": username, "phone": number}, password)
+    return create_user(company_id=company_id, role_name="KITCHEN", full_name=full_name, password=password,
+                       phone=number, username=username)
 
 
 def get_kitchen_staff(staff_id: str) -> Optional[dict]:
-    snap = db().collection("kitchen_staff").document(staff_id).get()
-    return _with_id(snap) if snap.exists else None
+    _adopt_kitchen_staff(staff_id)
+    user = get_user(staff_id)
+    return user if user and user.get("role_name") == "KITCHEN" else None
 
 
 def update_kitchen_staff(staff_id: str, *, is_active: Optional[bool] = None, password: Optional[str] = None) -> dict:
-    from google.cloud.firestore import DELETE_FIELD
-
-    patch: dict = {"password": DELETE_FIELD}  # resets used to leave the plain password here; remove any that remain
+    """A new password or a switch-off signs them out everywhere. While switched off, their username and
+    number may go to someone else, so switching on again takes them back or is refused."""
+    user = get_kitchen_staff(staff_id) or {}
+    patch: dict = {}
+    if password:
+        ensure_password_allowed(user, password)
+        patch |= {"password_hash": get_password_hash(password), "password_changed_at": now_iso()}
     if is_active is not None:
         patch["is_active"] = is_active
+    if password or is_active is False:
+        patch |= _revoke_patch()
+    if patch:
+        claims = [user.get("username"), user.get("phone")] if is_active else []
+        claim_login_identifiers({"user_id": staff_id}, claims, also=[("update", db().collection("users").document(staff_id), patch)])
     if password:
-        patch["password_hash"] = get_password_hash(password)
-    db().collection("kitchen_staff").document(staff_id).update(patch)
-    return get_kitchen_staff(staff_id)
+        clear_attempts(f"login:{staff_id}")
+    return get_user(staff_id) or {}
 
 
 def meal_day_ref(property_id: str, day: str):
