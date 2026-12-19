@@ -1,8 +1,8 @@
 import { Image } from "expo-image";
-import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Camera, X } from "phosphor-react-native";
+import { goBack } from "@/components/kit";
 import { Button, ErrorBox, Field, Screen, tap, Choice } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { SNAPSHOT, appendFile, pickImage, type Picked } from "@/lib/upload";
@@ -31,7 +31,7 @@ export default function NewComplaint() {
         sent.current = { uri: photo.uri, path: photo_path };
       }
       await api("/resident/complaints", { method: "POST", json: { category, title: title.trim(), description: description.trim() || title.trim(), photo_path } });
-      router.back();
+      goBack("/resident/help");
     } catch (e) {
       if (e instanceof ApiError && e.status === 400) sent.current = null; // expired: upload it again next time
       setError((e as Error).message);
@@ -42,7 +42,7 @@ export default function NewComplaint() {
     <Screen>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(4), marginBottom: space(5) }}>
         <Text style={[type.h1, { color: color.ink }]}>Report an issue</Text>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
+        <Pressable onPress={() => goBack("/resident/help")} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
       </View>
       <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>What kind of issue?</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>

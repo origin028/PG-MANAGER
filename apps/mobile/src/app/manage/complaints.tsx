@@ -64,14 +64,15 @@ export default function Issues() {
               <Body muted>{[pretty(c.category), c.resident_name, c.room_number ? `Room ${c.room_number}` : null, fmtDate(c.created_at)].filter(Boolean).join(", ")}</Body>
               {c.assigned_staff_name ? <Body>Assigned to {c.assigned_staff_name}</Body> : null}
               {tab === "open" && assigning === c.id ? (
-                (staff.data ?? []).filter((s) => s.is_active).length ? (
+                staff.loading ? <Body muted>Loading staff...</Body> : staff.error && !staff.isEmptyError ? <ErrorBox message={staff.error} onRetry={staff.reload} /> : (staff.data ?? []).filter((s) => s.is_active).length ? (
                   <Segmented value="" onChange={(v) => assign(c, v)} options={(staff.data ?? []).filter((s) => s.is_active).map((s) => ({ value: s.id, label: `${s.name} (${pretty(s.role).toLowerCase()})` }))} />
                 ) : <Body muted>Add staff in More › Staff first.</Body>
               ) : null}
+              {assigning === c.id && err ? <ErrorBox message={err} /> : null}
               {tab === "open" && assigning !== c.id && open !== c.id ? (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(1) }}>
                   <SmallButton label="Resolve" onPress={() => { setOpen(c.id); setNote(""); setErr(null); }} />
-                  <SmallButton label={c.assigned_staff_name ? "Reassign" : "Assign to staff"} tone="light" onPress={() => setAssigning(c.id)} />
+                  <SmallButton label={c.assigned_staff_name ? "Reassign" : "Assign to staff"} tone="light" onPress={() => { setAssigning(c.id); setErr(null); }} />
                 </View>
               ) : null}
               {tab === "open" ? (open === c.id ? (
