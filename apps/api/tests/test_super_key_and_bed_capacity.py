@@ -48,8 +48,8 @@ def test_01_correct_super_key_accepted(client: TestClient):
         json={
             "business_name": f"Origin Verified PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -71,8 +71,8 @@ def test_02_incorrect_super_key_rejected(client: TestClient):
         json={
             "business_name": f"Invalid PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": "ORG-240-INVALID-KEY9",
         },
     )
@@ -91,8 +91,8 @@ def test_03_multiple_pg_owners_can_use_same_key(client: TestClient):
         json={
             "business_name": f"Multi Owner 1 {unique1}",
             "email": f"owner1_{unique1}@originpg.com",
-            "password": "OwnerPass@12345",
-            "confirm_password": "OwnerPass@12345",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -103,8 +103,8 @@ def test_03_multiple_pg_owners_can_use_same_key(client: TestClient):
         json={
             "business_name": f"Multi Owner 2 {unique2}",
             "email": f"owner2_{unique2}@originpg.com",
-            "password": "OwnerPass@12345",
-            "confirm_password": "OwnerPass@12345",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -195,8 +195,8 @@ def test_08_missing_key_configuration_fails_safely(client: TestClient, monkeypat
         json={
             "business_name": f"Missing Config PG {unique}",
             "email": f"missing_{unique}@originpg.com",
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )

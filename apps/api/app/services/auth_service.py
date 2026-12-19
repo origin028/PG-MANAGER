@@ -341,8 +341,10 @@ class AuthService:
         if not db_token:
             raise AuthenticationError("Refresh token has been revoked or is invalid.")
         if db_token.is_revoked:
-            # Reuse of a rotated/revoked token: assume theft, kill all sessions for this user.
-            self.user_repo.revoke_all_refresh_tokens(user_id)
+            # Reuse of a rotated token while its sign-in is still alive: assume theft, kill all sessions. A device
+            # whose sign-in was ended (sign-out, password change) is just refused: it must not sign out the others.
+            if db_token.family_id is None or self.user_repo.is_session_active(user_id, db_token.family_id):
+                self.user_repo.revoke_all_refresh_tokens(user_id)
             raise AuthenticationError("Refresh token reuse detected. Please sign in again.")
 
         user = self.user_repo.get_by_id(user_id)

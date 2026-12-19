@@ -73,6 +73,7 @@ def test_change_password_signs_out_other_devices_but_not_this_one(client, db):
     assert me(client, mine) == 200
     assert refresh(client, mine).status_code == 200
     assert refresh(client, stolen).status_code == 401
+    assert me(client, mine) == 200  # a signed-out device that tries again does not sign this one out
 
 
 def test_password_link_kills_access_and_refresh_tokens(client, db):
