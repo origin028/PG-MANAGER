@@ -91,7 +91,7 @@ function SectionHead({ title, count, action }: { title: string; count?: number; 
 export default function Home() {
   const { me } = useSession();
   const wide = useWide();
-  const { setCurrent } = useProperties();
+  const { current, setCurrent } = useProperties();
   const [scope, setScope] = useState<string>("all");
   const ov = useData<Overview>("/reports/homes");
   const unread = useData<{ unread_count: number }>("/notifications/unread-count");
@@ -103,8 +103,15 @@ export default function Home() {
   const s: Stats | null = one ?? ov.data?.totals ?? null;
   const bells = unread.data?.unread_count ?? 0;
   const focus = (id: string) => { setScope(id); setCurrent(id); };
-  /** Opens a screen; if the to-do belongs to just one PG, that PG is selected first. */
+  /** Opens a screen, selecting the given PG first. */
   const go = (href: string, id?: string) => { if (id) setCurrent(id); router.push(href as never); };
+
+  /** Those screens show one PG at a time: keep the selected one if it has something waiting, else pick one that has. */
+  const whereWaiting = (key: keyof Stats) => {
+    if (one) return one.id;
+    const places = homes.filter((h) => (h[key] as number) > 0);
+    return (places.find((h) => h.id === current) ?? places[0])?.id;
+  };
 
   const todos = s ? TODOS.filter((t) => (s[t.key] as number) > 0).map((t) => {
     const places = one ? [one] : homes.filter((h) => (h[t.key] as number) > 0);
@@ -187,7 +194,7 @@ export default function Home() {
   ) : null;
 
   const approvals = s ? (
-    <Card onPress={() => go("/manage/approvals", one?.id)} style={{ flexDirection: "row", alignItems: "center", gap: space(3), ...(s.signups_waiting ? { borderColor: color.accent } : null) }}>
+    <Card onPress={() => go("/manage/approvals", whereWaiting("signups_waiting"))} style={{ flexDirection: "row", alignItems: "center", gap: space(3), ...(s.signups_waiting ? { borderColor: color.accent } : null) }}>
       <IconTile icon={UserCheck} tone="green" size={40} />
       <View style={{ flex: 1 }}>
         <Text style={[type.label, { color: color.ink, fontSize: 15 }]}>Resident approvals</Text>
@@ -202,7 +209,7 @@ export default function Home() {
     <Card style={{ paddingVertical: space(1) }}>
       {todos.map((t, i) => (
         <View key={t.key}>{i ? <Divider /> : null}
-          <Pressable {...fx("press")} accessibilityRole="button" onPress={() => { tap(); go(t.href, one?.id ?? (t.places.length === 1 ? t.places[0].id : undefined)); }}
+          <Pressable {...fx("press")} accessibilityRole="button" onPress={() => { tap(); go(t.href, whereWaiting(t.key)); }}
             style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), minHeight: 60 }}>
             <IconTile icon={t.icon} tone={t.tone} size={36} />
             <View style={{ flex: 1 }}>

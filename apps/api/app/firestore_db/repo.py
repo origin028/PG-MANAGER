@@ -491,12 +491,14 @@ def clear_password_otp(email: str) -> None:
 MAX_KYC_DOC_BYTES = 740_000
 
 
-def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: bytes) -> None:
+def _kyc_doc(resident_id: str, doc_type: str, content_type: str, data: bytes) -> dict:
     import base64
-    db().collection("kyc_documents").document(f"{resident_id}_{doc_type}").set({
-        "resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
-        "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso(),
-    })
+    return {"resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
+            "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso()}
+
+
+def save_kyc_document(resident_id: str, doc_type: str, content_type: str, data: bytes) -> None:
+    db().collection("kyc_documents").document(f"{resident_id}_{doc_type}").set(_kyc_doc(resident_id, doc_type, content_type, data))
 
 
 def list_kyc_document_types(resident_id: str) -> list[str]:
@@ -827,8 +829,10 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
 
 
 def request_resident_signup(*, company_id: str, property_id: str, property_name: str, full_name: str,
-                             phone: str, email: Optional[str], extra: Optional[dict] = None) -> dict:
-    """Self/registration-style signup: lands PENDING_APPROVAL, same shape as onboard_resident."""
+                             phone: str, email: Optional[str], extra: Optional[dict] = None,
+                             photos: Optional[dict[str, tuple[str, bytes]]] = None) -> dict:
+    """Self/registration-style signup: lands PENDING_APPROVAL, same shape as onboard_resident, saved
+    together with any ID photos ({doc_type: (content type, bytes)})."""
     rid = new_id()
     extra = extra or {}
     doc = {
@@ -837,13 +841,17 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
         "email": (email or "").strip().lower() or None,
         "room_id": None, "room_number": None, "bed_id": None, "bed_number": None,
         "monthly_rent": 0.0, "security_deposit": 0.0, "check_in_date": None,
-        "status": "PENDING_APPROVAL", "approval_status": "PENDING_APPROVAL", "kyc_status": "PENDING",
+        "status": "PENDING_APPROVAL", "approval_status": "PENDING_APPROVAL",
+        "kyc_status": "SUBMITTED" if photos else "PENDING", "kyc_submitted": bool(photos),
         "portal_enabled": True, "rent_due_day": 5,
         "date_of_birth": extra.get("date_of_birth"), "gender": extra.get("gender"), "occupation": extra.get("occupation"),
         "emergency_contact_name": extra.get("emergency_contact"),
+        **{k: extra.get(k) for k in ("house_flat_no", "street", "landmark", "city", "state", "pincode")},
         "created_at": now_iso(), "updated_at": now_iso(),
     }
-    db().collection("residents").document(rid).set(doc)
+    run_txn(lambda txn: _apply(txn, [("set", db().collection("residents").document(rid), doc)] + [
+        ("set", db().collection("kyc_documents").document(f"{rid}_{kind}"), _kyc_doc(rid, kind, *photo))
+        for kind, photo in (photos or {}).items()]))
     doc["id"] = rid
     return doc
 

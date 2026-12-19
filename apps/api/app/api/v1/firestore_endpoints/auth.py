@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.core.exceptions import AuthenticationError, BadRequestError, ConflictError, PGException, TooManyRequestsError
 from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
 from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
-from app.firestore_db import repo
+from app.firestore_db import kyc, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, refuse_unless_current_resident, security
 from app.firestore_db.notifications import notify_admin_first_login, notify_admin_new_signup, send_registration_received_email
 from app.integrations.email import get_email_provider, mask_email
@@ -269,6 +269,7 @@ def resident_join_properties():
 
 REGISTRATION_FIELDS = ("primary_phone", "email", "full_name", "property_id", "date_of_birth", "gender", "occupation",
                        "emergency_contact")
+ADDRESS_FIELDS = ("house_flat_no", "street", "landmark", "city", "state", "pincode")
 
 
 def _joinable_property(property_id: str) -> dict:
@@ -280,10 +281,10 @@ def _joinable_property(property_id: str) -> dict:
 
 @router.post("/resident/register/otp/request", status_code=status.HTTP_200_OK)
 async def request_resident_registration_otp(request: Request):
-    """Multipart form (matches join.tsx's FormData, KYC doc files included but not stored in
-    this demo path — see module docstring). Emails a 6-digit code to the address given."""
-    form = await request.form()
-    data = {k: " ".join(v.split()) for k, v in form.items() if k in REGISTRATION_FIELDS and isinstance(v, str)}
+    """Multipart form (matches join.tsx's FormData). Emails a 6-digit code to the address given; the
+    details and ID photos are held until that code comes back."""
+    form = await request.form(max_files=10, max_fields=40)
+    data = {k: " ".join(v.split()) for k, v in form.items() if k in REGISTRATION_FIELDS + ADDRESS_FIELDS and isinstance(v, str)}
     phone = "".join(ch for ch in str(data.get("primary_phone", "")) if ch.isdigit())[-10:]
     email = str(data.get("email", "")).strip().lower()
     if len(phone) != 10 or not re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", email) or len(email) > 254:
@@ -292,6 +293,7 @@ async def request_resident_registration_otp(request: Request):
         raise BadRequestError("Enter your full name, and keep each answer under 255 characters.")
     if any(c in v for v in data.values() for c in "<>"):
         raise BadRequestError("Please remove the < and > characters.")
+    photos = await kyc.read_photos(form)
     await run_in_threadpool(_joinable_property, data.get("property_id", ""))
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
     if wait:
@@ -299,7 +301,8 @@ async def request_resident_registration_otp(request: Request):
     if wait := _mail_wait(email):
         raise TooManyRequestsError(f"Too many codes requested. Try again in {wait // 60 + 1} minutes.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
-    repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email})
+    photos_key = await run_in_threadpool(kyc.hold_photos, photos) if photos else ""
+    repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email, "photos_key": photos_key})
     get_email_provider().send_email(email, "Your Smart Group PGs verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
     return {"email_masked": mask_email(email)}
 
@@ -311,6 +314,7 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
     d = repo.consume_pending_registration(phone, payload.otp)
     if not d:
         raise AuthenticationError("Incorrect or expired code.")
+    photos = kyc.take_photos(d["photos_key"]) if d.get("photos_key") else {}
     if repo.identifier_in_use(phone):
         raise ConflictError("This mobile number is already registered. Please log in instead.")
     if repo.identifier_in_use(d["email"]):
@@ -320,7 +324,9 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
         company_id=prop["company_id"], property_id=prop["id"],
         property_name=prop.get("name", ""), full_name=d.get("full_name", ""), phone=phone, email=d.get("email"),
         extra={"date_of_birth": d.get("date_of_birth"), "gender": d.get("gender"),
-               "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact")},
+               "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact"),
+               **{k: d.get(k) for k in ADDRESS_FIELDS}},
+        photos=photos,
     )
     send_registration_received_email(resident)
     notify_admin_new_signup(resident)

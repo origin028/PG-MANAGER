@@ -39,7 +39,7 @@ export default function KitchenScan() {
       <SafeAreaView style={{ flex: 1, backgroundColor: color.bg, alignItems: "center", justifyContent: "center", padding: space(8), gap: space(4) }}>
         <ScanIcon size={52} color={color.ink} weight="light" />
         <Text style={[type.h2, { color: color.ink, textAlign: "center" }]}>Allow the camera to scan meal passes</Text>
-        <Button title="Allow camera" onPress={requestPermission} />
+        <Button title="Allow camera" onPress={requestPermission} style={{ alignSelf: "center" }} />
       </SafeAreaView>
     );
   }

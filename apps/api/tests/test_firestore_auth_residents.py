@@ -563,6 +563,33 @@ def test_registration_rejects_markup_unknown_homes_and_registered_numbers(api, r
     assert res.status_code == 409
 
 
+def test_signup_keeps_the_address_and_id_photos_for_the_owner(api, repo, home, owner, mails):
+    url = "/api/v1/auth/resident/register/otp/request"
+    form = {"primary_phone": "9876500045", "email": "new@example.com", "full_name": "New Person", "property_id": home.prop["id"],
+            "house_flat_no": "12", "street": "MG Road", "city": "Pune", "state": "MH", "pincode": "411001"}
+    photo = b"\x89PNG\r\n\x1a\nphoto"
+    assert api.post(url, data=form, files={"pan_card_file": ("a.png", b"<html>", "image/png")}).status_code == 400
+    # One that is never finished: its photos must not stay behind.
+    api.post(url, data=form, files={"pan_card_file": ("a.png", photo, "image/png")})
+    held = repo.db().collection("pending_registration_photos")
+    for snap in held.stream():
+        snap.reference.update({"created_at": "2020-01-01T00:00:00+00:00"})
+    reset_rate_limits()
+    mails.clear()
+    files = {f"{k}_file": ("a.png", photo, "image/png") for k in ("aadhaar_front", "aadhaar_back", "pan_card", "resident_selfie")}
+    assert api.post(url, data=form, files=files).status_code == 200
+    assert len(list(held.stream())) == 4
+    code = re.search(r"code is (\d{6})", mails[0][2]).group(1)
+    res = api.post("/api/v1/auth/resident/register/otp/verify", json={"phone": "9876500045", "otp": code})
+    rid = res.json()["data"]["resident_id"]
+    assert not list(held.stream())
+    row = api.get(f"/api/v1/residents/pending-approvals?property_id={home.prop['id']}", headers=owner).json()["data"][0]
+    assert (row["resident_id"], row["street"], row["pincode"]) == (rid, "MG Road", "411001")
+    assert repo.list_kyc_document_types(rid) == ["aadhaar_back", "aadhaar_front", "pan_card", "resident_selfie"]
+    assert api.get(f"/api/v1/residents/{rid}/kyc-document/pan_card", headers=owner).content == photo
+    assert repo.get_resident(rid)["kyc_status"] == "SUBMITTED"
+
+
 def test_old_kyc_files_are_never_served_as_web_pages(api, repo, home, owner):
     rid = add_resident(api, owner, home)
     repo.save_kyc_document(rid, "aadhaar_front", "text/html", b"<script>alert(1)</script>")

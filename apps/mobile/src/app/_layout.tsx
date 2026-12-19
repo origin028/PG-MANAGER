@@ -1,16 +1,17 @@
-import { Stack, usePathname, useRouter } from "expo-router";
+import { Stack, usePathname, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Platform, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ToastHost } from "@/components/motion";
 import { OwnerLock } from "@/components/owner-lock";
+import { Button } from "@/components/ui";
 import { WebShell } from "@/components/web-shell";
 import { useWide } from "@/lib/layout";
 import { onPortalOff } from "@/lib/api";
 import { registerOwnerPhone } from "@/lib/push";
 import { SessionProvider, useSession } from "@/lib/session";
-import { color } from "@/lib/theme";
+import { color, space, type } from "@/lib/theme";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
 import { IS_ADMIN_APP } from "@/lib/variant";
 import { installWebFx } from "@/lib/fx";
@@ -85,6 +86,19 @@ function Themed() {
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
       <Gate />
       <ToastHost />
+    </View>
+  );
+}
+
+/** Shown instead of a blank page when a screen crashes. On the web that is mostly a screen whose file
+ * could not be downloaded (no internet, or the site was updated meanwhile); only a reload fetches it again. */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const notLoaded = Platform.OS === "web" && /load|fetch|import/i.test(error.message);
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space(6), gap: space(4), backgroundColor: color.bg }}>
+      <Text style={[type.h2, { color: color.ink, textAlign: "center" }]} accessibilityRole="header">{notLoaded ? "This page didn't load" : "Something went wrong"}</Text>
+      <Text style={[type.body, { color: color.ink3, textAlign: "center", maxWidth: 320 }]}>{notLoaded ? "Check your internet connection, then try again." : "Please try again. If it keeps happening, close the app and open it again."}</Text>
+      <Button title="Try again" onPress={() => { if (Platform.OS === "web") window.location.reload(); else retry(); }} />
     </View>
   );
 }

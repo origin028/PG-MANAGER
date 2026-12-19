@@ -10,15 +10,12 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import meals, ops, repo
+from app.firestore_db import kyc, meals, ops, repo
 from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
 router = APIRouter()
 
-# The five documents the KYC form asks for; stored under these names, so a resident has at most five.
-KYC_DOC_TYPES = ("aadhaar_front", "aadhaar_back", "pan_card", "passport", "resident_selfie")
-KYC_FILE_TYPES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"%PDF-", "application/pdf"))
 KYC_TEXT_FIELDS = {"date_of_birth": 10, "gender": 30, "occupation": 100, "emergency_contact_name": 150, "emergency_contact_phone": 20,
                    "house_flat_no": 100, "street": 200, "landmark": 200, "city": 100, "state": 100, "pincode": 10}
 MAX_KYC_REQUEST_BYTES = 20 * 1024 * 1024
@@ -256,25 +253,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
         except ValueError:
             raise BadRequestError("Date of birth must look like 1999-08-14.")
 
-    photos: dict[str, tuple[str, bytes]] = {}
-    for key, value in form.items():
-        if not (key.endswith("_file") and hasattr(value, "read")):
-            continue
-        doc_type = key[: -len("_file")]
-        if doc_type not in KYC_DOC_TYPES:
-            raise BadRequestError("Unknown document type.")
-        content = await value.read()
-        if not content:
-            continue
-        label = doc_type.replace("_", " ").title()
-        if len(content) > repo.MAX_KYC_DOC_BYTES:
-            raise BadRequestError(f"{label} photo is too large ({len(content) // 1024} KB). Please retake it at a lower resolution and try again.")
-        # The type comes from the file itself, never from the sender: the owner's app opens these.
-        kind = next((mime for magic, mime in KYC_FILE_TYPES if content.startswith(magic)), None)
-        if not kind:
-            raise BadRequestError(f"{label} must be a JPG, PNG or PDF file.")
-        photos[doc_type] = (kind, content)
-
+    photos = await kyc.read_photos(form)
     ops.submit_kyc(r["id"], patch, photos)
     ops.notify_owners(r["company_id"], title=f"KYC to check: {r.get('full_name')}",
                       body=f"{r.get('full_name')} uploaded their ID documents. Review and verify them.",

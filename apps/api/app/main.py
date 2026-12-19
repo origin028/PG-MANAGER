@@ -48,15 +48,14 @@ async def lifespan(app: FastAPI):
             if settings.is_production:
                 raise RuntimeError("System role bootstrap failed. Run `alembic upgrade head` first.") from exc
 
-    cleanup_task = None
     if settings.DATA_BACKEND.strip().lower() != "firestore":
         from app.tasks.cleanup_jobs import cleanup_loop
-
-        cleanup_task = asyncio.create_task(cleanup_loop())
+    else:
+        from app.firestore_db.kyc import cleanup_loop
+    cleanup_task = asyncio.create_task(cleanup_loop())
 
     yield
-    if cleanup_task:
-        cleanup_task.cancel()
+    cleanup_task.cancel()
     # Shutdown lifecycle
     logger.info("Application shutdown completed.")
 
