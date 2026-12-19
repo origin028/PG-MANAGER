@@ -13,7 +13,9 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError, ConflictError, PGException, TooManyRequestsError
+from app.core.exceptions import (
+    AuthenticationError, BadRequestError, ConflictError, PermissionDeniedError, PGException, TooManyRequestsError,
+)
 from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
 from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
 from app.core.password_policy import ensure_staff_password
@@ -131,6 +133,9 @@ def login(payload: LoginRequest):
     clear_failures(lock_key)
     _refuse_default_password(doc, payload.password)
     _refuse_ended_password(doc)
+    # Only when the app says so: "admin_web" is also what an older resident app ends up with by saying nothing.
+    if doc.get("role_name") == "RESIDENT" and "client_type" in payload.model_fields_set and payload.client_type.startswith("admin"):
+        raise PermissionDeniedError("This is the staff app. Please sign in on the resident app or website instead.")
     resident = refuse_unless_current_resident(doc)
     tokens = _tokens(doc, repo.start_session(doc))
     _note_first_login(resident)

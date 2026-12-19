@@ -104,6 +104,7 @@ export default function ResidentLogin() {
           <Pressable onPress={requestCode} style={{ marginTop: space(5), alignSelf: "center" }}>
             <Text style={[type.label, { color: color.ink }]}>Send a new code</Text>
           </Pressable>
+          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>No code? Check spam and the number you typed. If you have just asked to join, you can sign in once your PG approves you.</Body>
         </>
       )}
       <Body muted style={{ marginTop: space(8), textAlign: "center" }}>

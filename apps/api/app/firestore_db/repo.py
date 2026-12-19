@@ -21,7 +21,7 @@ from app.core.exceptions import (
     TooManyRequestsError,
 )
 from app.core.rate_limit import clear_failures
-from app.core.security import get_password_hash, verify_password
+from app.core.security import clean_identifier, get_password_hash, verify_password
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import newest, newest_first_id, run_transaction, stream_all
 
@@ -91,7 +91,7 @@ def normalize_phone(raw: Optional[str]) -> Optional[str]:
 
 
 def normalize_identifier(raw: str) -> str:
-    s = (raw or "").strip().lower()
+    s = clean_identifier(raw).lower()
     if re.fullmatch(r"\+?[\d\s().-]+", s):
         return normalize_phone(s) or s
     return s

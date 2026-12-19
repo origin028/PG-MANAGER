@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
+import unicodedata
 import uuid
 import bcrypt
 import jwt
@@ -82,3 +83,9 @@ def decode_token(token: str) -> Dict[str, Any]:
         algorithms=[settings.JWT_ALGORITHM],
         options={"require": ["exp", "iat", "sub", "type"]},
     )
+
+
+def clean_identifier(raw: Optional[str]) -> str:
+    """Trims a typed login name, and drops the invisible marks that come along when a number is copied from a
+    contacts or chat app."""
+    return "".join(c for c in raw or "" if unicodedata.category(c) != "Cf").strip()
