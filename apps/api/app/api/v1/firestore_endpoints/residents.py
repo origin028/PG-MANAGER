@@ -230,7 +230,7 @@ def set_resident_password(resident_id: str, payload: SetPasswordRequest, request
         raise TooManyRequestsError(f"Too many password resets. Try again in {wait // 60 + 1} minutes.")
     resident = _own_resident(resident_id, current_user)
     user = repo.link_resident_login(resident_id, payload.password)
-    repo.clear_attempts(f"login:{user['id']}")
+    repo.clear_login_locks(user)
     repo.write_audit("RESIDENT_PASSWORD_SET", company_id=resident["company_id"], resource_id=resident_id, actor=_actor(current_user))
     return APIResponse(success=True, message="Password set.", data={})
 

@@ -1,16 +1,24 @@
-"""One-time seed for DATA_BACKEND=firestore: a company, the owner login, one property, a few rooms/beds
-and sample residents so the owner's screens aren't empty on first login.
+"""First set-up of an empty DATA_BACKEND=firestore database. Two ways:
 
-    GOOGLE_CLOUD_PROJECT=originpg BOOTSTRAP_OWNER_PASSWORD=... python scripts/bootstrap_firestore.py
+For a real PG (nobody learns the owner's password):
 
-BOOTSTRAP_OWNER_PASSWORD (12+ characters) is the owner's first password. Leave it out and a strong one is
-generated and printed, once. BOOTSTRAP_OWNER_EMAIL is optional.
+    GOOGLE_CLOUD_PROJECT=originpg OWNER_INVITE_EMAIL=owner@example.com ... python scripts/bootstrap_firestore.py
 
-Safe to re-run: if the database already has any owner or manager login it changes nothing at all. To get
-back into an existing account use scripts/reset_firestore_password.py.
+makes the company and the owner login, and emails the owner a link to create their password. It needs the same
+mail settings and STAFF_APP_URL as the API. It is exactly what the API does by itself at startup when
+OWNER_INVITE_EMAIL is set, so where there is no shell (Render) setting the variable is enough. On a database
+that already has an owner it moves that login to the address and emails the link, once per address.
+
+For a demonstration database with sample rooms and residents:
+
+    GOOGLE_CLOUD_PROJECT=demo BOOTSTRAP_OWNER_PASSWORD=... python scripts/bootstrap_firestore.py
+
+BOOTSTRAP_OWNER_PASSWORD (12+ characters) is the sample owner's password; BOOTSTRAP_OWNER_EMAIL is optional.
+
+Safe to re-run: a database that already has an owner or manager login keeps it. To get back into an existing
+account use "Forgot password?" on the staff sign-in page, or scripts/reset_firestore_password.py.
 """
 import os
-import secrets
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -28,16 +36,33 @@ def _existing_owner(email: str):
     return repo.get_user_by_email(email)
 
 
-def _owner_password() -> tuple[str, bool]:
+def _owner_password() -> str:
     given = os.environ.get("BOOTSTRAP_OWNER_PASSWORD", "")
     if not given:
-        return secrets.token_urlsafe(18), True
+        raise SystemExit("Set OWNER_INVITE_EMAIL to the owner's email address: they get a link to create their own password. "
+                         "(BOOTSTRAP_OWNER_PASSWORD is only for a demonstration database.) Nothing was changed.")
     if len(given) < 12 or len(set(given)) < 5:
         raise SystemExit("BOOTSTRAP_OWNER_PASSWORD must be at least 12 characters and not repetitive.")
-    return given, False
+    return given
+
+
+def _invite() -> None:
+    from app.core.logging import setup_logging
+    from app.firestore_db import owner_invite
+
+    setup_logging()
+    try:
+        done = owner_invite.run_once()
+    except Exception as exc:
+        raise SystemExit(f"The owner was not invited: {getattr(exc, 'message', exc)}")
+    print("The owner has been emailed a link to create their password." if done
+          else "Another server is sending the owner's link right now. Nothing more to do.")
 
 
 def main() -> None:
+    if os.environ.get("OWNER_INVITE_EMAIL", "").strip():
+        _invite()
+        return
     email = (os.environ.get("BOOTSTRAP_OWNER_EMAIL") or DEFAULT_OWNER_EMAIL).strip().lower()
     existing = _existing_owner(email)
     if existing:
@@ -47,15 +72,12 @@ def main() -> None:
                   "Set a new one with scripts/reset_firestore_password.py.")
         return
 
-    password, generated = _owner_password()
+    password = _owner_password()
     company = repo.create_company(name="Smart Group Living", code="ORIGIN", email=email, phone="")
     prop = repo.create_property(company_id=company["id"], name="Smart Group Living PG", code="ORIGIN-1", city="Bengaluru")
     owner = repo.create_user(company_id=company["id"], role_name="SUPER_ADMIN", full_name="Admin",
                               email=email, password=password, property_ids=[prop["id"]])
-    # Straight away, so a failure in the sample data below can't lose the only copy.
     print(f"Created company '{company['name']}' and owner login {email}")
-    if generated:
-        print(f"Owner password (shown only this once, change it after signing in): {password}")
 
     rooms_beds = [("101", 2, 8000), ("102", 2, 8000), ("103", 3, 7500), ("201", 2, 8500)]
     beds = []

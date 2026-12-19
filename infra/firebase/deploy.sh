@@ -7,7 +7,8 @@
 #   SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USERNAME=... SMTP_PASSWORD=... SMTP_FROM_EMAIL=... \
 #   CORS_ORIGINS="https://<web app>,https://<landing site>" APP_URL="https://<web app>" \
 #   [EXTERNAL_DATABASE_URL="postgresql+psycopg://...?...sslmode=require"]   (free Postgres; skips paid Cloud SQL) \
-#   [OWNER_COMPANY="Origin Living" OWNER_EMAIL=... OWNER_PHONE=... OWNER_NAME=... OWNER_PASSWORD=... [OWNER_TEMP_WEAK=1]] \
+#   [OWNER_COMPANY="Origin Living" OWNER_EMAIL=... OWNER_PHONE=... OWNER_NAME=...]   (the owner is emailed a link to create their password) \
+#   [STAFF_APP_URL="https://<staff web app>"]   (only if it differs from APP_URL) \
 #   bash infra/firebase/deploy.sh
 #
 # The production database starts EMPTY (no demo data; the demo seed scripts refuse to run in production).
@@ -95,11 +96,11 @@ put_secret SMTP_PASSWORD "$SMTP_PASSWORD" update
 say "Building the API image (Cloud Build)"
 gcloud builds submit "$ROOT/apps/api" --tag "$IMAGE"
 
-# "@" separates env vars so commas inside values (CORS list, proxy ranges) stay intact.
-ENVS="^@^ENVIRONMENT=production@DEBUG=false@STORAGE_BACKEND=gcs@GCS_BUCKET=${BUCKET}@EMAIL_PROVIDER=SMTP"
-ENVS+="@SMTP_HOST=${SMTP_HOST}@SMTP_PORT=${SMTP_PORT}@SMTP_USERNAME=${SMTP_USERNAME}@SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}"
-ENVS+="@SMTP_FROM_NAME=${SMTP_FROM_NAME:-Origin Living}@APP_URL=${APP_URL}@CORS_ORIGINS=${CORS_ORIGINS}"
-ENVS+="@PUSH_PROVIDER=EXPO@LICENSE_ENFORCED=false@FORWARDED_ALLOW_IPS=169.254.0.0/16,127.0.0.1"
+# "|" separates env vars so commas inside values (CORS list, proxy ranges) and the @ of email addresses stay intact.
+ENVS="^|^ENVIRONMENT=production|DEBUG=false|STORAGE_BACKEND=gcs|GCS_BUCKET=${BUCKET}|EMAIL_PROVIDER=SMTP"
+ENVS+="|SMTP_HOST=${SMTP_HOST}|SMTP_PORT=${SMTP_PORT}|SMTP_USERNAME=${SMTP_USERNAME}|SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}"
+ENVS+="|SMTP_FROM_NAME=${SMTP_FROM_NAME:-Origin Living}|APP_URL=${APP_URL}|STAFF_APP_URL=${STAFF_APP_URL:-}|CORS_ORIGINS=${CORS_ORIGINS}"
+ENVS+="|PUSH_PROVIDER=EXPO|LICENSE_ENFORCED=false|FORWARDED_ALLOW_IPS=169.254.0.0/16,127.0.0.1"
 SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,ENCRYPTION_KEY=ENCRYPTION_KEY:latest"
 SECRETS+=",ADMIN_REGISTRATION_SUPER_KEY=ADMIN_REGISTRATION_SUPER_KEY:latest,ATTENDANCE_DEVICE_KEY=ATTENDANCE_DEVICE_KEY:latest"
 SECRETS+=",SMTP_PASSWORD=SMTP_PASSWORD:latest"
@@ -139,13 +140,11 @@ schedule pg-kyc-deadlines "15 9 * * *"      # 09:15 IST daily
 
 if [ -n "${OWNER_EMAIL:-}" ]; then
   say "First owner login"
-  for v in OWNER_COMPANY OWNER_PHONE OWNER_NAME OWNER_PASSWORD; do need "$v"; done
-  put_secret OWNER_INITIAL_PASSWORD "$OWNER_PASSWORD" update
-  gcloud run jobs deploy pg-create-owner "${COMMON[@]}" --set-secrets "${SECRETS},OWNER_PASSWORD=OWNER_INITIAL_PASSWORD:latest" \
-    --command python --args "scripts/create_owner.py,--company,${OWNER_COMPANY},--email,${OWNER_EMAIL},--phone,${OWNER_PHONE},--name,${OWNER_NAME},--beds,250${OWNER_TEMP_WEAK:+,--temporary-weak-password}" \
+  for v in OWNER_COMPANY OWNER_PHONE OWNER_NAME; do need "$v"; done
+  gcloud run jobs deploy pg-create-owner "${COMMON[@]}" \
+    --command python --args "scripts/create_owner.py,--company,${OWNER_COMPANY},--email,${OWNER_EMAIL},--phone,${OWNER_PHONE},--name,${OWNER_NAME},--beds,250" \
     --max-retries 0 >/dev/null
-  gcloud run jobs execute pg-create-owner --region "$REGION" --wait || echo "(Owner may already exist; see the job logs.)"
-  gcloud secrets delete OWNER_INITIAL_PASSWORD --quiet >/dev/null || true
+  gcloud run jobs execute pg-create-owner --region "$REGION" --wait || echo "(The owner was not invited; the job log says why.)"
 fi
 
 URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"

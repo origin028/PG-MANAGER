@@ -24,6 +24,7 @@ from app.integrations.email import get_email_provider, mask_email
 from app.integrations.sms import get_sms_provider
 from app.models.otp_verification import OTPVerification
 from app.models.user import User
+from app.services import password_links, staff_password_service
 from app.services.email_service import EmailService
 from app.services.phone_claim_service import holders, is_provisional
 
@@ -688,9 +689,13 @@ class OTPService:
         return user
 
     def request_password_change_otp(self, email: str, admin_name: Optional[str] = None, client: Optional[str] = None) -> Dict[str, any]:
-        """Dispatches 6-digit Password Change OTP to admin email with rate limiting and secure hashing."""
+        """Emails a resident a 6-digit code to set a new password. Owners, managers and staff get a one-time
+        link instead (services/password_links.py): six digits are not enough for a login that opens
+        everybody's data."""
         norm_email = email.strip().lower()
         now = datetime.now(timezone.utc)
+
+        password_links.ensure_email_works()
 
         # Same answer whether or not the email has an account, so nobody can use this
         # screen to find out who lives in the PG.
@@ -705,6 +710,11 @@ class OTPService:
         # 1. Verify user exists and may sign in
         user = self.db.scalar(sa.select(User).where(sa.func.lower(User.email) == norm_email))
         if not user or not user.is_active:
+            return generic
+        if staff_password_service.is_staff(user):
+            if not settings.RATE_LIMIT_ENABLED or not hit(f"password-link:{norm_email}", 1, 60):
+                bind = self.db.get_bind()
+                password_links.in_background(lambda: staff_password_service.send_if_staff(bind, norm_email))
             return generic
 
         # 2. Rate-limiting: Cooldown check

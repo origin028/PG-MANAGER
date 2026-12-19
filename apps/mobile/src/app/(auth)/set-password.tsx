@@ -4,6 +4,7 @@ import { Pressable, Text, View } from "react-native";
 import { ArrowLeft, CheckCircle } from "phosphor-react-native";
 import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { goBack } from "@/lib/nav";
 import { color, space, type } from "@/lib/theme";
 import { IS_ADMIN_APP } from "@/lib/variant";
 
@@ -58,7 +59,7 @@ export default function SetPassword() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step === "code" ? setStep("email") : router.back())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step === "code" ? setStep("email") : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
 
@@ -102,7 +103,7 @@ export default function SetPassword() {
           <Pressable onPress={sendCode} disabled={wait > 0 || busy} style={{ marginTop: space(5), alignSelf: "center", opacity: wait > 0 ? 0.4 : 1 }}>
             <Text style={[type.label, { color: color.ink }]}>{wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}</Text>
           </Pressable>
-          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>No email? Check spam, or ask your PG to check the email address on your account.</Body>
+          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>No email? Check spam, or ask your PG to check the email address on your account. Owners and staff get a link to open instead of a code.</Body>
         </>
       ) : (
         <View style={{ alignItems: "center", gap: space(3), marginTop: space(12) }}>

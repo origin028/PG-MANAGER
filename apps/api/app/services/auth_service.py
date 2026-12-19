@@ -16,6 +16,7 @@ from app.core.exceptions import (
     TooManyRequestsError,
     ValidationError,
 )
+from app.core.password_policy import ensure_staff_password
 from app.core.rate_limit import clear_failures, ip_bucket, lockout_seconds_remaining, record_failure
 from app.core.security import (
     create_access_token,
@@ -32,6 +33,7 @@ from app.schemas.auth import TokenResponse
 from app.schemas.property import PropertySummary
 from app.schemas.user import RoleRead, UserProfile
 from app.services.audit_service import record_audit_log
+from app.services.password_links import STAFF_ROLES
 
 
 _DUMMY_HASH = get_password_hash("not-a-real-password")
@@ -409,6 +411,8 @@ class AuthService:
             raise AuthenticationError("Incorrect current password.")
         if current_password == new_password:
             raise ValidationError("New password cannot be identical to current password.")
+        if user.role.name in STAFF_ROLES:
+            ensure_staff_password(new_password, (user.full_name, user.email, user.phone))
 
         user.password_hash = get_password_hash(new_password)
         # Every other device is signed out; the one making the change stays signed in.

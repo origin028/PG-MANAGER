@@ -1,4 +1,4 @@
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { ArrowLeft } from "phosphor-react-native";
@@ -15,7 +15,8 @@ const PHOTO = require("../../../assets/images/pg_property_06.jpg"); // reception
 
 export default function OwnerLogin() {
   const { signInWithTokens } = useSession();
-  const [email, setEmail] = useState("");
+  const params = useLocalSearchParams<{ email?: string }>();
+  const [email, setEmail] = useState(params.email ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,9 +34,11 @@ export default function OwnerLogin() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => router.back()} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
-        <ArrowLeft size={24} color={color.ink} />
-      </Pressable>
+      {router.canGoBack() ? (
+        <Pressable onPress={() => router.back()} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
+          <ArrowLeft size={24} color={color.ink} />
+        </Pressable>
+      ) : null}
       <Reveal index={0} style={{ marginTop: space(6) }}>
         <Brand suffix="Admin" size={30} />
       </Reveal>
@@ -45,7 +48,7 @@ export default function OwnerLogin() {
       <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" textContentType="password" onSubmitEditing={submit} />
       {error ? <ErrorBox message={error} /> : null}
       <Button title="Sign in" onPress={submit} loading={busy} disabled={!email || password.length < 4} style={{ marginTop: space(2) }} />
-      <Pressable onPress={() => router.push(email.includes("@") ? { pathname: "/set-password", params: { email: email.trim() } } : "/set-password")} style={{ marginTop: space(5), alignSelf: "center" }}>
+      <Pressable onPress={() => router.push({ pathname: "/create-password", params: email.trim() ? { email: email.trim() } : {} })} style={{ marginTop: space(5), alignSelf: "center" }}>
         <Text style={[type.label, { color: color.ink }]}>Forgot password?</Text>
       </Pressable>
     </Screen>

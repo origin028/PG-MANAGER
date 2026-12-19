@@ -132,18 +132,12 @@ def count(repo, coll):
 
 # --- 16 / 17: bootstrap -------------------------------------------------------
 
-def test_bootstrap_generates_a_strong_password_and_prints_it_once(repo, monkeypatch, capsys):
-    monkeypatch.delenv("BOOTSTRAP_OWNER_PASSWORD", raising=False)
-    boot = load_script("bootstrap_firestore")
-    boot.main()
-    out = capsys.readouterr().out
-    pw = re.search(r"Owner password .*: (\S+)", out).group(1)
-    assert len(pw) >= 20
-    assert repo.authenticate("admin@originliving.app", pw)["role_name"] == "SUPER_ADMIN"
-    assert repo.authenticate("admin@originliving.app", "admin") is None
-    assert repo.authenticate("9876500001", "9876500001") is None
-    boot.main()
-    assert pw not in capsys.readouterr().out
+def test_bootstrap_never_makes_up_or_prints_a_password(repo, monkeypatch):
+    for name in ("BOOTSTRAP_OWNER_PASSWORD", "OWNER_INVITE_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(SystemExit, match="OWNER_INVITE_EMAIL"):
+        load_script("bootstrap_firestore").main()
+    assert count(repo, "users") == 0
 
 
 def test_bootstrap_refuses_a_weak_password_and_never_echoes_a_given_one(repo, monkeypatch, capsys):
@@ -190,7 +184,7 @@ def test_published_admin_password_is_refused_and_the_reset_script_lets_the_owner
 
 def test_deploy_script_does_not_publish_a_password():
     sh = (Path(__file__).resolve().parents[3] / "infra/firebase/deploy_firestore.sh").read_text()
-    assert "/ admin" not in sh and "BOOTSTRAP_OWNER_PASSWORD" in sh
+    assert "/ admin" not in sh and "OWNER_INVITE_EMAIL" in sh and "BOOTSTRAP_OWNER_PASSWORD" not in sh
 
 
 # --- 22: initial resident passwords ---------------------------------------------

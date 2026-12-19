@@ -384,12 +384,18 @@ class BrevoEmailProvider(EmailProvider):
         return True
 
 
-def get_email_provider() -> EmailProvider:
-    """Returns the configured real provider, or the in-memory mock outside production.
+class NoEmailProvider(EmailProvider):
+    """Production without a mail service (ALLOW_EMAIL_DISABLED_IN_PRODUCTION): every send fails out loud,
+    so nobody is told that a code or an invite is on its way."""
 
-    EMAIL_PROVIDER is "SMTP", "RESEND", or "MOCK". The mock is refused in production by
-    settings validation, so a missing configuration can never silently drop OTPs.
-    """
+    def send_email(self, to_email: str, subject: str, body_text: str, body_html: Optional[str] = None,
+                   reply_to: Optional[str] = None) -> bool:
+        logger.error("Email NOT sent: no mail service is set up. Set EMAIL_PROVIDER and its settings, then restart.")
+        raise EmailDeliveryError("Email delivery service is not configured on this server. Please contact whoever set up the app for your PG.")
+
+
+def get_email_provider() -> EmailProvider:
+    """Returns the configured real provider, or the in-memory mock outside production."""
     provider = (settings.EMAIL_PROVIDER or "").strip().upper()
     if provider == "SMTP":
         return SMTPEmailProvider()
@@ -399,7 +405,7 @@ def get_email_provider() -> EmailProvider:
         return MailjetEmailProvider()
     if provider == "BREVO":
         return BrevoEmailProvider()
-    return DevMockEmailProvider()
+    return NoEmailProvider() if settings.is_production else DevMockEmailProvider()
 
 
 def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Optional[tuple] = None) -> str:

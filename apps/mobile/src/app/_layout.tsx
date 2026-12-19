@@ -1,3 +1,4 @@
+import "@/lib/password-link"; // first: takes the token out of the address bar
 import { Stack, usePathname, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
@@ -35,6 +36,8 @@ function Gate() {
 
   useEffect(() => {
     if (!ready) return;
+    // The link in a "create your password" email works on either build, whoever is signed in there.
+    if (pathname === "/create-password") return;
     // Paths each mode may visit; anything else redirects to that mode's home. Only the
     // SIGNED-OUT entry points differ by build -- the admin build never exposes the resident
     // welcome/login screens and vice versa, so a brand-new visitor can never even find the

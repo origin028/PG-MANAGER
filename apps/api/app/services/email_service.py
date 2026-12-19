@@ -27,6 +27,7 @@ class EmailService:
         security_warning: str,
         footer_note: str,
         validity: str = "Valid for 10 minutes only",
+        button: Optional[tuple[str, str]] = None,
     ) -> str:
         """Renders responsive branded HTML email template for SMART GROUP PG'S OTP delivery.
 
@@ -47,6 +48,14 @@ class EmailService:
                 </p>
               </div>
 """ if security_warning else ""
+        button_box = ""
+        if button:
+            label, url = (html_text(v) for v in button)
+            button_box = f"""              <p style="margin: 0 0 20px 0; text-align: center;">
+                <a href="{url}" style="display: inline-block; background-color: #0B6B63; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 8px; font-size: 16px; font-weight: 600;">{label}</a>
+              </p>
+              <p style="margin: 0 0 24px 0; color: #64748b; font-size: 12px; line-height: 1.5;">If the button doesn't work, copy this address into your browser:<br><span style="word-break: break-all;">{url}</span></p>
+"""
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -70,7 +79,7 @@ class EmailService:
               <h2 style="margin: 0 0 16px 0; color: #0f172a; font-size: 18px; font-weight: 600;">{title}</h2>
               <p style="margin: 0 0 14px 0; color: #334155; font-size: 15px; line-height: 1.5;">{greeting}</p>
               <p style="margin: 0 0 24px 0; color: #475569; font-size: 14px; line-height: 1.6;">{purpose_desc}</p>
-{code_box}{warn_box}              <p style="margin: 0; color: #64748b; font-size: 13px; line-height: 1.5;">{footer_note}</p>
+{code_box}{button_box}{warn_box}              <p style="margin: 0; color: #64748b; font-size: 13px; line-height: 1.5;">{footer_note}</p>
             </td>
           </tr>
           <tr>
@@ -457,6 +466,36 @@ class EmailService:
             security_warning=security_warning, footer_note=footer_note, validity=f"Valid for {valid_hours} hours",
         )
         return self.provider.send_email(to_email=to_email, subject=subject, body_text=body_text, body_html=body_html)
+
+    def send_password_link(self, to_email: str, url: str, name: Optional[str], first_time: bool, valid_hours: int) -> bool:
+        """To an owner, manager or staff member: the one-time link to choose their password."""
+        name = _greeting_name(name)
+        greeting = f"Hello {name}," if name and not first_time else "Hello,"
+        if first_time:
+            title = subject = "Create your password"
+            purpose_desc = (
+                "Your owner account is ready. Choose your own password to open it: nobody else knows it or can see it, "
+                f"and any password the account had before stops working. You will sign in with {to_email}."
+            )
+        else:
+            title = subject = "Set a new password"
+            purpose_desc = (f"Someone asked for a new password for the login {to_email}. Use the button below to choose one. "
+                            "You will be signed out on all devices.")
+        security_warning = "This link opens your account. Don't forward this email to anyone; nobody from our team will ask for it."
+        footer_note = (f"The link works once, for {valid_hours} hours, and only the newest email works. If it has expired, open "
+                       "it anyway and ask for a new one there.")
+        if not first_time:
+            footer_note += " If you didn't ask for this, ignore this email: your password stays the same."
+        body_text = (
+            f"SMART GROUP PG'S\n\n{title}\n\n{greeting}\n\n{purpose_desc}\n\n"
+            f"Open this link to choose your password:\n{url}\n\n{security_warning}\n\n{footer_note}\n"
+        )
+        body_html = self._render_email_html(
+            title=title, greeting=greeting, purpose_desc=purpose_desc, otp="", security_warning=security_warning,
+            footer_note=footer_note, button=("Create my password", url),
+        )
+        return self.provider.send_email(to_email=to_email, subject=f"SMART GROUP PG'S: {subject}",
+                                        body_text=body_text, body_html=body_html)
 
     def send_password_change_otp(
         self,

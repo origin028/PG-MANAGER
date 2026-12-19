@@ -8,6 +8,7 @@ import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoHint } from "@/demo/demo-entry"; // DEMO-MODE
+import { goBack } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 
@@ -62,7 +63,7 @@ export default function ResidentLogin() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step === "otp" ? setStep("phone") : router.back())} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step === "otp" ? setStep("phone") : goBack())} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <Reveal index={0} style={{ marginTop: space(6) }}>

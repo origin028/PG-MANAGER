@@ -20,6 +20,7 @@ from app.core.exceptions import (
     NotFoundError,
     TooManyRequestsError,
 )
+from app.core.rate_limit import clear_failures
 from app.core.security import get_password_hash, verify_password
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import newest, newest_first_id, run_transaction, stream_all
@@ -283,11 +284,28 @@ def _plan_identifier_change(txn, user_id: str, *, email: Optional[str], phone: O
     return _plan_claims(txn, {"user_id": user_id}, claim, release) + [("update", ref, {"email": email, "phone": phone})]
 
 
+def password_patch(password: str) -> dict:
+    """A new password ends every session, so a stolen token does not outlive the password it came from, and
+    uses up any "create your password" link."""
+    return {"password_hash": get_password_hash(password), "password_changed_at": now_iso(),
+            "password_link": None, "password_ends_at": None, **_revoke_patch()}
+
+
 def set_user_password(user_id: str, password: str) -> None:
-    """Also ends every session, so a stolen token does not outlive the password it came from."""
-    db().collection("users").document(user_id).update({
-        "password_hash": get_password_hash(password), "password_changed_at": now_iso(), **_revoke_patch(),
-    })
+    db().collection("users").document(user_id).update(password_patch(password))
+
+
+def clear_login_locks(user: dict) -> None:
+    """After a reset the new password must work at once, however many wrong guesses came before it."""
+    clear_attempts(f"login:{user['id']}")
+    for ident in filter(None, (user.get("email"), user.get("phone"), user.get("username"))):
+        clear_failures(f"login:{normalize_identifier(ident)}")
+
+
+def password_has_ended(user: dict) -> bool:
+    """The password someone else once handed to the owner stops working a while after the owner was
+    emailed the link to choose their own (see owner_invite.py)."""
+    return bool(user.get("password_ends_at") and user["password_ends_at"] <= now_iso())
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
