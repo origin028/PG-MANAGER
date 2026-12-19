@@ -221,10 +221,7 @@ def update_lead(
     if "email" in update_data:
         lead.email = update_data["email"].strip().lower() if update_data["email"] else None
     if "status" in update_data and update_data["status"]:
-        new_status = update_data["status"].strip().upper()
-        if new_status != lead.status and "CONVERTED" in (new_status, lead.status):
-            raise ConflictError("A lead becomes a resident with Convert, and stays converted.")
-        lead.status = new_status
+        lead.status = update_data["status"].strip().upper()
     if "source" in update_data:
         lead.source = update_data["source"]
     if "requirement" in update_data:

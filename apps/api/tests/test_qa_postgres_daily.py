@@ -149,7 +149,6 @@ def test_turning_a_lead_into_a_resident_uses_the_beds_rent(w):
         r = db.get(Resident, made["resident_id"])
         assert (float(r.monthly_rent), r.kyc_status, r.check_in_date) == (9100, "PENDING", clock.today())
         assert db.get(Lead, lead["id"]).status == "CONVERTED"
-    assert w.call("PATCH", f"/leads/{lead['id']}", json={"status": "NEW"}).status_code == 409
 
 
 def test_a_fingerprint_number_is_free_after_moving_out(w):

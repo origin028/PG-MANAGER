@@ -30,7 +30,7 @@ def test_device_key_required(ctx):
 
 def test_punches_alternate_in_out_and_dedupe(ctx):
     client, _, ids, auth = ctx
-    p = body(ids, ("17", "2026-03-01T08:00:00Z"), ("17", "2026-03-01T13:00:00Z"), ("17", "2026-03-01T19:00:00Z"))
+    p = body(ids, ("17", "2026-03-01T08:00:00Z"), ("17", "2026-03-01T13:00:00Z"), ("17", "2026-03-01T17:00:00Z"))  # 10:30 pm in India
     r = client.post("/api/v1/attendance/punches", json=p, headers=KEY)
     assert r.json()["data"] == {"accepted": 3, "duplicates": 0, "unmatched": 0}
     again = client.post("/api/v1/attendance/punches", json=p, headers=KEY)
