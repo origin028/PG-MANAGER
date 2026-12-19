@@ -3,7 +3,8 @@ import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from app.core.rate_limit import auth_throttle, client_ip, throttle_refresh
+from app.core.password_policy import ensure_staff_password
+from app.core.rate_limit import auth_throttle, clear_account_failures, client_ip, throttle_refresh
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -38,6 +39,9 @@ from app.schemas.admin_auth import (
 from app.schemas.auth import (
     LoginRequest,
     LogoutRequest,
+    PasswordLinkCheck,
+    PasswordLinkRequest,
+    PasswordLinkSet,
     PasswordChangeRequest,
     PasswordChangeOtpRequest,
     PasswordChangeOtpVerifyRequest,
@@ -57,7 +61,8 @@ from app.schemas.resident_registration import (
     ResidentRegistrationVerifyRequest,
 )
 from app.schemas.user import UserProfile
-from app.services import upload_service
+from app.repositories.user_repository import canonical_identifier
+from app.services import password_links, staff_password_service, upload_service
 from app.services.audit_service import record_audit_log
 from app.services.auth_service import AuthService, refresh_session_key, revoke_all_sessions
 from app.services.file_service import FileService
@@ -185,6 +190,32 @@ def change_user_password(
     )
 
 
+@router.post("/password-link/request", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+async def request_password_link(payload: PasswordLinkRequest, db: Session = Depends(get_db)):
+    """Staff "Forgot password?": emails a one-time link. Residents use the 6-digit code instead."""
+    identifier, bind = canonical_identifier(payload.identifier), db.get_bind()
+    data = await password_links.request_link(identifier, lambda: staff_password_service.send_if_staff(bind, identifier))
+    return APIResponse(success=True, message=password_links.REQUESTED, data=data)
+
+
+@router.post("/password-link/check", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def check_password_link(payload: PasswordLinkCheck, db: Session = Depends(get_db)):
+    """Lets the page say at once that a link has expired, and whose login it is for."""
+    user = staff_password_service.user_for(db, payload.token)
+    return APIResponse(success=True, message="This link works.", data={"email": user.email})
+
+
+@router.post("/password-link/set", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
+def set_password_by_link(payload: PasswordLinkSet, request: Request, db: Session = Depends(get_db)):
+    ip_address = request.client.host if request.client else None
+    user = staff_password_service.use(db, payload.token, payload.new_password)
+    tokens = AuthService(db).issue_tokens_for_admin(  # commits the new password together with the session
+        user, client_type="admin_mobile", ip_address=ip_address, user_agent=request.headers.get("user-agent"))
+    record_audit_log(db=db, action="PASSWORD_SET_BY_LINK", resource_type="users", user_id=user.id, user_email=user.email,
+                     user_role=user.role.name, company_id=user.company_id, resource_id=str(user.id), details={}, ip_address=ip_address)
+    return APIResponse(success=True, message="Password created.", data=tokens)
+
+
 @router.post("/change-password/request-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def request_password_change_otp(
     payload: PasswordChangeOtpRequest,
@@ -232,6 +263,7 @@ def reset_password_with_otp(
     # Sign out every existing session: whoever had the old password loses access.
     revoke_all_sessions(db, user.id)
     db.commit()
+    clear_account_failures(f"login:{user.id}")  # the new password works at once, after any number of wrong guesses
 
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
@@ -969,6 +1001,8 @@ def admin_register(
     existing_user = db.scalar(sa.select(User).where(sa.func.lower(User.email) == email_norm))
     if existing_user:
         raise ConflictError("An account with this email address already exists.")
+
+    ensure_staff_password(payload.password, (payload.full_name, email_norm, payload.phone))
 
     # 4. Generate unique company code
     b_name = (payload.business_name or "").strip()

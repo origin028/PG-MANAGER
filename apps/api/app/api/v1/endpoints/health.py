@@ -8,6 +8,7 @@ from app.core.logging import logger
 from app.db.session import get_db
 from app.integrations.email import get_email_provider
 from app.schemas.common import APIResponse
+from app.services.password_links import email_status
 
 router = APIRouter()
 FIRESTORE = settings.DATA_BACKEND.strip().lower() == "firestore"
@@ -15,8 +16,10 @@ FIRESTORE = settings.DATA_BACKEND.strip().lower() == "firestore"
 
 def _firestore_health() -> dict:
     # No Firestore read here on purpose: uptime pings would otherwise burn the free daily quota.
+    from app.firestore_db.owner_invite import state
+
     return {"status": "online", "database": "firestore", "schema_ready": True, "version": settings.VERSION,
-            "timestamp": datetime.now(timezone.utc).isoformat()}
+            "email": email_status(), **state, "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 def _db():
@@ -60,6 +63,7 @@ def health_check(db: Session = Depends(_db)):
         "status": "online" if is_healthy else "degraded",
         "database": db_status,
         "schema_ready": users_table_exists,
+        "email": email_status(),
         "version": settings.VERSION,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }

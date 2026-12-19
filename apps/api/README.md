@@ -53,7 +53,7 @@ alembic upgrade head
 
 ### 3.2 Create Initial Super Administrator & Company Profile
 ```powershell
-python scripts/create_initial_admin.py
+python scripts/create_initial_admin.py   # prints a link to create the sample owner's password
 ```
 
 ---

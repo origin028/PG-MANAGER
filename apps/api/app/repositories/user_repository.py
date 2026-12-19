@@ -5,12 +5,13 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.models.user import User, RefreshToken, UserPropertyAccess
+from app.core.security import clean_identifier
 from app.models.role import Role
 
 
 def canonical_identifier(identifier: str) -> str:
     """The one spelling of a login name: lower-cased email/username, or the bare 10-digit phone."""
-    cleaned = (identifier or "").strip().lower()
+    cleaned = clean_identifier(identifier).lower()
     if re.fullmatch(r"[0-9+\-\s().]+", cleaned):
         from app.core.exceptions import BadRequestError
         from app.services.otp_service import normalize_phone

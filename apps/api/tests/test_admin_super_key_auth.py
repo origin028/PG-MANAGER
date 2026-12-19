@@ -24,8 +24,8 @@ def test_admin_registration_valid_super_key(client: TestClient):
         json={
             "business_name": f"Origin Verified PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": super_key,
         },
     )
@@ -50,8 +50,8 @@ def test_admin_registration_without_business_name(client: TestClient):
         "/api/v1/auth/admin/register",
         json={
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": super_key,
         },
     )
@@ -71,8 +71,8 @@ def test_admin_registration_invalid_super_key(client: TestClient):
         json={
             "business_name": f"Invalid Key PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": "INCORRECT_SUPER_KEY_9999",
         },
     )
@@ -91,8 +91,8 @@ def test_admin_registration_missing_super_key(client: TestClient):
         json={
             "business_name": f"Missing Key PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
         },
     )
     assert response.status_code == 422
@@ -110,8 +110,8 @@ def test_admin_registration_duplicate_email(client: TestClient):
         json={
             "business_name": f"Dup PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": super_key,
         },
     )
@@ -123,8 +123,8 @@ def test_admin_registration_duplicate_email(client: TestClient):
         json={
             "business_name": f"Dup PG 2 {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": super_key,
         },
     )
@@ -137,7 +137,7 @@ def test_admin_login_email_password_only_direct_tokens(client: TestClient):
     """Admin logs in using ONLY Email and Password and directly receives JWT tokens without 2FA."""
     unique = secrets.token_hex(4)
     email = f"login_admin_{unique}@originpg.com"
-    password = "AdminLoginPass@123"
+    password = "Marigold-Kettle-58"
     super_key = settings.ADMIN_REGISTRATION_SUPER_KEY or "ORIGIN_PG_SUPER_KEY_2026"
 
     # Register admin
@@ -175,7 +175,7 @@ def test_admin_login_invalid_password(client: TestClient):
     """Admin login with wrong password returns 401 Unauthorized."""
     unique = secrets.token_hex(4)
     email = f"wrong_pass_{unique}@originpg.com"
-    password = "CorrectPass@123"
+    password = "Marigold-Kettle-58"
     super_key = settings.ADMIN_REGISTRATION_SUPER_KEY or "ORIGIN_PG_SUPER_KEY_2026"
 
     # Register
@@ -218,7 +218,7 @@ def test_admin_registration_to_login_case_insensitive_super_key_and_dashboard_ac
     """End-to-end verification of registration with lowercase/mixed-case super key, immediate activation, and dashboard login."""
     unique = secrets.token_hex(4)
     email = f"owner_flow_{unique}@originpg.com"
-    password = "OwnerPass@2026!"
+    password = "Marigold-Kettle-58"
     # User types lowercase super key
     super_key_input = "test-only-fake-owner-key"
 
@@ -273,7 +273,7 @@ def test_admin_register_verify_is_deprecated_and_never_issues_tokens(client: Tes
     doing so previously let anyone holding that org-wide key impersonate ANY existing admin."""
     unique = secrets.token_hex(4)
     email = f"verify_valid_{unique}@originpg.com"
-    password = "AdminPass@2026!"
+    password = "Marigold-Kettle-58"
     super_key = "TEST-ONLY-FAKE-OWNER-KEY"
 
     reg_resp = client.post(
@@ -334,7 +334,7 @@ def test_admin_register_verify_does_not_impersonate_existing_admin(client: TestC
     already-active admin's account just by supplying that admin's email."""
     unique = secrets.token_hex(4)
     email = f"already_verified_{unique}@originpg.com"
-    password = "AdminPass@2026!"
+    password = "Marigold-Kettle-58"
     super_key = "TEST-ONLY-FAKE-OWNER-KEY"
 
     reg_resp = client.post(

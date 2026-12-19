@@ -357,7 +357,7 @@ def set_resident_password(
     and its audit entry carries the acting admin's IP/user-agent for investigating a compromised
     admin account.
     """
-    from app.core.rate_limit import hit
+    from app.core.rate_limit import clear_account_failures, hit
     from app.services.auth_service import revoke_all_sessions
 
     wait = hit(f"set-password:{current_user.id}", 10, 3600)
@@ -373,6 +373,7 @@ def set_resident_password(
         raise BadRequestError("This resident has no linked login account.")
     user.password_hash = get_password_hash(payload.password)
     revoke_all_sessions(db, user.id)  # whoever was signed in with the old password is signed out
+    clear_account_failures(f"login:{user.id}")  # the new password works at once, after any number of wrong guesses
     record_audit_log(
         db=db, action="RESIDENT_PASSWORD_SET", resource_type="residents",
         user_id=current_user.id, user_email=current_user.email, user_role=current_user.role.name if current_user.role else None,

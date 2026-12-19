@@ -46,7 +46,7 @@ def is_provisional(user: User, by_owner: bool = False) -> bool:
 
 def release(db: Session, phone: Optional[str], email: Optional[str], by_owner: bool = False,
             keep: Optional[uuid.UUID] = None) -> None:
-    """Frees the phone/email from sign-ups that must give way (never from account ``keep``). Does not commit."""
+    """Frees the phone/email from accounts that must give way (never from account ``keep``). Does not commit."""
     for user in holders(db, phone, email):
         if user.id == keep or not is_provisional(user, by_owner):
             continue
@@ -68,6 +68,6 @@ def release(db: Session, phone: Optional[str], email: Optional[str], by_owner: b
             user.is_active = False
         db.flush()
         record_audit_log(
-            db=db, action="UNAPPROVED_SIGNUP_RELEASED", resource_type="resident", company_id=user.company_id,
+            db=db, action="MOVED_OUT_LOGIN_RELEASED" if resident.status == "CHECKED_OUT" else "UNAPPROVED_SIGNUP_RELEASED", resource_type="resident", company_id=user.company_id,
             property_id=resident.property_id, resource_id=str(resident.id), details=details, commit=False,
         )

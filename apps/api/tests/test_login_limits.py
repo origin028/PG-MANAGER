@@ -165,3 +165,9 @@ def test_oversized_login_fields_are_refused(client):
     assert login(client, "a" * 256).status_code == 422
     assert login(client, "a@example.com", "p" * 1025).status_code == 422
     assert refresh(client, {"refresh_token": "t" * 4097}).status_code == 422
+
+
+def test_number_pasted_with_invisible_marks_still_signs_in(client, db):
+    make_user(db)
+    for typed in ("\u202a+91 98765 00001\u202c", "9876500001\u200b", "\ufeffowner@example.com"):
+        assert login(client, typed).status_code == 200, repr(typed)

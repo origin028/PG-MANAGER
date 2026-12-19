@@ -57,3 +57,15 @@ class PasswordChangeWithOtpRequest(BaseModel):
             raise ValueError("Password needs at least one letter and one number.")
         return v
 
+
+
+class PasswordLinkRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=255, description="Staff login: email, mobile number or username")
+
+
+class PasswordLinkCheck(BaseModel):
+    token: str = Field(..., max_length=200, description="The part after #token= in the emailed link")
+
+
+class PasswordLinkSet(PasswordLinkCheck):
+    new_password: str = Field(..., max_length=1024)

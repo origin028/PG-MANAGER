@@ -5,6 +5,7 @@ import { ArrowLeft, Clock } from "phosphor-react-native";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Body, Button, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { goBack } from "@/lib/nav";
 import { color, space, type } from "@/lib/theme";
 
 const PHOTO = require("../../../assets/images/pg_property_01.jpg"); // building exterior
@@ -84,7 +85,7 @@ export default function Join() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step > 0 && step < 3 ? setStep(step - 1) : router.back())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step > 0 && step < 3 ? setStep(step - 1) : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <View style={{ flexDirection: "row", gap: 6, marginTop: space(5) }}>

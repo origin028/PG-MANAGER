@@ -75,7 +75,15 @@ class Settings(BaseSettings):
     RAZORPAY_WEBHOOK_SECRET: str = ""
     PAYMENT_LINK_BASE_URL: str = "http://localhost:3000/pay"
     APP_URL: str = "http://localhost:8081"  # owner/resident web app; used in emails
+    # Web address of the staff build (EXPO_PUBLIC_APP_VARIANT=admin), used in "create your password" emails
+    # to owners and staff. Empty: APP_URL, whose /create-password page works too.
+    STAFF_APP_URL: str = ""
     INVITE_CODE_HOURS: int = 48
+    # DATA_BACKEND=firestore. The owner's own email address: at startup the owner login is moved to it and
+    # a "create your password" link is sent there, once per address (see app/firestore_db/owner_invite.py).
+    OWNER_INVITE_EMAIL: str = ""
+    OWNER_INVITE_USER_ID: str = ""  # which login, only needed when there are several owners
+    OWNER_INVITE_RESEND: str = ""  # any new value (today's date, say) sends the email again
     # Phone alerts to owners through Expo's push service ("EXPO") or nowhere ("MOCK").
     PUSH_PROVIDER: str = "EXPO"
     # Where uploaded files (encrypted KYC photos, menu and complaint photos) live:
@@ -137,7 +145,8 @@ class Settings(BaseSettings):
     # SMTP isn't set up yet. Must be set on purpose; leaving SMTP unconfigured by accident still
     # fails to boot. With this on, OTPService still refuses (at request time, not at boot) to
     # dispatch any OTP/invite email in production — owners use the direct set-password endpoint
-    # (POST /residents/{id}/set-password) instead of email-based onboarding/recovery.
+    # (POST /residents/{id}/set-password) instead of email-based onboarding/recovery. The owner's own
+    # "create your password" link cannot be sent either; the startup log and GET /health say so.
     ALLOW_EMAIL_DISABLED_IN_PRODUCTION: bool = False
 
     # ---- HTTP hardening ----------------------------------------------------

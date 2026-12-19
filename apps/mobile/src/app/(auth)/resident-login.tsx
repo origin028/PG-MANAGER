@@ -8,6 +8,7 @@ import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoHint } from "@/demo/demo-entry"; // DEMO-MODE
+import { goBack } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 
@@ -62,7 +63,7 @@ export default function ResidentLogin() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step === "otp" ? setStep("phone") : router.back())} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step === "otp" ? setStep("phone") : goBack())} hitSlop={12} style={{ marginTop: space(3), alignSelf: "flex-start" }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <Reveal index={0} style={{ marginTop: space(6) }}>
@@ -103,6 +104,7 @@ export default function ResidentLogin() {
           <Pressable onPress={requestCode} style={{ marginTop: space(5), alignSelf: "center" }}>
             <Text style={[type.label, { color: color.ink }]}>Send a new code</Text>
           </Pressable>
+          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>No code? Check spam and the number you typed. If you have just asked to join, you can sign in once your PG approves you.</Body>
         </>
       )}
       <Body muted style={{ marginTop: space(8), textAlign: "center" }}>

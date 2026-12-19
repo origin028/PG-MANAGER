@@ -53,10 +53,21 @@ async def lifespan(app: FastAPI):
         from app.tasks.cleanup_jobs import cleanup_loop
     else:
         from app.firestore_db.kyc import cleanup_loop
-    cleanup_task = asyncio.create_task(cleanup_loop())
+    background = [asyncio.create_task(cleanup_loop())]
+
+    from app.services.password_links import log_email_setup
+
+    log_email_setup()
+    if settings.DATA_BACKEND.strip().lower() == "firestore":
+        from app.firestore_db.owner_invite import invite_loop
+
+        background.append(asyncio.create_task(invite_loop()))
+    elif settings.OWNER_INVITE_EMAIL.strip():
+        logger.warning("OWNER_INVITE_EMAIL is only used with DATA_BACKEND=firestore. Here, run scripts/create_owner.py.")
 
     yield
-    cleanup_task.cancel()
+    for task in background:
+        task.cancel()
     # Shutdown lifecycle
     logger.info("Application shutdown completed.")
 

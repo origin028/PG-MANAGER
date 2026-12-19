@@ -132,18 +132,12 @@ def count(repo, coll):
 
 # --- 16 / 17: bootstrap -------------------------------------------------------
 
-def test_bootstrap_generates_a_strong_password_and_prints_it_once(repo, monkeypatch, capsys):
-    monkeypatch.delenv("BOOTSTRAP_OWNER_PASSWORD", raising=False)
-    boot = load_script("bootstrap_firestore")
-    boot.main()
-    out = capsys.readouterr().out
-    pw = re.search(r"Owner password .*: (\S+)", out).group(1)
-    assert len(pw) >= 20
-    assert repo.authenticate("admin@originliving.app", pw)["role_name"] == "SUPER_ADMIN"
-    assert repo.authenticate("admin@originliving.app", "admin") is None
-    assert repo.authenticate("9876500001", "9876500001") is None
-    boot.main()
-    assert pw not in capsys.readouterr().out
+def test_bootstrap_never_makes_up_or_prints_a_password(repo, monkeypatch):
+    for name in ("BOOTSTRAP_OWNER_PASSWORD", "OWNER_INVITE_EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(SystemExit, match="OWNER_INVITE_EMAIL"):
+        load_script("bootstrap_firestore").main()
+    assert count(repo, "users") == 0
 
 
 def test_bootstrap_refuses_a_weak_password_and_never_echoes_a_given_one(repo, monkeypatch, capsys):
@@ -190,7 +184,7 @@ def test_published_admin_password_is_refused_and_the_reset_script_lets_the_owner
 
 def test_deploy_script_does_not_publish_a_password():
     sh = (Path(__file__).resolve().parents[3] / "infra/firebase/deploy_firestore.sh").read_text()
-    assert "/ admin" not in sh and "BOOTSTRAP_OWNER_PASSWORD" in sh
+    assert "/ admin" not in sh and "OWNER_INVITE_EMAIL" in sh and "BOOTSTRAP_OWNER_PASSWORD" not in sh
 
 
 # --- 22: initial resident passwords ---------------------------------------------
@@ -598,3 +592,46 @@ def test_old_kyc_files_are_never_served_as_web_pages(api, repo, home, owner):
     assert res.headers["x-content-type-options"] == "nosniff"
     repo.save_kyc_document(rid, "aadhaar_back", "text/html", b"\x89PNG\r\n\x1a\nrest")
     assert api.get(f"/api/v1/residents/{rid}/kyc-document/aadhaar_back", headers=owner).headers["content-type"] == "image/png"
+
+
+# --- sign-in in practice ----------------------------------------------------------
+
+def test_any_spelling_of_a_login_works(api, repo, home, owner):
+    add_resident(api, owner, home)
+    for who in ("+91 98765 00001", "098765 00001", "(98765) 00001", " R1@Example.com ", "\u202a+91 98765 00001\u202c", "r1@example.com\u200b"):
+        assert login(api, who, RES_PW).status_code == 200, repr(who)
+
+
+def test_resident_is_turned_away_from_the_staff_app(api, repo, home, owner):
+    add_resident(api, owner, home)
+
+    def at(client_type, who="9876500001", pw=RES_PW):
+        return api.post("/api/v1/auth/login", json={"identifier": who, "password": pw, "client_type": client_type})
+
+    refused = at("admin_mobile")
+    assert refused.status_code == 403 and "resident app" in refused.json()["error"]["message"]
+    assert at("admin_mobile", pw="wrong-one-1").status_code == 401  # says nothing about the account without the password
+    assert at("resident_mobile").status_code == 200
+    assert at("admin_mobile", home.owner["email"], OWNER_PW).status_code == 200
+
+
+def test_moved_out_resident_can_come_back_but_nothing_old_works(api, repo, home, owner, mails):
+    rid = add_resident(api, owner, home)
+    old = login(api, "9876500001", RES_PW).json()["data"]
+    assert api.post(f"/api/v1/residents/{rid}/checkout", headers=owner, json={"force_checkout": True}).status_code == 200
+    assert onboard(api, owner, home).status_code == 201
+    assert login(api, "9876500001", RES_PW).status_code == 401
+    assert api.post("/api/v1/auth/refresh", json={"refresh_token": old["refresh_token"]}).status_code == 401
+    assert api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {old['access_token']}"}).status_code == 401
+    api.post("/api/v1/auth/resident/login/otp/request", json={"phone": "9876500001"})
+    code = re.search(r"\b(\d{6})\b", mails[-1][2]).group(1)
+    assert api.post("/api/v1/auth/resident/login/otp/verify", json={"phone": "+919876500001", "otp": code}).status_code == 200
+
+
+def test_invite_link_opened_twice_works_once(api, repo, home, owner, mails):
+    rid = add_resident(api, owner, home)
+    assert api.post(f"/api/v1/residents/{rid}/resend-invite", headers=owner).status_code == 200
+    body = {"email": "r1@example.com", "otp": re.search(r"code=(\d{6})", mails[-1][2]).group(1), "new_password": "Monsoon-77-tea"}
+    assert api.post("/api/v1/auth/change-password/reset-with-otp", json=body).status_code == 200
+    assert api.post("/api/v1/auth/change-password/reset-with-otp", json={**body, "new_password": "Someone-else-1"}).status_code == 401
+    assert login(api, "r1@example.com", "Monsoon-77-tea").status_code == 200

@@ -13,16 +13,27 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError, BadRequestError, ConflictError, PGException, TooManyRequestsError
+from app.core.exceptions import (
+    AuthenticationError, BadRequestError, ConflictError, PermissionDeniedError, PGException, TooManyRequestsError,
+)
 from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
 from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
-from app.firestore_db import kyc, repo
+from app.core.password_policy import ensure_staff_password
+from app.firestore_db import kyc, repo, staff_links
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, refuse_unless_current_resident, security
 from app.firestore_db.notifications import notify_admin_first_login, notify_admin_new_signup, send_registration_received_email
 from app.integrations.email import get_email_provider, mask_email
-from app.schemas.auth import LoginRequest, RefreshRequest, TokenResponse
+from app.schemas.auth import (
+    LoginRequest,
+    PasswordLinkCheck,
+    PasswordLinkRequest,
+    PasswordLinkSet,
+    RefreshRequest,
+    TokenResponse,
+)
 from app.schemas.common import APIResponse
 from app.schemas.user import PropertySummary, RoleRead, UserProfile
+from app.services import password_links
 
 router = APIRouter(dependencies=[Depends(auth_throttle)])
 
@@ -89,13 +100,20 @@ def _refuse_default_password(user: dict, password: str) -> None:
     if not repo.is_default_password(user, password):
         return
     if user.get("role_name") != "RESIDENT":
-        how = "Reset it with apps/api/scripts/reset_firestore_password.py."
+        how = "Tap 'Forgot password?' and we'll email you a link to create your own."
     elif user.get("email"):
         how = "Sign in with the code we email you, or tap 'Forgot password' to choose a new one."
     else:
         how = "Ask your PG to set a new password for you."
     raise PGException(status_code=403, code="PASSWORD_RESET_REQUIRED",
                       message=f"This account still has its original password, which is no longer accepted. {how}")
+
+
+def _refuse_ended_password(user: dict) -> None:
+    if repo.password_has_ended(user):
+        raise PGException(status_code=403, code="PASSWORD_RESET_REQUIRED",
+                          message="That password no longer works. Use the link we emailed you to create your own, or tap "
+                                  "'Forgot password?' for a new link.")
 
 
 @router.post("/login", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
@@ -114,6 +132,10 @@ def login(payload: LoginRequest):
         raise wrong
     clear_failures(lock_key)
     _refuse_default_password(doc, payload.password)
+    _refuse_ended_password(doc)
+    # Only when the app says so: "admin_web" is also what an older resident app ends up with by saying nothing.
+    if doc.get("role_name") == "RESIDENT" and "client_type" in payload.model_fields_set and payload.client_type.startswith("admin"):
+        raise PermissionDeniedError("This is the staff app. Please sign in on the resident app or website instead.")
     resident = refuse_unless_current_resident(doc)
     tokens = _tokens(doc, repo.start_session(doc))
     _note_first_login(resident)
@@ -143,6 +165,8 @@ def refresh_token(payload: RefreshRequest):
     refuse_unless_current_resident(doc)
     if not claims.get("sid") and doc["role_name"] != "RESIDENT" and repo.has_published_password(doc):
         raise AuthenticationError("Please sign in again.")  # a session opened with the published password
+    if repo.password_has_ended(doc):
+        raise AuthenticationError("Please sign in again.")
     return APIResponse(success=True, message="Refreshed.", data=_tokens(doc, repo.rotate_session(claims)))
 
 
@@ -182,6 +206,12 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
     doc = repo.get_user(current_user.id)
     if not doc or not _verify_account_password(doc, payload.current_password):
         raise AuthenticationError("Current password is incorrect.")
+    if doc.get("password_ends_at"):
+        # Someone else may know the current one, so it can't be used to pick the next.
+        raise BadRequestError("We emailed the owner a link to create a new password. Please use that link, or sign out and "
+                              "tap 'Forgot password?' to get another one.")
+    if doc["role_name"] in password_links.STAFF_ROLES:
+        ensure_staff_password(payload.new_password, (doc.get("full_name"), doc.get("email"), doc.get("phone"), doc.get("username")))
     repo.ensure_password_allowed(doc, payload.new_password)
     repo.set_user_password(current_user.id, payload.new_password)
     repo.write_audit("PASSWORD_CHANGED", company_id=doc["company_id"], resource_id=doc["id"], actor={"id": doc["id"], "name": doc.get("full_name")})
@@ -219,20 +249,43 @@ class PasswordResetWithOtp(BaseModel):
     new_password: str = Field(min_length=8)
 
 
+@router.post("/password-link/request", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+async def request_password_link(payload: PasswordLinkRequest):
+    """Staff "Forgot password?": emails a one-time link. Residents use the 6-digit code instead."""
+    identifier = repo.normalize_identifier(payload.identifier)
+    data = await password_links.request_link(identifier, lambda: staff_links.send_if_staff(identifier))
+    return APIResponse(success=True, message=password_links.REQUESTED, data=data)
+
+
+@router.post("/password-link/check", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def check_password_link(payload: PasswordLinkCheck):
+    """Lets the page say at once that a link has expired, and whose login it is for."""
+    user = staff_links.user_for(payload.token)
+    return APIResponse(success=True, message="This link works.", data={"email": user["email"]})
+
+
+@router.post("/password-link/set", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
+def set_password_by_link(payload: PasswordLinkSet):
+    user = staff_links.use(payload.token, payload.new_password)
+    return APIResponse(success=True, message="Password created.", data=_tokens(user, repo.start_session(user)))
+
+
 @router.post("/change-password/request-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def request_password_change_otp(payload: PasswordOtpRequest):
     """First-time 'set your password' and 'forgot password' both land here. Answers the same way
     whether or not the email has an account, so this screen can't be used to find out who lives
     in the PG -- matching the Postgres path's request_password_change_otp."""
     norm_email = payload.email.strip().lower()
+    password_links.ensure_email_works()
     wait = hit(f"fs-pwd-otp-request:{norm_email}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     user = repo.get_user_by_email(norm_email)
-    # Owner/manager/staff/kitchen accounts are provisioned directly in the database and must
-    # never be reachable through this self-service flow -- only residents sign themselves up,
-    # so only residents may set/reset a password this way. Staying silent (same generic
-    # response either way) keeps this screen from revealing who has which kind of account.
+    # Six digits are enough for a resident's own account. An owner's login opens everybody's data, so
+    # owners, managers and staff get a one-time link instead (older apps still ask for it here). Sent
+    # in the background, and with the same reply, so this screen doesn't reveal who has which account.
+    if staff_links.is_staff(user):
+        password_links.in_background(lambda: staff_links.send_if_staff(norm_email))
     if user and user.get("is_active") and user.get("role_name") == "RESIDENT" and not _mail_wait(norm_email):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(norm_email, otp, expires_minutes=15)
@@ -255,7 +308,7 @@ def reset_password_with_otp(payload: PasswordResetWithOtp):
     if not repo.consume_password_otp(norm_email, payload.otp):
         raise AuthenticationError("Incorrect or expired code.")
     repo.set_user_password(user["id"], payload.new_password)
-    repo.clear_attempts(f"login:{user['id']}")
+    repo.clear_login_locks(user)
     repo.write_audit("PASSWORD_RESET_BY_CODE", company_id=user["company_id"], resource_id=user["id"])
     return APIResponse(success=True, message="Password updated.", data={})
 
@@ -283,6 +336,7 @@ def _joinable_property(property_id: str) -> dict:
 async def request_resident_registration_otp(request: Request):
     """Multipart form (matches join.tsx's FormData). Emails a 6-digit code to the address given; the
     details and ID photos are held until that code comes back."""
+    password_links.ensure_email_works()
     form = await request.form(max_files=10, max_fields=40)
     data = {k: " ".join(v.split()) for k, v in form.items() if k in REGISTRATION_FIELDS + ADDRESS_FIELDS and isinstance(v, str)}
     phone = "".join(ch for ch in str(data.get("primary_phone", "")) if ch.isdigit())[-10:]
@@ -361,6 +415,7 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
     """Resident sign-in without a password: a 6-digit code goes to the email on their account.
     Answers the same way for unknown numbers, so it can't be used to find out who lives here."""
     phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    password_links.ensure_email_works()
     wait = hit(f"fs-login-otp-request:{phone}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")

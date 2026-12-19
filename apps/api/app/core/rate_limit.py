@@ -163,6 +163,13 @@ def clear_failures(key: str) -> None:
         _failures.pop(key)
 
 
+def clear_account_failures(account_key: str) -> None:
+    """After a password reset: forgets wrong guesses from every address ("<account_key>|<address>")."""
+    with _lock:
+        for key in [k for k in _failures._data if k == account_key or k.startswith(f"{account_key}|")]:
+            _failures.pop(key)
+
+
 # ---- Per-route limits for the auth router -----------------------------------
 # (path suffix, limit, window seconds). OTP routes send email, so they are the tightest.
 AUTH_LIMITS = [
@@ -174,6 +181,9 @@ AUTH_LIMITS = [
     ("/change-password/request-otp", 5, 300),
     ("/change-password/verify-otp", 10, 300),
     ("/change-password/reset-with-otp", 10, 300),
+    ("/password-link/request", 5, 300),
+    ("/password-link/check", 20, 300),
+    ("/password-link/set", 10, 300),
     ("/admin/register", 5, 3600),
     ("/resident/register", 10, 3600),
     ("/admin/login", 10, 60),

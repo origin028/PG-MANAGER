@@ -48,8 +48,8 @@ def test_01_correct_super_key_accepted(client: TestClient):
         json={
             "business_name": f"Origin Verified PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -71,8 +71,8 @@ def test_02_incorrect_super_key_rejected(client: TestClient):
         json={
             "business_name": f"Invalid PG {unique}",
             "email": email,
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": "ORG-240-INVALID-KEY9",
         },
     )
@@ -91,8 +91,8 @@ def test_03_multiple_pg_owners_can_use_same_key(client: TestClient):
         json={
             "business_name": f"Multi Owner 1 {unique1}",
             "email": f"owner1_{unique1}@originpg.com",
-            "password": "OwnerPass@12345",
-            "confirm_password": "OwnerPass@12345",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -103,8 +103,8 @@ def test_03_multiple_pg_owners_can_use_same_key(client: TestClient):
         json={
             "business_name": f"Multi Owner 2 {unique2}",
             "email": f"owner2_{unique2}@originpg.com",
-            "password": "OwnerPass@12345",
-            "confirm_password": "OwnerPass@12345",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -119,7 +119,7 @@ def test_04_every_new_company_receives_exactly_240_beds_capacity(client: TestCli
     """Test 4: Every new company receives exactly 250 beds capacity."""
     unique = secrets.token_hex(4)
     email = f"cap_check_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -195,8 +195,8 @@ def test_08_missing_key_configuration_fails_safely(client: TestClient, monkeypat
         json={
             "business_name": f"Missing Config PG {unique}",
             "email": f"missing_{unique}@originpg.com",
-            "password": "ValidAdminPass@123",
-            "confirm_password": "ValidAdminPass@123",
+            "password": "Marigold-Kettle-58",
+            "confirm_password": "Marigold-Kettle-58",
             "super_key": SUPER_KEY,
         },
     )
@@ -209,7 +209,7 @@ def test_09_pg_owner_cannot_change_bed_capacity(client: TestClient, db: Session)
     """Test 9: PG Owner cannot change their company bed capacity."""
     unique = secrets.token_hex(4)
     email = f"immutable_cap_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -242,7 +242,7 @@ def test_10_and_11_creating_up_to_240_succeeds_and_241st_bed_fails(client: TestC
     """Test 10 & 11: Creating 250 beds succeeds; 241st bed fails with exact error message."""
     unique = secrets.token_hex(4)
     email = f"cap_test_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -335,7 +335,7 @@ def test_12_bulk_bed_creation_cannot_exceed_240(client: TestClient, db: Session)
     """Test 12: Bulk bed creation cannot exceed 250 beds."""
     unique = secrets.token_hex(4)
     email = f"bulk_cap_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -395,7 +395,7 @@ def test_13_multiple_properties_share_one_company_limit(client: TestClient, db: 
     """Test 13: Multiple properties under the same company share the 240-bed limit."""
     unique = secrets.token_hex(4)
     email = f"multi_prop_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -489,7 +489,7 @@ def test_15_soft_deleted_beds_are_excluded_from_usage(client: TestClient, db: Se
     """Test 15: Soft-deleted beds are excluded from bed usage calculations."""
     unique = secrets.token_hex(4)
     email = f"soft_del_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
 
     reg = client.post(
         "/api/v1/auth/admin/register",
@@ -553,7 +553,7 @@ def test_17_company_data_isolation(client: TestClient, db: Session):
     """Test 17: Multi-tenant company data isolation for bed capacity and operations."""
     unique_a = secrets.token_hex(4)
     email_a = f"owner_a_{unique_a}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
     reg_a = client.post(
         "/api/v1/auth/admin/register",
         json={
@@ -648,7 +648,7 @@ def test_18_room_creation_with_auto_beds_enforces_capacity(client: TestClient, d
     """Test 18: Room creation with auto_create_beds enforces 240-bed limit."""
     unique = secrets.token_hex(4)
     email = f"autobed_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
     reg = client.post(
         "/api/v1/auth/admin/register",
         json={
@@ -733,7 +733,7 @@ def test_19_room_update_with_add_beds_enforces_capacity(client: TestClient, db: 
     """Test 19: Room update with add_beds enforces 240-bed limit."""
     unique = secrets.token_hex(4)
     email = f"patchbed_{unique}@originpg.com"
-    pwd = "CheckPass@12345"
+    pwd = "Marigold-Kettle-58"
     reg = client.post(
         "/api/v1/auth/admin/register",
         json={

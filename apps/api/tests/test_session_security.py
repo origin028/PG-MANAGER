@@ -16,7 +16,7 @@ from app.services.auth_service import revoke_all_sessions
 
 API = "/api/v1"
 PW = "OldPass#123"
-NEW_PW = "NewPass#456"
+NEW_PW = "Marigold-Kettle-58"
 
 
 def make_user(db, role="SUPER_ADMIN", phone="9876500001", email="owner@example.com", approval="APPROVED", password=PW):
@@ -73,22 +73,21 @@ def test_change_password_signs_out_other_devices_but_not_this_one(client, db):
     assert me(client, mine) == 200
     assert refresh(client, mine).status_code == 200
     assert refresh(client, stolen).status_code == 401
+    assert me(client, mine) == 200  # a signed-out device that tries again does not sign this one out
 
 
-def test_otp_reset_kills_access_and_refresh_tokens(client, db, monkeypatch):
-    from app.core.config import settings
+def test_password_link_kills_access_and_refresh_tokens(client, db):
+    from app.services.staff_password_service import send
+    from tests.test_password_links import token_in
 
-    monkeypatch.setattr(settings, "DEBUG", True)  # accepts the fixed test code
-    make_user(db)
+    user = make_user(db)
     old = tokens(login(client))
-    client.post(f"{API}/auth/change-password/request-otp", json={"email": "owner@example.com"})
-    r = client.post(
-        f"{API}/auth/change-password/reset-with-otp",
-        json={"email": "owner@example.com", "otp": "123456", "new_password": NEW_PW},
-    )
+    send(db, user)
+    r = client.post(f"{API}/auth/password-link/set", json={"token": token_in("owner@example.com"), "new_password": NEW_PW})
     assert r.status_code == 200, r.text
     assert me(client, old) == 401
     assert refresh(client, old).status_code == 401
+    assert me(client, tokens(r)) == 200
     assert login(client, password=NEW_PW).status_code == 200
 
 
