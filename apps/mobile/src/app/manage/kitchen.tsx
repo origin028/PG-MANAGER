@@ -20,7 +20,7 @@ function RecentlyScanned() {
     <>
       <H2>Recently scanned</H2>
       <PropertyPicker props={props} value={current} onChange={setCurrent} />
-      {today.loading ? <LoadingCards n={1} /> : today.data?.recent.length ? (
+      {today.loading ? <LoadingCards n={1} /> : today.error && !today.isEmptyError ? <ErrorBox message={today.error} onRetry={today.reload} /> : today.data?.recent.length ? (
         <Card style={{ paddingVertical: space(1) }}>
           {today.data.recent.map((r, i) => (
             <View key={i} style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(3), gap: space(3), borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
@@ -65,7 +65,7 @@ export default function KitchenSettings() {
       <Header title="Kitchen & meal passes" />
       {notice ? <Card tone="cream" style={{ marginBottom: space(3) }}><Body>{notice}</Body></Card> : null}
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
-      {s.loading ? <LoadingCards n={2} /> : d && (
+      {s.loading ? <LoadingCards n={2} /> : s.error && !d ? <ErrorBox message={s.error} onRetry={s.reload} /> : d && (
         <>
           <Card style={{ flexDirection: "row", alignItems: "center", gap: space(4) }}>
             <CookingPot size={30} color={color.ink} weight="light" />

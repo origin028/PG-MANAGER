@@ -10,7 +10,7 @@ import { useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
 import { callPhone, telUrl } from "@/lib/phone";
 import { color, radius, space, type } from "@/lib/theme";
-import { useData } from "@/lib/use-data";
+import { fetchAll, useData } from "@/lib/use-data";
 
 type R = { id: string; full_name: string; phone: string; room_number?: string; bed_number?: string; status: string; kyc_status?: string; portal_enabled?: boolean; kyc_days_left?: number | null };
 
@@ -28,14 +28,14 @@ export default function ResidentsTab() {
   const [status, setStatus] = useState("ACTIVE");
   const [q, setQ] = useState("");
   const wide = useWide();
-  const list = useData<{ items: R[] }>(current ? `/residents?status=${status}&page_size=100&property_id=${current}` : null);
+  const list = useData<R[]>(current ? `/residents?status=${status}&property_id=${current}` : null, fetchAll);
   const pending = useData<{ items: unknown[] }>(current ? `/residents/pending-approvals?property_id=${current}` : null);
   const reloadList = list.reload;
   const reloadPending = pending.reload;
   useFocusEffect(useCallback(() => { reloadProps(); reloadList(); reloadPending(); }, [reloadProps, reloadList, reloadPending]));
 
   const items = useMemo(() => {
-    const all = listOf<R>(list.data as never);
+    const all = list.data ?? [];
     const t = q.trim().toLowerCase();
     return t ? all.filter((r) => r.full_name.toLowerCase().includes(t) || r.phone.includes(t) || (r.room_number ?? "").includes(t)) : all;
   }, [list.data, q]);

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, setSessionExpiredHandler, tokenStore } from "./api";
+import { ApiError, api, setSessionExpiredHandler, tokenStore } from "./api";
 import { atMost, clearLocalUserData } from "./cleanup";
 import { ownerPushToken } from "./push";
 
@@ -10,6 +10,9 @@ type Session = {
   ready: boolean;
   me: Me | null;
   mode: Role | null;
+  /** Signed in, but the server couldn't be reached to say who this is. */
+  loadError: string | null;
+  retry: () => Promise<void>;
   signInWithTokens: (access: string, refresh: string, clientType: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -22,27 +25,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const loadMe = useCallback(async () => {
     try {
       setMe(await api<Me>("/auth/me"));
-    } catch {
+    } catch (e) {
       setMe(null);
+      // No signal or a struggling server is not a signed-out user: the tokens are still good.
+      const s = e instanceof ApiError ? e.status : 0;
+      if (s === 0 || s === 408 || s === 429 || s >= 500) throw e;
     }
   }, []);
 
-  useEffect(() => {
-    setSessionExpiredHandler(() => { clearLocalUserData().finally(() => setMe(null)); });
-    (async () => {
+  const retry = useCallback(async () => {
+    try {
       if (await tokenStore.get()) await loadMe();
+      setLoadError(null);
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+  }, [loadMe]);
+
+  useEffect(() => {
+    setSessionExpiredHandler(() => { clearLocalUserData().finally(() => { setLoadError(null); setMe(null); }); });
+    (async () => {
+      await retry();
       setReady(true);
     })();
-  }, [loadMe]);
+  }, [retry]);
 
   const value = useMemo<Session>(
     () => ({
       ready,
       me,
       mode: modeOf(me),
+      loadError,
+      retry,
       async signInWithTokens(access, refresh, clientType) {
         await tokenStore.set({ access, refresh, clientType });
         await loadMe();
@@ -54,10 +73,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (t) await atMost(5000, api("/auth/logout", { method: "POST", json: { refresh_token: t.refresh, device_token: ownerPushToken() ?? undefined } }));
         await tokenStore.clear();
         await clearLocalUserData();
+        setLoadError(null);
         setMe(null);
       },
     }),
-    [ready, me, loadMe],
+    [ready, me, loadError, retry, loadMe],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

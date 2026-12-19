@@ -31,7 +31,6 @@ export const HomePage: React.FC = () => {
             type="text"
             autoComplete="off"
             spellCheck={false}
-            placeholder="e.g. demo-token"
             value={token}
             onChange={(e) => setToken(e.target.value)}
             className="w-full h-12 px-3.5 rounded-[10px] border border-line bg-card text-base font-mono placeholder:text-ink-3/70 focus:outline-none focus:border-leaf focus:ring-[3px] focus:ring-leaf-soft"
@@ -41,16 +40,6 @@ export const HomePage: React.FC = () => {
             <ArrowRight className="w-4 h-4" aria-hidden />
           </button>
         </form>
-
-        <div className="mt-6 pt-5 border-t border-line">
-          <p className="text-xs text-ink-3 mb-2">Try the demo</p>
-          <button
-            onClick={() => navigate('/pay/demo-checkout-token')}
-            className="text-xs h-8 px-3 rounded-lg bg-cream hover:bg-line text-ink-2 font-mono transition-colors"
-          >
-            /pay/demo-checkout-token
-          </button>
-        </div>
       </div>
     </Shell>
   );

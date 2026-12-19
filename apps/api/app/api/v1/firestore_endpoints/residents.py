@@ -114,12 +114,14 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
 
 @router.get("", response_model=APIResponse[PaginatedData[ResidentSummary]], status_code=status.HTTP_200_OK)
 def list_residents(property_id: str = Query(...), status_filter: Optional[str] = Query(None, alias="status"),
-                    page_size: int = Query(100, alias="page_size"), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+                    page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, alias="page_size"), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_property(property_id, current_user)
-    items = repo.list_residents(property_id, status=status_filter, limit=page_size)
+    items = repo.list_residents(property_id, status=status_filter, limit=page_size, offset=(page - 1) * page_size)
+    # Counting costs extra reads, so only do it when this page can't be the whole list.
+    total = len(items) if page == 1 and len(items) < page_size else repo.count_residents(property_id, status_filter)
     summaries = [_summary(d) for d in items]
     return APIResponse(success=True, message=f"{len(summaries)} residents.",
-                        data=PaginatedData(items=summaries, total=len(summaries), page=1, page_size=page_size, total_pages=1))
+                        data=PaginatedData(items=summaries, total=total, page=page, page_size=page_size, total_pages=max(1, -(-total // page_size))))
 
 
 @router.get("/pending-approvals", status_code=status.HTTP_200_OK)

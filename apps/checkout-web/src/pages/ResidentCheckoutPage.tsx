@@ -71,6 +71,7 @@ export const ResidentCheckoutPage: React.FC = () => {
 
     checkoutLock.current = true;
     setIsProcessing(true);
+    setErrorMessage('');
 
     try {
       const scriptLoaded = await loadRazorpayScript();
@@ -248,6 +249,8 @@ export const ResidentCheckoutPage: React.FC = () => {
             <dd className="font-medium tabular-nums">{expiresDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</dd>
           </div>
         </dl>
+
+        {errorMessage ? <p role="alert" className="mt-5 text-[15px] leading-6 text-bad">{errorMessage}</p> : null}
 
         <button
           onClick={handlePayNow}

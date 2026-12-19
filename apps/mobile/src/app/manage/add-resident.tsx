@@ -3,9 +3,11 @@ import { useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { PropertyPicker, Header, digits } from "@/components/kit";
-import { Body, Button, Card, ErrorBox, Field, Screen } from "@/components/ui";
+import { PropertyPicker, Header, NoPropertyState, digits, goBack } from "@/components/kit";
+import { toast } from "@/components/motion";
+import { Body, Button, Card, ErrorBox, Field, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
+import { todayISO } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -16,7 +18,7 @@ import { useData } from "@/lib/use-data";
  * Bed and rent can be set now or later.
  */
 export default function AddResident() {
-  const { props, current, setCurrent } = useProperties();
+  const { props, current, setCurrent, loading } = useProperties();
   const company = useData<{ kyc_deadline_days?: number }>("/settings/company");
   const days = company.data?.kyc_deadline_days ?? 7;
   const [f, setF] = useState({ full_name: "", phone: "", email: "", monthly_rent: "", security_deposit: "" });
@@ -34,18 +36,26 @@ export default function AddResident() {
         method: "POST",
         json: {
           full_name: f.full_name.trim(), phone: digits(f.phone).slice(-10), email: f.email.trim().toLowerCase(), property_id: current,
-          check_in_date: new Date().toISOString().slice(0, 10),
+          check_in_date: todayISO(),
           ...(withBed && bed ? { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(f.monthly_rent), security_deposit: Number(f.security_deposit || 0) } : {}),
         },
       });
       const id = res.id ?? res.resident_id;
-      if (id && withBed && Number(f.security_deposit) > 0) await api(`/residents/${id}/deposit`, { method: "POST", json: { amount: Number(f.security_deposit).toFixed(2), note: "Deposit received at joining" } }).catch(() => {});
-      if (id) router.replace({ pathname: "/manage/resident/[id]", params: { id, invite: res.invite_sent ? "sent" : "failed" } }); else router.back();
+      if (id && withBed && Number(f.security_deposit) > 0) await api(`/residents/${id}/deposit`, { method: "POST", json: { amount: Number(f.security_deposit).toFixed(2), note: "Deposit received at joining" } })
+        .catch(() => toast("The deposit wasn't saved. Record it on this page.", "error"));
+      if (id) router.replace({ pathname: "/manage/resident/[id]", params: { id, invite: res.invite_sent ? "sent" : "failed" } }); else goBack("/owner/residents");
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
   const ok = f.full_name.trim().length > 1 && digits(f.phone).length >= 10 && emailOk && (!withBed || (!!bed && Number(f.monthly_rent) > 0));
+
+  if (!current) return (
+    <Screen>
+      <Header title="Add resident" />
+      {loading ? <LoadingCards n={2} /> : <NoPropertyState body="Add your first PG, then add residents to it." />}
+    </Screen>
+  );
 
   return (
     <Screen>

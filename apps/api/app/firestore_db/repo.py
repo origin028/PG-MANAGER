@@ -899,11 +899,17 @@ def link_resident_login(resident_id: str, password: str) -> dict:
     return {**user, "id": uid}
 
 
-def list_residents(property_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
+def _residents_query(property_id: str, status: Optional[str]):
     q = db().collection("residents").where("property_id", "==", property_id)
-    if status:
-        q = q.where("status", "==", status)
-    return [_with_portal(_with_id(d)) for d in q.limit(limit).stream()]
+    return q.where("status", "==", status) if status else q
+
+
+def list_residents(property_id: str, status: Optional[str] = None, limit: int = 100, offset: int = 0) -> list[dict]:
+    return [_with_portal(_with_id(d)) for d in _residents_query(property_id, status).offset(offset).limit(limit).stream()]
+
+
+def count_residents(property_id: str, status: Optional[str] = None) -> int:
+    return int(_residents_query(property_id, status).count().get()[0][0].value)
 
 
 def list_pending_approvals(property_id: str) -> list[dict]:

@@ -21,6 +21,7 @@ const selection = {
 
 let propsCache: Property[] = [];
 let propsLoading = true;
+let propsError: string | null = null;
 const propsListeners = new Set<() => void>();
 const notifyProps = () => propsListeners.forEach((l) => l());
 
@@ -31,6 +32,7 @@ export function resetOwnerState() {
   epoch++;
   propsCache = [];
   propsLoading = true;
+  propsError = null;
   selection.set(null);
   notifyProps();
 }
@@ -42,9 +44,11 @@ export async function reloadProperties() {
     if (started !== epoch) return;
     const list = Array.isArray(d) ? d : (d?.items ?? []);
     propsCache = list;
+    propsError = null;
     if (!selection.get() || !list.some((p) => p.id === selection.get())) selection.set(list[0]?.id ?? null);
-  } catch {
-    if (started === epoch) propsCache = [];
+  } catch (e) {
+    // Keep the PGs we know about: a failed request doesn't mean the owner has none.
+    if (started === epoch) propsError = (e as Error).message;
   } finally {
     if (started === epoch) {
       propsLoading = false;
@@ -52,6 +56,9 @@ export async function reloadProperties() {
     }
   }
 }
+
+/** Why the PG list could not be loaded, if it could not. */
+export const propertiesError = () => propsError;
 
 /** The owner's PGs; most screens work on one at a time and share the choice. */
 export function useProperties() {

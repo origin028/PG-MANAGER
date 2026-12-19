@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Phone, Plus, UserPlus } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { Header, SmallButton, confirmAction, digits, nice } from "@/components/kit";
+import { Header, NoPropertyState, SmallButton, confirmAction, digits, nice } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
@@ -48,7 +48,7 @@ export default function Leads() {
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
       <Header title="Leads" sub="People who asked about a room." action={!add ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setAdd({ name: "", phone: "", requirement: "" })} /> : undefined} />
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
-      {add ? (
+      {add && !current ? <View style={{ marginBottom: space(4) }}><NoPropertyState /></View> : add ? (
         <Card style={{ marginBottom: space(4) }}>
           <Field label="Name" value={add.name} onChangeText={(t) => setAdd({ ...add, name: t })} />
           <Field label="Mobile" value={add.phone} onChangeText={(t) => setAdd({ ...add, phone: t })} keyboardType="phone-pad" />
@@ -59,7 +59,7 @@ export default function Leads() {
       ) : null}
       <Segmented value={stage} onChange={setStage} options={[{ value: "OPEN", label: "Open" }, { value: "BOOKED", label: "Booked" }, { value: "LOST", label: "Lost" }]} />
       <View style={{ height: space(3) }} />
-      {list.loading ? <LoadingCards n={2} /> : items.length ? (
+      {list.loading ? <LoadingCards n={2} /> : list.error && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={list.reload} /> : items.length ? (
         <View style={{ gap: space(3) }}>
           {items.map((l) => (
             <Card key={l.id} style={{ gap: space(2) }}>

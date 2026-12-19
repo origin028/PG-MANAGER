@@ -36,7 +36,8 @@ export default function Reports() {
               <Row label="Occupancy" value={`${Math.round(occ.data.occupancy_rate_percent)}%`} />
             </Card>
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No occupancy data yet" body="Add rooms and beds to see occupancy numbers here." />}
-          <H2>Money</H2>
+          {/* These totals cover the whole business, whichever PG is picked above. */}
+          <H2>{props.length > 1 ? "Money, all PGs" : "Money"}</H2>
           {fin.loading ? <LoadingCards n={1} /> : fin.error && !fin.isEmptyError ? <ErrorBox message={fin.error} onRetry={fin.reload} /> : fin.data ? (
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Collected" value={rupees(fin.data.gross_collections)} /><Divider />

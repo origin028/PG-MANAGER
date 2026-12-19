@@ -2,7 +2,7 @@ import { Alert, Platform, Text, View } from "react-native";
 import { CookingPot, SignOut } from "phosphor-react-native";
 import { PropertyPicker } from "@/components/kit";
 import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Screen, Title, StatStrip } from "@/components/ui";
-import { useProperties } from "@/lib/owner";
+import { propertiesError, useProperties } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { color, onBrandBlack, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -20,7 +20,7 @@ export default function KitchenToday() {
     <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
       <Title sub={me?.full_name}>Today in the kitchen</Title>
       <PropertyPicker props={props} value={current} onChange={setCurrent} />
-      {propsLoading || loading ? <LoadingCards /> : !current ? (
+      {propsLoading || loading ? <LoadingCards /> : !current && propertiesError() ? <ErrorBox message={propertiesError()!} onRetry={reloadProps} /> : !current ? (
         <Empty icon={<CookingPot size={36} color={color.ink} weight="light" />} title="No home assigned yet" body="Ask your PG owner to assign your kitchen login to a property." />
       ) : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : !data ? (
         <Empty icon={<CookingPot size={36} color={color.ink} weight="light" />} title="No meal data yet" body="Today's meal service summary will appear here once residents or menus are set up." />

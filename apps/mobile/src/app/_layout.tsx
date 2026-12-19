@@ -1,11 +1,11 @@
 import { Stack, usePathname, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ToastHost } from "@/components/motion";
 import { OwnerLock } from "@/components/owner-lock";
-import { Button } from "@/components/ui";
+import { Button, ErrorBox } from "@/components/ui";
 import { WebShell } from "@/components/web-shell";
 import { useWide } from "@/lib/layout";
 import { onPortalOff } from "@/lib/api";
@@ -20,7 +20,8 @@ installWebFx();
 
 /** Sends people to the right place: signed-out -> welcome, resident -> resident tabs, owner -> owner tabs. */
 function Gate() {
-  const { ready, mode } = useSession();
+  const { ready, mode, loadError, retry, signOut } = useSession();
+  const [retrying, setRetrying] = useState(false);
   const wide = useWide();
   const pathname = usePathname();
   const router = useRouter();
@@ -34,7 +35,7 @@ function Gate() {
   }, [mode, pathname, router]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || loadError) return;
     // Paths each mode may visit; anything else redirects to that mode's home. Only the
     // SIGNED-OUT entry points differ by build -- the admin build never exposes the resident
     // welcome/login screens and vice versa, so a brand-new visitor can never even find the
@@ -57,8 +58,17 @@ function Gate() {
       router.replace(signedOutHome);
     }
     else if (!ok(allowed[mode] ?? [])) router.replace(mode === "resident" ? "/resident" : mode === "kitchen" ? "/kitchen" : mode === "owner" ? "/owner" : signedOutHome);
-  }, [ready, mode, pathname, router]);
+  }, [ready, loadError, mode, pathname, router]);
 
+  if (loadError) {
+    return (
+      <View style={{ flex: 1, justifyContent: "center", alignSelf: "center", width: "100%", maxWidth: 420, padding: space(6), gap: space(3) }}>
+        <ErrorBox message={loadError} />
+        <Button title="Try again" loading={retrying} onPress={() => { setRetrying(true); retry().finally(() => setRetrying(false)); }} />
+        <Button title="Sign out" variant="ghost" onPress={signOut} />
+      </View>
+    );
+  }
   if (!ready) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: color.bg }}>

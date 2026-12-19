@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState, Platform, Pressable, Text, View } from "react-native";
 import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "phosphor-react-native";
+import { confirmAction } from "@/components/kit";
 import { CountUp, Reveal, Sheet, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen, Title, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -28,6 +29,7 @@ type Payment = {
   id?: string;
   payment_number?: string;
   invoice_number?: string;
+  billing_month?: string;
   amount: number;
   status: string;
   reconciliation_status?: string | null;
@@ -64,6 +66,7 @@ type PickerState = {
 
 /** "INV-202602-..." -> "February 2026" */
 const monthOf = (p: Payment) => {
+  if (p.billing_month) return monthName(p.billing_month);
   const m = p.invoice_number?.match(/INV-(\d{4})(\d{2})/);
   return m ? monthName(`${m[1]}-${m[2]}`) : null;
 };
@@ -277,27 +280,50 @@ export default function Pay() {
     }
   }
 
-  async function cancelActiveAttempt(upi: UpiInitiate, invoiceId?: string) {
-    if (invoiceId) delete attemptKeys.current[invoiceId];
+  async function cancelActiveAttempt(upi: UpiInitiate) {
+    attemptKeys.current = {};
     pending.current = null;
     setPicker(null);
     setActive(null);
     setPickerError(null);
-    await api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} }).catch(() => {});
-    toast("Payment attempt cancelled", "info");
+    try {
+      await api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} });
+      toast("Payment attempt cancelled", "info");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
     inv.reload();
     pays.reload();
   }
 
   async function markManualPaid() {
     if (!active) return;
-    await api(`/payments/upi/${active.payment_id}/return`, { method: "POST", json: {} }).catch(() => {});
+    setBusy("submit"); setError(null);
+    try {
+      await api(`/payments/upi/${active.payment_id}/return`, { method: "POST", json: {} });
+    } catch (e) {
+      setError((e as Error).message); // keep the details open so they can submit again
+      return;
+    } finally {
+      setBusy(null);
+    }
+    pending.current = null;
     setSubmittedNote("Payment submitted for verification. You'll see it as paid once the owner confirms receipt.");
     setActive(null);
     attemptKeys.current = {};
     toast("Payment submitted. Your owner will confirm it.");
     inv.reload();
     pays.reload();
+  }
+
+  /** A bill with a payment waiting can't be paid again. If they closed the app without paying, let them restart. */
+  async function startAgain(i: Invoice) {
+    setBusy(i.id); setError(null);
+    try {
+      const waitingPayment = await api<UpiInitiate>("/payments/upi/initiate", { method: "POST", json: { invoice_id: i.id, idempotency_key: newAttemptKey(i.id) } });
+      await api(`/payments/upi/${waitingPayment.payment_id}/cancel`, { method: "POST", json: {} });
+      setSubmittedNote(null);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(null); inv.reload(); pays.reload(); }
   }
 
   async function downloadReceiptPdf(p: Payment) {
@@ -321,12 +347,13 @@ export default function Pay() {
       <Row label="UPI ID" value={a.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
       <Row label="Payee name" value={a.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
       <Row label="Reference" value={a.transaction_ref} />
-      <Button title="I've paid, submit it" onPress={markManualPaid} />
+      <Button title="I've paid, submit it" onPress={markManualPaid} loading={busy === "submit"} />
       <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
     </>
   );
 
   const open = (inv.data ?? []).filter((i) => i.can_pay && i.outstanding_balance > 0);
+  const waiting = (inv.data ?? []).filter((i) => !i.can_pay && i.status === "PENDING_VERIFICATION");
   const installedPkgSet = new Set((picker?.installedApps ?? []).map((a) => a.packageName));
   const extraInstalledApps = (picker?.installedApps ?? []).filter(
     (a) => !KNOWN_UPI_APPS.some((k) => k.packageName === a.packageName),
@@ -353,8 +380,20 @@ export default function Pay() {
         </Card>
       ) : null}
 
-      {inv.loading ? <LoadingCards n={2} /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : open.length ? (
+      {inv.loading ? <LoadingCards n={2} /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : open.length || waiting.length ? (
         <View style={{ gap: space(3) }}>
+          {waiting.map((i) => (
+            <Card key={i.id} style={{ gap: space(2) }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
+                <Text style={[type.label, { color: color.ink, fontSize: 16, flex: 1 }]}>{i.invoice_type ? `${pretty(i.invoice_type)} for ` : ""}{monthName(i.billing_month)}</Text>
+                <Badge label="Waiting" tone="warn" />
+              </View>
+              <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(i.outstanding_balance)}</Text>
+              <Body muted>Waiting for your PG to confirm this payment in their bank account.</Body>
+              <Button title="I haven't paid, start again" variant="secondary" loading={busy === i.id}
+                onPress={() => confirmAction("Start this payment again?", "Only do this if no money has left your account. If you already paid, wait for your PG to confirm.", "Start again", () => startAgain(i), false)} />
+            </Card>
+          ))}
           {open.map((i, idx) => (
             <Reveal key={i.id} index={idx}>
               <Card style={{ gap: space(3) }}>
@@ -397,11 +436,11 @@ export default function Pay() {
             </Pressable>
           ))}
         </Card>
-      ) : <Body muted>No payments yet.</Body>}
+      ) : pays.loading ? <LoadingCards n={1} /> : pays.error && !pays.isEmptyError ? <ErrorBox message={pays.error} onRetry={pays.reload} /> : <Body muted>No payments yet.</Body>}
 
       <Sheet
         open={!!picker}
-        onClose={() => { if (picker) cancelActiveAttempt(picker.upi, picker.invoice.id); }}
+        onClose={() => { if (picker) cancelActiveAttempt(picker.upi); }}
         title="Choose UPI app"
       >
         {picker ? (
@@ -517,7 +556,7 @@ export default function Pay() {
               title="Cancel payment"
               variant="ghost"
               disabled={!!launchingApp}
-              onPress={() => cancelActiveAttempt(picker.upi, picker.invoice.id)}
+              onPress={() => cancelActiveAttempt(picker.upi)}
             />
           </View>
         ) : null}

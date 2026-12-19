@@ -2,8 +2,10 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { X } from "phosphor-react-native";
-import { Avatar } from "@/components/kit";
-import { Body, Button, Card, ErrorBox, Field, H2, Row, Screen, Segmented, Skeleton } from "@/components/ui";
+import { BedPicker, type FreeBed } from "@/components/bed-picker";
+import { Avatar, goBack } from "@/components/kit";
+import { toast } from "@/components/motion";
+import { Body, Button, Card, Empty, ErrorBox, Field, H2, Row, Screen, Segmented } from "@/components/ui";
 import type { Pending } from "@/app/manage/approvals";
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
@@ -11,19 +13,21 @@ import { fmtDate } from "@/lib/dates";
 import { loadProtectedImage } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 
-type Bed = { id: string; room_id: string; room_number?: string; bed_number: string; monthly_rent?: number };
 const DOCS = [
   ["aadhaar_front", "Aadhaar front"], ["aadhaar_back", "Aadhaar back"], ["pan_card", "PAN"], ["passport", "Passport"],
 ] as const;
 
 const addressOf = (p: Pending) => [p.house_flat_no, p.street, p.landmark, p.city, p.state, p.pincode].filter(Boolean).join(", ");
 
+/** The sign-up travels in the link from Approvals; a cut-off link must not crash the screen. */
+const parse = (data?: string): Pending | null => { try { return data ? JSON.parse(data) : null; } catch { return null; } };
+const close = () => goBack("/manage/approvals");
+
 export default function Approve() {
   const { id, data } = useLocalSearchParams<{ id: string; data?: string }>();
-  const p = data ? (JSON.parse(data) as Pending) : null;
+  const p = parse(data);
   const [selfie, setSelfie] = useState<string | null>(null);
-  const [beds, setBeds] = useState<Bed[] | null>(null);
-  const [bedId, setBedId] = useState<string>("");
+  const [bed, setBed] = useState<FreeBed | null>(null);
   const [rent, setRent] = useState("");
   const [deposit, setDeposit] = useState("");
   const [dueDay, setDueDay] = useState("5");
@@ -35,21 +39,14 @@ export default function Approve() {
   const onMissing = useCallback(() => setMissing((m) => m + 1), []);
 
   useEffect(() => {
-    if (!p?.property_id) return;
-    api<Bed[]>(`/beds?property_id=${p.property_id}&status=AVAILABLE`).then(setBeds).catch(() => setBeds([]));
-  }, [p?.property_id]);
-
-  useEffect(() => {
     if (!id) return;
     loadProtectedImage(`/residents/${id}/kyc-document/resident_selfie`).then(setSelfie).catch(() => setSelfie(null));
   }, [id]);
 
-  const bed = beds?.find((b) => b.id === bedId);
   const validDay = Number(dueDay) >= 1 && Number(dueDay) <= 28;
-  const chooseBed = (id: string) => {
-    setBedId(id);
-    const b = beds?.find((x) => x.id === id);
-    if (b?.monthly_rent) setRent(String(b.monthly_rent));
+  const chooseBed = (b: FreeBed) => {
+    setBed(b);
+    if (b.monthly_rent) setRent(String(b.monthly_rent));
   };
 
   async function approve() {
@@ -57,8 +54,17 @@ export default function Approve() {
     setBusy(true); setError(null);
     try {
       await api(`/residents/${id}/approve`, { method: "POST", json: { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(rent), rent_due_day: Number(dueDay) } });
-      if (Number(deposit) > 0) await api(`/residents/${id}/deposit`, { method: "POST", json: { amount: Number(deposit).toFixed(2), note: "Deposit received at joining" } });
-      router.back();
+      if (Number(deposit) > 0) {
+        try {
+          await api(`/residents/${id}/deposit`, { method: "POST", json: { amount: Number(deposit).toFixed(2), note: "Deposit received at joining" } });
+        } catch {
+          // They are approved already, so approving again would fail: finish the deposit on their own page.
+          toast("Approved, but the deposit wasn't saved. Record it here.", "error");
+          router.replace({ pathname: "/manage/resident/[id]", params: { id } });
+          return;
+        }
+      }
+      close();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -66,28 +72,33 @@ export default function Approve() {
     setBusy(true); setError(null);
     try {
       await api(`/residents/${id}/reject`, { method: "POST", json: { reason: reason.trim() } });
-      router.back();
+      close();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+
+  if (!p) return (
+    <Screen>
+      <View style={{ height: space(8) }} />
+      <Empty title="Open this from Approvals" body="Pick the person again from the list of new sign-ups." action={<Button title="Go to Approvals" onPress={() => router.replace("/manage/approvals")} />} />
+    </Screen>
+  );
 
   return (
     <Screen>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(4), gap: space(3) }}>
-        <Avatar name={p?.full_name ?? "?"} photoUrl={selfie} size={44} />
-        <Text style={[type.h1, { color: color.ink, flex: 1 }]} numberOfLines={1}>{p?.full_name ?? "Resident"}</Text>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
+        <Avatar name={p.full_name} photoUrl={selfie} size={44} />
+        <Text style={[type.h1, { color: color.ink, flex: 1 }]} numberOfLines={1}>{p.full_name}</Text>
+        <Pressable onPress={close} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
       </View>
-      {p ? (
-        <Card style={{ paddingVertical: space(2), marginTop: space(4) }}>
-          <Row label="Mobile" value={p.phone} />
-          <Row label="Email" value={p.email} />
-          {p.occupation ? <Row label="Occupation" value={p.occupation} /> : null}
-          {p.date_of_birth ? <Row label="Born" value={fmtDate(p.date_of_birth)} /> : null}
-          {p.emergency_contact ? <Row label="Emergency" value={p.emergency_contact} /> : null}
-          {addressOf(p) ? <Row label="Permanent address" value={addressOf(p)} /> : null}
-          <Row label="Home" value={p.property_name} />
-        </Card>
-      ) : null}
+      <Card style={{ paddingVertical: space(2), marginTop: space(4) }}>
+        <Row label="Mobile" value={p.phone} />
+        <Row label="Email" value={p.email} />
+        {p.occupation ? <Row label="Occupation" value={p.occupation} /> : null}
+        {p.date_of_birth ? <Row label="Born" value={fmtDate(p.date_of_birth)} /> : null}
+        {p.emergency_contact ? <Row label="Emergency" value={p.emergency_contact} /> : null}
+        {addressOf(p) ? <Row label="Permanent address" value={addressOf(p)} /> : null}
+        <Row label="Home" value={p.property_name} />
+      </Card>
 
       <H2>Documents</H2>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space(3) }}>
@@ -102,9 +113,7 @@ export default function Approve() {
       {mode === "approve" ? (
         <>
           <H2>Assign a bed</H2>
-          {beds === null ? <Skeleton h={40} /> : beds.length ? (
-            <Segmented value={bedId} onChange={chooseBed} options={beds.map((b) => ({ value: b.id, label: `Room ${b.room_number ?? "?"}, bed ${b.bed_number}` }))} />
-          ) : <Body muted>No free beds in this home. Free a bed first.</Body>}
+          <BedPicker propertyId={p.property_id} value={bed?.id ?? ""} onChange={chooseBed} />
           <View style={{ height: space(4) }} />
           <Field label="Monthly rent (₹)" value={rent} onChangeText={(t) => setRent(t.replace(/\D/g, ""))} keyboardType="number-pad" />
           <Field label="Rent due every month on (day)" value={dueDay} onChangeText={(t) => setDueDay(t.replace(/\D/g, "").slice(0, 2))} keyboardType="number-pad"

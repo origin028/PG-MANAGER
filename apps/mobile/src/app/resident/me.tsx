@@ -45,7 +45,7 @@ export default function Me() {
 
   return (
     <Screen onRefresh={() => { p.reload(); dep.reload(); }} refreshing={p.refreshing}>
-      {p.loading ? <LoadingCards n={2} /> : p.data && (
+      {p.loading ? <LoadingCards n={2} /> : p.error && !p.data ? <View style={{ marginTop: space(4) }}><ErrorBox message={p.error} onRetry={p.reload} /></View> : p.data && (
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginTop: space(3), marginBottom: space(5) }}>
             <Avatar name={p.data.full_name} photoUrl={avatarUri} size={56} />

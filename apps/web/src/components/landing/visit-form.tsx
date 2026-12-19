@@ -19,13 +19,14 @@ export function VisitForm() {
   const [homes, setHomes] = useState<Home[] | null>(null);
   const [state, setState] = useState<State>({ kind: "idle" });
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [homesFailed, setHomesFailed] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
     fetch(`${API_URL}/api/v1/auth/resident/properties`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? r.json() : []))
+      .then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); })
       .then((j) => setHomes(listOf(j)))
-      .catch((e) => { if (e?.name !== "AbortError") setHomes([]); });
+      .catch((e) => { if (e?.name !== "AbortError") { setHomes([]); setHomesFailed(true); } });
     return () => ctrl.abort();
   }, []);
 
@@ -35,6 +36,8 @@ export function VisitForm() {
     const digits = String(f.get("phone") ?? "").replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
     if (!/^[6-9]\d{9}$/.test(digits)) { setPhoneError("Enter a 10-digit Indian mobile number."); return; }
     setPhoneError(null);
+    if (String(f.get("name") ?? "").trim().length < 2) { setState({ kind: "error", message: "Enter your name." }); return; }
+    if (!f.get("property_id")) { setState({ kind: "error", message: "Choose a home to visit." }); return; }
     f.set("phone", digits);
     setState({ kind: "sending" });
     try {
@@ -99,7 +102,7 @@ export function VisitForm() {
             <label htmlFor="property_id" className="text-sm font-medium">Home</label>
             <div className="relative">
               <select id="property_id" name="property_id" required disabled={!homes?.length} className={`${field} appearance-none pr-11 disabled:opacity-60`} defaultValue="">
-                <option value="" disabled>{homes === null ? "Loading homes..." : homes.length ? "Choose a home" : "No homes listed right now"}</option>
+                <option value="" disabled>{homes === null ? "Loading homes..." : homes.length ? "Choose a home" : homesFailed ? "Couldn't load homes. Refresh the page." : "No homes listed right now"}</option>
                 {homes?.map((h) => <option key={h.id} value={h.id}>{h.city ? `${h.name}, ${h.city}` : h.name}</option>)}
               </select>
               <CaretDown size={16} className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-3" />
