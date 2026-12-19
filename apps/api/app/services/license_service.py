@@ -31,6 +31,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy.orm import Session
 
+from app.core.clock import today
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, PGException
 from app.models.license_activation import LicenseActivation
@@ -85,7 +86,7 @@ def parse(key: str, public_key_b64: Optional[str] = None) -> License:
         iat = int(p["iat"]) if p.get("iat") else None
     except (ValueError, KeyError, TypeError, AttributeError, InvalidSignature, json.JSONDecodeError):
         raise BadRequestError("This licence key is not valid. Please check it and try again.")
-    if exp and exp < date.today():
+    if exp and exp < today():
         raise BadRequestError("This licence key has expired.")
     return License(
         license_id=str(p.get("lid") or ""), max_beds=beds, expires=exp, issued_to=p.get("to"),

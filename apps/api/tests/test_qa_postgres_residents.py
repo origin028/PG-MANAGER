@@ -46,6 +46,16 @@ def test_move_out_dues_taken_from_the_deposit_are_marked_paid(w):
         assert db.query(Receipt).filter_by(payment_id=paid.id).count() == 1
 
 
+def test_move_out_waits_for_a_upi_payment_the_owner_has_not_checked(w):
+    r = w.resident(deposit=10000)
+    bill = w.bill(r, 8000)
+    with w.db() as db:
+        db.add(Payment(property_id=w.home, invoice_id=bill["id"], resident_id=r["id"], payment_number=f"PAY-{new_phone()}",
+                       amount=8000, payment_mode="UPI", status="PENDING_VERIFICATION", utr_number="412345678901"))
+        db.commit()
+    assert w.call("POST", f"/residents/{r['id']}/checkout", json={"force_checkout": True}).status_code == 409
+
+
 def test_someone_who_moved_out_can_be_added_again(w):
     r = w.resident()
     w.ok("POST", f"/residents/{r['id']}/checkout", json={"force_checkout": True})

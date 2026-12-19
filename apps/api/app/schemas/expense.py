@@ -4,13 +4,15 @@ from decimal import Decimal
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.clock import today
+
 
 class ExpenseBase(BaseModel):
     category: str = Field(..., description="GROCERIES, UTILITIES, MAINTENANCE, SALARY, RENT_TO_OWNER, INTERNET, OTHER")
     title: str = Field(..., max_length=200)
     amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     method: str = Field(default="UPI", description="Payment mode: CASH, UPI, BANK_TRANSFER, CHEQUE")
-    date: dt_date = Field(default_factory=dt_date.today)
+    date: dt_date = Field(default_factory=today)
     notes: Optional[str] = None
 
 

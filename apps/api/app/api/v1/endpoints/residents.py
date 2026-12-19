@@ -917,6 +917,11 @@ def checkout_resident(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).all()
+    claimed = db.scalar(sa.select(sa.func.sum(Payment.amount)).where(
+        Payment.resident_id == resident.id, Payment.status == "PENDING_VERIFICATION", Payment.utr_number.is_not(None)))
+    if claimed:  # taking it from the deposit as well would charge them twice
+        raise ConflictError(f"INR {claimed:,.2f} paid by UPI is waiting for you to check. "
+                            "Confirm or reject it in Payments first, then check them out.")
     unpaid_dues = sum((Decimal(str(inv.amount)) - Decimal(str(inv.paid_amount)) for inv in unpaid_invoices), Decimal("0.00"))
     damage_charges = payload.damage_charges or Decimal("0.00")
 
@@ -951,6 +956,7 @@ def checkout_resident(
     # 3. Transition resident and user state
     checkout_dt = payload.check_out_date or payload.expected_check_out_date or today()
     resident.status = "CHECKED_OUT"
+    resident.biometric_id = None  # the machine can give this fingerprint number to the next person
     resident.expected_check_out_date = checkout_dt
     resident.actual_check_out_date = checkout_dt
 

@@ -725,6 +725,15 @@ class UpiPaymentService:
             self.db.commit()
             self.db.refresh(payment)
 
+        if payment.status in ("FAILED", "CANCELLED", "EXPIRED"):
+            return {
+                "payment_id": payment.id,
+                "status": payment.status,
+                "is_verified": False,
+                "message": payment.rejection_reason or "This payment did not go through. Please try again.",
+                "required_integration": None,
+            }
+
         # Delegate verification to modular provider interface
         verification_provider = provider or DefaultPendingVerificationProvider()
         result = verification_provider.verify_payment(payment, client_data)

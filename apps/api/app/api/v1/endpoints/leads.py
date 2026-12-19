@@ -1,4 +1,3 @@
-from datetime import date
 import secrets
 import uuid
 from typing import List, Optional
@@ -6,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core.clock import today
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.core.security import get_password_hash
 from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access
@@ -18,6 +18,7 @@ from app.models.room import Room
 from app.models.user import User
 from app.schemas.common import APIResponse, sent_changes
 from app.schemas.lead import LeadConvertRequest, LeadConvertResponse, LeadCreate, LeadRead, LeadUpdate
+from app.services import phone_claim_service
 from app.services.audit_service import record_audit_log
 from app.services.bed_allocation_service import claim_bed, usable_room
 from app.services.deposit_service import DepositService
@@ -220,7 +221,10 @@ def update_lead(
     if "email" in update_data:
         lead.email = update_data["email"].strip().lower() if update_data["email"] else None
     if "status" in update_data and update_data["status"]:
-        lead.status = update_data["status"].strip().upper()
+        new_status = update_data["status"].strip().upper()
+        if new_status != lead.status and "CONVERTED" in (new_status, lead.status):
+            raise ConflictError("A lead becomes a resident with Convert, and stays converted.")
+        lead.status = new_status
     if "source" in update_data:
         lead.source = update_data["source"]
     if "requirement" in update_data:
@@ -366,6 +370,7 @@ def convert_lead(
     clean_phone = normalize_phone(lead.phone)
     clean_email = lead.email.strip().lower() if lead.email else None
 
+    phone_claim_service.release(db, clean_phone, clean_email, by_owner=True)
     user = _account_for_lead(db, clean_phone, clean_email, current_user.company_id)
     if not user:
         resident_role = db.scalar(sa.select(Role).where(Role.name == "RESIDENT"))
@@ -393,16 +398,19 @@ def convert_lead(
             db.rollback()
             raise ConflictError(ACCOUNT_IN_USE) from exc
 
-    req_rent = payload.monthly_rent if payload and payload.monthly_rent is not None else 6000.0
-    req_deposit = payload.security_deposit if payload and payload.security_deposit is not None else 6000.0
-    check_in = payload.check_in_date.date() if payload and payload.check_in_date else date.today()
+    check_in = payload.check_in_date.date() if payload and payload.check_in_date else today()
 
     room_id = payload.room_id if payload else None
     bed_id = payload.bed_id if payload else None
     if bed_id:
-        room_id = claim_bed(db, bed_id, lead.property_id, room_id=room_id).room_id
+        bed = claim_bed(db, bed_id, lead.property_id, room_id=room_id)
+        room_id = bed.room_id
     elif room_id:
         usable_room(db, room_id, lead.property_id)
+
+    req_rent = payload.monthly_rent if payload else None
+    if req_rent is None:
+        req_rent = float(bed.monthly_rent or 0) if bed_id else 0.0
 
     resident = Resident(
         property_id=lead.property_id,
@@ -411,10 +419,10 @@ def convert_lead(
         user_id=user.id,
         check_in_date=check_in,
         monthly_rent=req_rent,
-        kyc_status="VERIFIED",
+        kyc_status="PENDING",
         status="ACTIVE",
     )
-    DepositService(db).set_agreed(resident, req_deposit)
+    DepositService(db).set_agreed(resident, (payload.security_deposit if payload else None) or 0)
     db.add(resident)
     db.flush()
 

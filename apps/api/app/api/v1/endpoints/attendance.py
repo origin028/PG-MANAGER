@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import List, Optional
 
 import sqlalchemy as sa
@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.clock import day_end, day_start, local, today
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError, BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.logging import logger
@@ -117,7 +118,7 @@ def ingest_punches(
                 .where(
                     AttendanceLog.property_id == payload.property_id,
                     AttendanceLog.device_user_id == punch.device_user_id,
-                    AttendanceLog.punched_at >= datetime.combine(at.date(), time.min, tzinfo=timezone.utc),
+                    AttendanceLog.punched_at >= day_start(local(at).date()),
                     AttendanceLog.punched_at < at,
                 )
                 .order_by(AttendanceLog.punched_at.desc())
@@ -144,20 +145,19 @@ def ingest_punches(
 @router.get("", status_code=status.HTTP_200_OK)
 def list_attendance(
     property_id: uuid.UUID,
-    day: Optional[date] = Query(None, description="Defaults to today (UTC)"),
+    day: Optional[date] = Query(None, description="Defaults to today at the PG"),
     current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
     db: Session = Depends(get_db),
 ):
     """Punches for one property and day, plus who is currently in / out."""
     verify_property_access(property_id, current_user, db)
-    day = day or datetime.now(timezone.utc).date()
-    start = datetime.combine(day, time.min, tzinfo=timezone.utc)
+    day = day or today()
     rows = db.scalars(
         sa.select(AttendanceLog)
         .where(
             AttendanceLog.property_id == property_id,
-            AttendanceLog.punched_at >= start,
-            AttendanceLog.punched_at < start + timedelta(days=1),
+            AttendanceLog.punched_at >= day_start(day),
+            AttendanceLog.punched_at < day_end(day),
         )
         .order_by(AttendanceLog.punched_at)
     ).all()

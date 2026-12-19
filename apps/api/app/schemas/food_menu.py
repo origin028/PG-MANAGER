@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class FoodMenuBase(BaseModel):
     day_of_week: str = Field(..., description="MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY")
     meal_type: str = Field(..., description="BREAKFAST, LUNCH, DINNER")
-    start_time: Optional[str] = Field(None, max_length=10, description="e.g. 08:00 AM")
-    end_time: Optional[str] = Field(None, max_length=10, description="e.g. 10:00 AM")
+    start_time: Optional[str] = Field(None, max_length=20, description="e.g. 08:00 AM")
+    end_time: Optional[str] = Field(None, max_length=20, description="e.g. 10:00 AM")
     dishes: List[str] = Field(default_factory=list, description="List of dishes/items served")
     is_active: bool = True
 

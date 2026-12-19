@@ -1,9 +1,10 @@
 import uuid
-from datetime import date, datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.models.bed import Bed
 from app.models.complaint import Complaint
@@ -120,7 +121,7 @@ class ResidentMobileService:
                     earliest_unpaid_inv = inv
 
         # Check if past due
-        today = date.today()
+        today = clock.today()
         rent_status = "PAID"
         if has_pending:
             if next_due_date and next_due_date < today:
@@ -184,7 +185,8 @@ class ResidentMobileService:
         # 3. Recent Notices (Scoped to resident's property)
         notices = self.db.scalars(
             sa.select(Notice)
-            .where(Notice.property_id == active_resident.property_id)
+            .where(Notice.property_id == active_resident.property_id,
+                   sa.or_(Notice.expires_at.is_(None), Notice.expires_at > datetime.now(timezone.utc)))
             .order_by(Notice.is_pinned.desc(), Notice.created_at.desc())
             .limit(5)
         ).all()
@@ -304,7 +306,7 @@ class ResidentMobileService:
                 outstanding_balance=float(inv.balance_amount),
                 due_date=inv.due_date,
                 status=inv.status,
-                can_pay=(inv.status != "PAID" and inv.balance_amount > 0),
+                can_pay=(inv.status not in ("PAID", "CANCELLED") and inv.balance_amount > 0),
                 notes=inv.notes,
                 created_at=inv.created_at,
             )
@@ -347,7 +349,7 @@ class ResidentMobileService:
                 )
             )
 
-        can_pay = (invoice.status != "PAID" and invoice.balance_amount > 0)
+        can_pay = (invoice.status not in ("PAID", "CANCELLED") and invoice.balance_amount > 0)
         pay_now = None
         if can_pay:
             pay_now = PayNowSummary(
@@ -673,7 +675,8 @@ class ResidentMobileService:
 
         staff_list = self.db.scalars(
             sa.select(Staff)
-            .where(Staff.property_id == active_resident.property_id, Staff.is_active == True)
+            .where(Staff.company_id == prop.company_id, Staff.is_active == True,
+                   sa.or_(Staff.property_id == prop.id, Staff.property_id.is_(None)))
         ).all()
 
         manager_item = None

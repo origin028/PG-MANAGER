@@ -8,6 +8,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core.clock import today
 from app.core.config import settings
 from app.core.logging import logger
 from app.db.session import SessionLocal
@@ -34,6 +35,8 @@ def generate_monthly_invoices(db: Session, billing_month: str) -> dict:
             Resident.monthly_rent > 0,
             Resident.bed_id.is_not(None),
         )
+        .order_by(Resident.id)
+        .with_for_update(of=Resident)  # a second run at the same time waits, then finds these bills
     ).all()
     created = skipped = 0
     for r in residents:
@@ -63,7 +66,7 @@ def generate_monthly_invoices(db: Session, billing_month: str) -> dict:
                 invoice_type="RENT",
                 amount=Decimal(str(r.monthly_rent)),
                 paid_amount=Decimal("0.00"),
-                due_date=_due_date(billing_month, r.rent_due_day),
+                due_date=max(_due_date(billing_month, r.rent_due_day), r.check_in_date or month_start),
                 status="PENDING",
                 notes="Auto-generated monthly rent",
             )
@@ -75,6 +78,6 @@ def generate_monthly_invoices(db: Session, billing_month: str) -> dict:
 
 
 def generate_monthly_invoices_job(billing_month: Optional[str] = None) -> dict:
-    billing_month = billing_month or date.today().strftime("%Y-%m")
+    billing_month = billing_month or today().strftime("%Y-%m")
     with SessionLocal() as db:
         return generate_monthly_invoices(db, billing_month)
