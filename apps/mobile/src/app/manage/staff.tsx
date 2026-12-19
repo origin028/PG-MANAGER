@@ -4,7 +4,7 @@ import { IdentificationBadge, Plus } from "phosphor-react-native";
 import { Header, ListRow, SmallButton, confirmAction, digits, nice, PropertyPicker } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
-import { todayISO } from "@/lib/dates";
+import { localToday } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -39,7 +39,7 @@ export default function Staff() {
   return (
     <Screen onRefresh={list.reload} refreshing={list.refreshing}>
       <Header title="Staff" sub={list.data?.length ? `Monthly salaries ${rupees(total)}` : undefined}
-        action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: todayISO(), property_id: current ?? "" })} /> : undefined} />
+        action={!f ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: localToday(), property_id: current ?? "" })} /> : undefined} />
       {f ? (
         <Card style={{ marginBottom: space(4) }}>
           <Text style={[type.h2, { color: color.ink, marginBottom: space(4) }]}>{f.id ? "Edit staff" : "New staff member"}</Text>
@@ -65,7 +65,7 @@ export default function Staff() {
               onPress={() => setF({ id: s.id, name: s.name, role: s.role, phone: s.phone, salary: String(s.salary ?? ""), joining_date: s.joining_date ?? "", property_id: s.property_id ?? current ?? "" })} />
           ))}
         </Card>
-      ) : !f ? <Empty icon={<IdentificationBadge size={36} color={color.ink} weight="light" />} title="No staff added" body="Add your cook, warden and housekeeping team." action={<Button title="Add staff" onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: todayISO(), property_id: current ?? "" })} />} /> : null}
+      ) : !f ? <Empty icon={<IdentificationBadge size={36} color={color.ink} weight="light" />} title="No staff added" body="Add your cook, warden and housekeeping team." action={<Button title="Add staff" onPress={() => setF({ name: "", role: "HOUSEKEEPING", phone: "", salary: "", joining_date: localToday(), property_id: current ?? "" })} />} /> : null}
       <Body muted style={{ marginTop: space(4) }}>Kitchen app logins are set up in More › Kitchen & meal passes.</Body>
     </Screen>
   );

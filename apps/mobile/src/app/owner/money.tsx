@@ -7,7 +7,7 @@ import { Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, StatStrip, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
-import { fmtDate, monthName, todayISO } from "@/lib/dates";
+import { fmtDate, monthName, localToday } from "@/lib/dates";
 import { useWide } from "@/lib/layout";
 import { fx } from "@/lib/fx";
 import { listOf, useProperties } from "@/lib/owner";
@@ -121,7 +121,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
         <Body style={{ fontWeight: "600" }}>{dues.length} unpaid {dues.length === 1 ? "bill" : "bills"}, {rupees(total)}</Body>
         <View style={{ flexDirection: "row", gap: space(2) }}>
           <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
-          <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: todayISO(), notes: "" }); }} />
+          <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: localToday(), notes: "" }); }} />
         </View>
       </View>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
@@ -152,7 +152,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                 <>
                   <Body muted>{name} has no pending bill to record a payment against.</Body>
                   <Button title="Create a bill for them instead" variant="secondary"
-                    onPress={() => { setBill({ resident: recordFor, type: "RENT", amount: "", due: todayISO(), notes: "" }); setRecordFor(null); }} />
+                    onPress={() => { setBill({ resident: recordFor, type: "RENT", amount: "", due: localToday(), notes: "" }); setRecordFor(null); }} />
                 </>
               );
             }
@@ -189,7 +189,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
             const bal = i.amount - i.paid_amount;
             const phone = phoneOf.get(i.resident_id);
             const text = reminder(i.resident_name ?? "there", bal, i.due_date, monthName(i.billing_month));
-            const late = Math.round((Date.parse(todayISO()) - Date.parse(i.due_date.slice(0, 10))) / 86_400_000);
+            const late = Math.round((Date.parse(localToday()) - Date.parse(i.due_date.slice(0, 10))) / 86_400_000);
             const iconBtn = { width: 40, height: 40, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, alignItems: "center" as const, justifyContent: "center" as const };
             const actions = open === i.id ? null : (
               <View style={{ flexDirection: "row", gap: space(2), alignItems: "center" }}>

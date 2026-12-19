@@ -7,7 +7,7 @@ import { PropertyPicker, Header, NoPropertyState, digits, goBack } from "@/compo
 import { toast } from "@/components/motion";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
-import { todayISO } from "@/lib/dates";
+import { localToday } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -36,7 +36,7 @@ export default function AddResident() {
         method: "POST",
         json: {
           full_name: f.full_name.trim(), phone: digits(f.phone).slice(-10), email: f.email.trim().toLowerCase(), property_id: current,
-          check_in_date: todayISO(),
+          check_in_date: localToday(),
           ...(withBed && bed ? { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(f.monthly_rent), security_deposit: Number(f.security_deposit || 0) } : {}),
         },
       });

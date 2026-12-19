@@ -93,7 +93,9 @@ export const type = {
   label: { fontSize: 14, lineHeight: 20, fontWeight: "600" },
 } as const;
 
+/** Whole rupees, or with paise when there are any: a bill of 350.50 must not read as 351. */
 export const rupees = (n: number | null | undefined) => {
-  const v = Number(n ?? 0);
-  return `${v < 0 ? "-" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  const v = Math.round(Number(n ?? 0) * 100) / 100;
+  const paise = Number.isInteger(v) ? 0 : 2;
+  return `${v < 0 ? "-" : ""}₹${Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: paise, maximumFractionDigits: paise })}`;
 };
