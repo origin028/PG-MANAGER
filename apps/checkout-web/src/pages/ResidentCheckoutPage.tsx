@@ -35,20 +35,24 @@ export const ResidentCheckoutPage: React.FC = () => {
       // so relative requests (/api/v1/...) work with reverse proxies routing /api to the backend.
       const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
       const baseUrl = rawBaseUrl.replace(/\/+$/, '');
-      const res = await fetch(`${baseUrl}/api/v1/payments/links/${token}/checkout`);
-      const body: APIResponse<PublicCheckoutDetails> = await res.json();
+      const res = await fetch(`${baseUrl}/api/v1/payments/links/${encodeURIComponent(token || '')}/checkout`);
+      const body: APIResponse<PublicCheckoutDetails> | null = await res.json().catch(() => null);
 
       if (!res.ok) {
         setErrorStatus(res.status);
-        const msg = body.error?.message || body.message || 'Unable to load payment details.';
+        const msg = body?.error?.message || body?.message || `Unable to load payment details (${res.status}).`;
         setErrorMessage(msg);
         return;
       }
 
-      if (body.data) {
+      if (body?.data) {
         setDetails(body.data);
+      } else {
+        setErrorStatus(res.status);
+        setErrorMessage('Invalid response from payment server.');
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       setErrorStatus(0); // Network error
       setErrorMessage('Unable to connect to payment server. Please check your network connection.');
     } finally {
@@ -57,7 +61,9 @@ export const ResidentCheckoutPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchCheckoutDetails();
+    let active = true;
+    if (active) fetchCheckoutDetails();
+    return () => { active = false; };
   }, [token]);
 
   const handlePayNow = async () => {
@@ -100,8 +106,15 @@ export const ResidentCheckoutPage: React.FC = () => {
       };
 
       const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', function (response: any) {
+        const desc = response?.error?.description || 'Payment was not completed. Please try again.';
+        setErrorMessage(desc);
+        setIsProcessing(false);
+        checkoutLock.current = false;
+      });
       rzp.open();
-    } catch (err) {
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to open payment checkout. Please try again.');
       setIsProcessing(false);
       checkoutLock.current = false;
     }

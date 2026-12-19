@@ -254,7 +254,7 @@ def test_migration_fills_in_the_company_only_where_it_is_certain(migrated_test_d
         db.commit()
         wanted = owner.company_id
         ids = {name: row.id for name, row in rows.items()}
-    command.downgrade(migrated_test_database, "0008")
+    command.downgrade(migrated_test_database, "bd96230cdab9")
     command.upgrade(migrated_test_database, "head")
     with SessionLocal() as db:
         got = {name: db.get(AuditLog, row_id).company_id for name, row_id in ids.items()}

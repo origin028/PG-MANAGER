@@ -186,6 +186,10 @@ class ResidentPaymentHistoryItem(BaseModel):
     receipt_id: Optional[uuid.UUID] = None
     receipt_url: Optional[str] = None
     receipt_number: Optional[str] = None
+    utr_number: Optional[str] = None
+    verification_status: Optional[str] = None
+    has_screenshot: bool = False
+    rejection_reason: Optional[str] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

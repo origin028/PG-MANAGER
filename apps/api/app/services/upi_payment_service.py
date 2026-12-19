@@ -111,7 +111,7 @@ def classify_upi_error_category(
         return "NETWORK_FAILURE"
     if "security reasons" in raw or "security policy" in raw or "risk" in raw or code in ("LAUNCH_ERROR", "SECURITY_DECLINED"):
         return "SECURITY_REJECTION"
-    if code in ("Z9", "ZM", "ZA", "Z5", "U30", "U69", "XH", "XU", "B3", "LIMIT_EXCEEDED") or "limit" in raw:
+    if code in ("Z9", "ZM", "ZA", "Z5", "U30", "U69", "XH", "XU", "B3", "LIMIT_EXCEEDED") or "limit" in raw or "exceeded" in raw:
         return "BANK_LIMIT_REJECTION"
     if st in ("FAILURE", "FAILED"):
         return "BANK_TRANSACTION_REJECTION"
@@ -133,10 +133,11 @@ def build_upi_uri(
     Format: upi://pay?pa=...&pn=...&am=...&cu=INR&tr=...&tn=...
     Enforces strict NPCI alphanumeric mandate for transaction_ref (no hyphens/symbols).
     """
-    safe_note = sanitize_upi_note(description)
     clean_tr = re.sub(r"[^A-Za-z0-9]", "", transaction_ref.strip())[:35]
     if not clean_tr:
         clean_tr = f"TXN{uuid.uuid4().hex[:12].upper()}"
+    has_mc = bool(merchant_code and re.fullmatch(r"\d{4}", merchant_code.strip()))
+    safe_note = sanitize_upi_note(description if has_mc else f"{clean_tr} {description}")
     clean_pn = re.sub(r"[']", "", payee_name.strip())
     params = [
         ("pa", payee_vpa.strip()),
@@ -146,9 +147,9 @@ def build_upi_uri(
         ("tr", clean_tr),
         ("tn", safe_note),
     ]
-    if merchant_code and re.fullmatch(r"\d{4}", merchant_code.strip()):
+    if has_mc:
         params.append(("mc", merchant_code.strip()))
-    params.append(("mode", "04"))
+        params.append(("mode", "04"))
 
     query_str = urlencode(params, quote_via=quote)
     return f"upi://pay?{query_str}"
@@ -829,6 +830,13 @@ class UpiPaymentService:
         transition_payment(payment, "PAID")
         payment.gateway_payment_id = clean_bank_ref
         payment.paid_at = now
+        payment.verification_status = "VERIFIED"
+        payment.verified_by = admin_user.id if admin_user else None
+        payment.verified_at = now
+        payment.utr_number = payment.utr_number or clean_bank_ref
+        payment.rejection_reason = None
+        if notes:
+            payment.notes = notes.strip()
 
         # 5. Update invoice paid amount and status
         new_paid = current_paid + paid_amount_decimal
@@ -922,6 +930,139 @@ class UpiPaymentService:
                 )
             )
 
+    def submit_utr(
+        self,
+        payment_id: uuid.UUID,
+        resident: Resident,
+        utr_number: str,
+        payment_method: Optional[str] = None,
+        notes: Optional[str] = None,
+    ) -> Payment:
+        """
+        Records a resident-submitted UTR/reference number for manual verification.
+        Never marks a payment PAID or settles an invoice from a UTR claim alone.
+        """
+        from app.services.audit_service import record_audit_log
+
+        _, payment = lock_invoice_and_payment(self.db, payment_id)
+        if not payment:
+            raise NotFoundError("Payment record not found.")
+        if payment.resident_id != resident.id:
+            raise PermissionDeniedError("Access denied.")
+        if payment.status in FINAL_STATUSES:
+            raise ConflictError("This payment has already been verified and settled.")
+
+        clean_utr = re.sub(r"\s+", "", (utr_number or "").strip())
+        if len(clean_utr) < 6 or not re.fullmatch(r"[A-Za-z0-9\-_]+", clean_utr):
+            raise BadRequestError("UTR / reference number must be 6-50 alphanumeric characters.")
+
+        duplicate = self.db.scalar(
+            sa.select(Payment).where(
+                Payment.id != payment.id,
+                sa.or_(
+                    Payment.gateway_payment_id == clean_utr,
+                    sa.and_(
+                        Payment.utr_number == clean_utr,
+                        Payment.status.in_(("PAID", "SUCCESS", "PENDING_VERIFICATION")),
+                    ),
+                ),
+            )
+        )
+        if duplicate:
+            raise ConflictError(
+                f"UTR '{clean_utr}' is already associated with another payment."
+            )
+
+        payment.utr_number = clean_utr
+        payment.verification_status = "SUBMITTED"
+        transition_payment(payment, "PENDING_VERIFICATION")
+        payment.rejection_reason = None
+        if notes and notes.strip():
+            payment.notes = notes.strip()
+
+        existing_meta = parse_upi_client_metadata(payment.gateway_signature)
+        meta_payload = {
+            "st": existing_meta.get("client_status") or "SUBMITTED",
+            "app": (payment_method or existing_meta.get("app_package") or "")[:64],
+            "code": existing_meta.get("response_code") or "",
+            "utxn": clean_utr[:80],
+        }
+        compact = json.dumps({k: v for k, v in meta_payload.items() if v}, separators=(",", ":"))
+        payment.gateway_signature = compact[:255]
+
+        self.db.commit()
+        self.db.refresh(payment)
+
+        try:
+            record_audit_log(
+                db=self.db,
+                action="UPI_UTR_SUBMITTED",
+                resource_type="payment",
+                user_id=resident.user_id,
+                property_id=payment.property_id,
+                resource_id=str(payment.id),
+                details={
+                    "payment_number": payment.payment_number,
+                    "utr_number": clean_utr,
+                    "payment_method": payment_method,
+                },
+            )
+        except Exception as audit_err:
+            logger.warning(f"[UpiPaymentService] Failed to write UTR audit log: {audit_err}")
+
+        return payment
+
+    def check_proof_allowed(self, payment_id: uuid.UUID, resident: Resident) -> None:
+        """Refuses a proof upload early, before the file is stored. ``attach_proof`` checks again under lock."""
+        payment = self.db.get(Payment, payment_id)
+        if not payment:
+            raise NotFoundError("Payment record not found.")
+        if payment.resident_id != resident.id:
+            raise PermissionDeniedError("Access denied.")
+        if payment.status in FINAL_STATUSES:
+            raise ConflictError("This payment has already been verified and settled.")
+
+    def attach_proof(
+        self,
+        payment_id: uuid.UUID,
+        resident: Resident,
+        storage_key: str,
+    ) -> Tuple[Payment, Optional[str]]:
+        """Attaches an encrypted transaction screenshot. Also returns the key of the one it replaced."""
+        from app.services.audit_service import record_audit_log
+
+        _, payment = lock_invoice_and_payment(self.db, payment_id)
+        if not payment:
+            raise NotFoundError("Payment record not found.")
+        if payment.resident_id != resident.id:
+            raise PermissionDeniedError("Access denied.")
+        if payment.status in FINAL_STATUSES:
+            raise ConflictError("This payment has already been verified and settled.")
+
+        replaced = payment.transaction_screenshot
+        payment.transaction_screenshot = storage_key
+        if payment.verification_status in ("PENDING", "REJECTED"):
+            payment.verification_status = "SUBMITTED"
+        transition_payment(payment, "PENDING_VERIFICATION")
+
+        self.db.commit()
+        self.db.refresh(payment)
+
+        try:
+            record_audit_log(
+                db=self.db,
+                action="UPI_PROOF_UPLOADED",
+                resource_type="payment",
+                user_id=resident.user_id,
+                property_id=payment.property_id,
+                resource_id=str(payment.id),
+                details={"payment_number": payment.payment_number},
+            )
+        except Exception as audit_err:
+            logger.warning(f"[UpiPaymentService] Failed to write proof upload audit log: {audit_err}")
+
+        return payment, replaced
+
     def reject_pending_payment(
         self,
         payment_id: uuid.UUID,
@@ -939,6 +1080,12 @@ class UpiPaymentService:
             raise ConflictError("Cannot reject an already settled payment.")
 
         transition_payment(payment, "FAILED")
+        reason = (notes or "").strip() or "Bank credit not found during reconciliation."
+        now = datetime.now(timezone.utc)
+        payment.verification_status = "REJECTED"
+        payment.verified_by = admin_user.id if admin_user else None
+        payment.verified_at = now
+        payment.rejection_reason = reason
         self.db.commit()
         self.db.refresh(payment)
 
@@ -955,11 +1102,27 @@ class UpiPaymentService:
                 details={
                     "payment_number": payment.payment_number,
                     "transaction_ref": payment.gateway_order_id,
+                    "utr_number": payment.utr_number,
                     "amount": float(payment.amount),
-                    "notes": notes or "Bank credit not found during reconciliation.",
+                    "notes": reason,
                 },
             )
         except Exception as audit_err:
             logger.warning(f"[UpiPaymentService] Failed to write rejection audit log: {audit_err}")
+
+        try:
+            resident = self.db.get(Resident, payment.resident_id)
+            if resident:
+                from app.services.notification_service import NotificationService
+                notif = NotificationService(self.db).dispatch(
+                    user_id=resident.user_id,
+                    title="Payment Verification Rejected",
+                    body=f"Your payment attempt {payment.payment_number} for INR {payment.amount:.2f} was rejected: {reason}",
+                    channel="PUSH",
+                )
+                if notif:
+                    self.db.commit()
+        except Exception as notif_err:
+            logger.warning(f"[UpiPaymentService] Failed to queue rejection notification: {notif_err}")
 
         return payment

@@ -1,4 +1,7 @@
 """Security audit regressions for invoices, bank webhooks, payment history and audit rows."""
+import hashlib
+import hmac
+import json
 import threading
 import time
 import uuid
@@ -59,7 +62,12 @@ def state(ctx):
 
 
 def bank(client, **fields):
-    return client.post(BANK, json=fields, headers={"X-Bank-Signature": BANK_SECRET})
+    return bank_raw(client, json.dumps(fields).encode())
+
+
+def bank_raw(client, body):
+    signature = hmac.new(BANK_SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return client.post(BANK, content=body, headers={"X-Bank-Signature": signature, "Content-Type": "application/json"})
 
 
 GOOD = {"transaction_ref": "TXNREF1", "bank_reference": "UTR1", "status": "SUCCESS", "amount": 5000}
@@ -90,6 +98,12 @@ def test_bank_webhook_settles_nothing_it_cannot_confirm(client, ctx, change, cod
     assert state(ctx) == ("PAID", "PAID", Decimal("5000.00"), 1)
 
 
+def test_bank_webhook_refuses_the_bare_secret_as_a_signature(client, ctx):
+    for signature in (BANK_SECRET, b"\xff"):
+        assert client.post(BANK, json=GOOD, headers={"X-Bank-Signature": signature}).status_code == 401
+    assert state(ctx)[0] != "PAID"
+
+
 @pytest.mark.parametrize("payload", [
     GOOD,
     {"tr": "TXNREF1", "utr": "UTR1", "am": "5000.00", "cu": "INR", "status": "success"},
@@ -108,7 +122,7 @@ def test_bank_credit_that_cannot_be_applied_is_kept_for_review(client, ctx):
     assert bank(client, **GOOD).status_code == 409
     assert bank(client, **{**GOOD, "transaction_ref": "UNKNOWN"}).status_code == 404
     assert bank(client, status="SUCCESS", amount=1).status_code == 422
-    assert client.post(BANK, content=b"[]", headers={"X-Bank-Signature": BANK_SECRET}).status_code == 400
+    assert bank_raw(client, b"[]").status_code == 400
     with ctx["session"]() as db:
         reasons = {r.details["reason"] for r in db.query(AuditLog).filter_by(action="UPI_BANK_NOTIFICATION_REVIEW")}
     assert len(reasons) == 3 and any("cancelled invoice" in r for r in reasons)

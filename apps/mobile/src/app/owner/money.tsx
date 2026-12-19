@@ -93,14 +93,15 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
   const dues = (inv.data ?? []).filter((i) => OPEN.includes(i.status)).sort((a, b) => a.due_date.localeCompare(b.due_date));
   const total = dues.reduce((s, i) => s + (i.amount - i.paid_amount), 0);
 
-  async function collect(i: Invoice) {
+  async function collect(i: Invoice): Promise<boolean> {
     setBusy(true); setError(null);
     try {
       const r = await api<{ receipt_number: string; remaining_balance: number }>("/payments/collect", {
         method: "POST", json: { resident_id: i.resident_id, invoice_id: i.id, property_id: propertyId, collect_amount: Number(pay.amount).toFixed(2), payment_mode: pay.mode, transaction_reference: pay.ref.trim() || null },
       });
       setOpen(null); toast(`Payment saved, receipt ${r.receipt_number}${r.remaining_balance > 0 ? `. ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload(); onUpdated?.();
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      return true;
+    } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   }
   async function createBill() {
     if (!bill) return;
@@ -161,7 +162,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                       <Field label="Amount received (₹)" value={pay.amount} onChangeText={(t) => setPay({ ...pay, amount: digits(t) })} keyboardType="number-pad" />
                       <Segmented value={pay.mode} onChange={(v) => setPay({ ...pay, mode: v })} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }, { value: "BANK_TRANSFER", label: "Bank" }]} />
                       {pay.mode !== "CASH" ? <Field label="Reference / UTR" value={pay.ref} onChangeText={(t) => setPay({ ...pay, ref: t })} autoCapitalize="characters" /> : null}
-                      <Button title="Save payment" onPress={async () => { await collect(i); setRecordFor(null); }} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} />
+                      <Button title="Save payment" onPress={async () => { if (await collect(i)) setRecordFor(null); }} loading={busy} disabled={Number(pay.amount) <= 0 || Number(pay.amount) > bal || (pay.mode !== "CASH" && pay.ref.trim().length < 4)} />
                       <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
                     </View>
                   ) : (

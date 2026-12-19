@@ -556,7 +556,7 @@ def test_migration_gives_a_shared_key_to_its_first_company(migrated_test_databas
     key = license_service.sign({"v": 1, "lid": "L1", "beds": 9, "exp": None, "to": "x"}, priv)
     engine = sa.create_engine(settings.DATABASE_URL)
     a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    command.downgrade(migrated_test_database, "0008")
+    command.downgrade(migrated_test_database, "bd96230cdab9")
     try:
         with engine.begin() as conn:
             for cid, k, day in ((a, key, 2), (b, key, 1), (c, "garbage", 1)):

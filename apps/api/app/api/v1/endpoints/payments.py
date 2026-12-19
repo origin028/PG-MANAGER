@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 import sqlalchemy as sa
 
@@ -53,6 +53,10 @@ from app.schemas.payment import (
     RentCollectionRead,
     PaymentDetailRead,
     PaymentHistoryItemRead,
+    PaymentAdminStatsRead,
+    StatementReconcileRequest,
+    StatementReconcileRead,
+    UpiSubmitUtrRequest,
 )
 from app.services.payment_bank_webhook import process_bank_notification
 from app.services.receipt_delivery_service import schedule_receipt_delivery
@@ -560,15 +564,25 @@ def _enrich_payment_summaries(db: Session, payments: List[Payment]) -> List[Paym
     payment_ids = [p.id for p in payments]
     receipts = db.scalars(sa.select(Receipt).where(Receipt.payment_id.in_(payment_ids))).all()
     receipt_by_payment = {r.payment_id: r for r in receipts}
+    verifier_ids = [p.verified_by for p in payments if getattr(p, "verified_by", None)]
+    verifiers = (
+        {u.id: u.full_name for u in db.scalars(sa.select(User).where(User.id.in_(verifier_ids))).all()}
+        if verifier_ids
+        else {}
+    )
     out: List[PaymentSummary] = []
     for p in payments:
         meta = parse_upi_client_metadata(p.gateway_signature)
         rec = receipt_by_payment.get(p.id)
+        room_no = None
+        if p.resident and getattr(p.resident, "room", None):
+            room_no = p.resident.room.room_number
         out.append(
             PaymentSummary.model_validate(p).model_copy(
                 update={
                     "resident_name": p.resident.user.full_name if p.resident and p.resident.user else None,
                     "invoice_number": p.invoice.invoice_number if p.invoice else None,
+                    "room_number": room_no,
                     "transaction_ref": p.gateway_order_id,
                     "bank_reference": p.gateway_payment_id,
                     "client_upi_txn_id": meta.get("client_upi_txn_id"),
@@ -578,6 +592,12 @@ def _enrich_payment_summaries(db: Session, payments: List[Payment]) -> List[Paym
                     "is_settled": (p.status in ("PAID", "SUCCESS")),
                     "receipt_id": rec.id if rec else None,
                     "receipt_number": rec.receipt_number if rec else None,
+                    "utr_number": getattr(p, "utr_number", None),
+                    "verification_status": getattr(p, "verification_status", None),
+                    "has_screenshot": bool(getattr(p, "transaction_screenshot", None)),
+                    "verified_by_name": verifiers.get(p.verified_by) if getattr(p, "verified_by", None) else None,
+                    "verified_at": getattr(p, "verified_at", None),
+                    "rejection_reason": getattr(p, "rejection_reason", None),
                 }
             )
         )
@@ -630,6 +650,11 @@ def _build_upi_status_read(
         paid_at=payment.paid_at,
         receipt_id=receipt.id if receipt else None,
         receipt_number=receipt.receipt_number if receipt else None,
+        utr_number=getattr(payment, "utr_number", None),
+        verification_status=getattr(payment, "verification_status", None),
+        has_screenshot=bool(getattr(payment, "transaction_screenshot", None)),
+        verified_at=getattr(payment, "verified_at", None),
+        rejection_reason=getattr(payment, "rejection_reason", None),
     )
 
 
@@ -949,6 +974,186 @@ def verify_upi_payment_attempt(
     )
 
 
+@router.post("/upi/{payment_id}/submit-utr", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_200_OK)
+def submit_upi_utr(
+    payment_id: uuid.UUID,
+    payload: UpiSubmitUtrRequest,
+    active_resident: Resident = Depends(get_current_active_resident),
+    db: Session = Depends(get_db),
+):
+    """
+    Allows a resident to submit their UTR / UPI transaction reference number for manual verification.
+    Never marks the payment as PAID; sets verification_status=SUBMITTED and status=PENDING_VERIFICATION.
+    """
+    service = UpiPaymentService(db)
+    payment = service.submit_utr(
+        payment_id=payment_id,
+        resident=active_resident,
+        utr_number=payload.utr_number,
+        payment_method=payload.payment_method,
+        notes=payload.notes,
+    )
+    return APIResponse(
+        success=True,
+        message="UTR submitted for owner verification.",
+        data=_build_upi_status_read(db, payment),
+    )
+
+
+@router.post("/upi/{payment_id}/upload-proof", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_200_OK)
+def upload_upi_payment_proof(
+    payment_id: uuid.UUID,
+    proof: UploadFile = File(..., description="Payment screenshot (JPG, PNG, or PDF, max 5MB)"),
+    active_resident: Resident = Depends(get_current_active_resident),
+    db: Session = Depends(get_db),
+):
+    """
+    Uploads and encrypts a payment screenshot for manual admin verification.
+    Validates file size, extension, and magic bytes, and counts against the resident's upload limits.
+    """
+    from app.services import upload_service
+
+    service = UpiPaymentService(db)
+    service.check_proof_allowed(payment_id, active_resident)  # before anything is stored
+    storage_key = upload_service.store(
+        db, {"payment_proof": proof}, upload_service.PAYMENT_PROOF, active_resident.user_id
+    )["payment_proof"]
+    try:
+        payment, replaced = service.attach_proof(
+            payment_id=payment_id,
+            resident=active_resident,
+            storage_key=storage_key,
+        )
+    except Exception:
+        db.rollback()
+        upload_service.discard(db, [storage_key])
+        raise
+    upload_service.discard(db, [replaced])
+    return APIResponse(
+        success=True,
+        message="Payment proof uploaded for verification.",
+        data=_build_upi_status_read(db, payment),
+    )
+
+
+@router.get("/{payment_id}/proof", status_code=status.HTTP_200_OK)
+def get_payment_proof(
+    payment_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Retrieves the decrypted payment screenshot/proof.
+    Strictly scoped to the owning resident or an authorized admin/manager of the property.
+    """
+    from app.services.file_service import FileService
+
+    payment = db.get(Payment, payment_id)
+    if not payment or not getattr(payment, "transaction_screenshot", None):
+        raise NotFoundError("Payment proof not found.")
+
+    if current_user.role.name == "RESIDENT":
+        resident = db.get(Resident, payment.resident_id)
+        if not resident or resident.user_id != current_user.id:
+            raise PermissionDeniedError("Access denied.")
+    else:
+        verify_property_access(payment.property_id, current_user, db)
+
+    raw, mime = FileService.load(payment.transaction_screenshot)
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/admin/stats", response_model=APIResponse[PaymentAdminStatsRead], status_code=status.HTTP_200_OK)
+def get_admin_payment_stats(
+    property_id: uuid.UUID = Query(..., description="Property ID"),
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER", "STAFF")),
+    db: Session = Depends(get_db),
+):
+    """Returns payment verification and collection statistics for the admin dashboard."""
+    verify_property_access(property_id, current_user, db)
+
+    payments = list(
+        db.scalars(
+            sa.select(Payment).where(Payment.property_id == property_id)
+        ).all()
+    )
+    now = datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    total_payments = len(payments)
+    successful_payments = sum(1 for p in payments if (p.status or "").upper() in ("PAID", "SUCCESS"))
+    pending_verification = sum(
+        1 for p in payments if (p.status or "").upper() in ("PENDING", "PENDING_VERIFICATION")
+    )
+    rejected_payments = sum(
+        1
+        for p in payments
+        if (p.status or "").upper() in ("FAILED", "REJECTED")
+        or (getattr(p, "verification_status", "") or "").upper() == "REJECTED"
+    )
+    total_collected_rent = float(
+        sum(Decimal(str(p.amount)) for p in payments if (p.status or "").upper() in ("PAID", "SUCCESS"))
+    )
+    monthly_collection = 0.0
+    for p in payments:
+        if (p.status or "").upper() in ("PAID", "SUCCESS"):
+            ts = p.paid_at or p.created_at
+            if ts:
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                if ts >= month_start:
+                    monthly_collection += float(p.amount)
+
+    return APIResponse(
+        success=True,
+        message="Payment statistics fetched successfully.",
+        data=PaymentAdminStatsRead(
+            total_payments=total_payments,
+            successful_payments=successful_payments,
+            pending_verification=pending_verification,
+            rejected_payments=rejected_payments,
+            total_collected_rent=round(total_collected_rent, 2),
+            monthly_collection=round(monthly_collection, 2),
+        ),
+    )
+
+
+@router.post(
+    "/upi/reconcile/statement",
+    response_model=APIResponse[StatementReconcileRead],
+    status_code=status.HTTP_200_OK,
+)
+def reconcile_upi_bank_statement(
+    payload: StatementReconcileRequest,
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
+    db: Session = Depends(get_db),
+):
+    """
+    Reconciles an operator-exported bank statement CSV against pending UPI payments
+    (ported from YouPI-PG's StatementReconciliation engine).
+    Matches exact INR amount and 12-digit UTR/RRN, atomically settles invoices,
+    issues receipts, and flags amount mismatches or ambiguous references as conflicts.
+    """
+    from app.services.statement_reconciliation_service import StatementReconciliationService
+
+    verify_property_access(payload.property_id, current_user, db)
+    service = StatementReconciliationService(db)
+    summary = service.reconcile_csv(
+        property_id=payload.property_id,
+        csv_text=payload.csv_text,
+        admin_user=current_user,
+    )
+    return APIResponse(
+        success=True,
+        message=f"Statement processed: {summary['reconciled']} reconciled, {summary['conflicts']} conflicts.",
+        data=StatementReconcileRead(**summary),
+    )
+
+
 @router.post("/upi/{payment_id}/admin-settle", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_200_OK)
 def admin_settle_upi_payment(
     payment_id: uuid.UUID,
@@ -1072,9 +1277,9 @@ def bank_direct_upi_webhook(
         hashlib.sha256,
     ).hexdigest()
 
-    # Accept either exact secret token or HMAC-SHA256 hex digest using constant-time comparison
+    # Accept HMAC-SHA256 hex digest using constant-time comparison
     clean_sig = sig.removeprefix("sha256=").strip()
-    is_valid = hmac.compare_digest(sig.strip(), settings.UPI_BANK_WEBHOOK_SECRET) or hmac.compare_digest(clean_sig, expected_hmac)
+    is_valid = hmac.compare_digest(clean_sig.encode("utf-8"), expected_hmac.encode("utf-8"))
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

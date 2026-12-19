@@ -417,6 +417,10 @@ class ResidentMobileService:
                     receipt_id=rcpt.id if rcpt else None,
                     receipt_url=getattr(p, "receipt_url", None),
                     receipt_number=rcpt.receipt_number if rcpt else None,
+                    utr_number=getattr(p, "utr_number", None),
+                    verification_status=getattr(p, "verification_status", None),
+                    has_screenshot=bool(getattr(p, "transaction_screenshot", None)),
+                    rejection_reason=getattr(p, "rejection_reason", None),
                     created_at=p.created_at,
                 )
             )

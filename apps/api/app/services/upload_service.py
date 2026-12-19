@@ -18,8 +18,9 @@ from app.models.stored_upload import StoredUpload
 from app.services.file_service import FileService, is_stored_key
 
 REGISTRATION, KYC, COMPLAINT_PHOTO, MENU_PHOTO = "REGISTRATION", "KYC", "COMPLAINT_PHOTO", "MENU_PHOTO"
+PAYMENT_PROOF = "PAYMENT_PROOF"
 
-DAILY_FILES = {KYC: 20, COMPLAINT_PHOTO: 10}  # per person per 24 hours; a KYC submission is up to 4 files
+DAILY_FILES = {KYC: 20, COMPLAINT_PHOTO: 10, PAYMENT_PROOF: 10}  # per person per 24 hours; a KYC submission is up to 4 files
 MAX_KEPT_FILES = {COMPLAINT_PHOTO: 60}  # per person, in total
 # Files of sign-ups nobody has confirmed yet, all together: strangers can never fill the disk.
 REGISTRATION_BYTES = 1024 * 1024 * 1024
