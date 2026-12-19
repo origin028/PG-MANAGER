@@ -5,6 +5,7 @@ import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { Divider, Header, confirmAction, digits, nice } from "@/components/kit";
 import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Row, Screen, Segmented, statusTone } from "@/components/ui";
 import { KycDoc } from "@/components/kyc-doc";
+import { newFormKey } from "@/lib/form-key";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
@@ -96,6 +97,7 @@ export default function ResidentDetail() {
   });
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [amount, setAmount] = useState("");
+  const [depositKey, setDepositKey] = useState("");
   const [damage, setDamage] = useState("");
   const [reason, setReason] = useState("");
   const [missingDocs, setMissingDocs] = useState(0);
@@ -171,7 +173,7 @@ export default function ResidentDetail() {
       () =>
         api(`/residents/${id}/deposit`, {
           method: "POST",
-          json: { amount: Number(amount).toFixed(2) },
+          json: { amount: Number(amount).toFixed(2), idempotency_key: depositKey },
         }),
       "Deposit recorded.",
     );
@@ -378,7 +380,7 @@ export default function ResidentDetail() {
                   <Field label="Amount received (₹)" value={amount} onChangeText={(t) => setAmount(digits(t))} keyboardType="number-pad" />
                   <Button title="Record deposit" onPress={addDeposit} loading={busy} disabled={Number(amount) <= 0} />
                 </>
-              ) : <Button title="Record deposit received" variant="secondary" onPress={() => open("deposit")} />) : null}
+              ) : <Button title="Record deposit received" variant="secondary" onPress={() => { setDepositKey(newFormKey()); open("deposit"); }} />) : null}
             </Card>
 
             {active ? (

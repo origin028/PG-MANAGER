@@ -7,7 +7,8 @@ import { Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, StatStrip, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
-import { fmtDate, monthName } from "@/lib/dates";
+import { fmtDate, localToday, monthName } from "@/lib/dates";
+import { newFormKey } from "@/lib/form-key";
 import { useWide } from "@/lib/layout";
 import { fx } from "@/lib/fx";
 import { listOf, useProperties } from "@/lib/owner";
@@ -40,7 +41,7 @@ type PendingPayment = {
 
 const OPEN = ["PENDING", "PARTIALLY_PAID", "OVERDUE"];
 const DONE_STATUSES = ["SUCCESS", "SETTLED", "PAID", "COMPLETED", "FAILED", "CANCELLED", "REFUNDED"];
-const today = () => new Date().toISOString().slice(0, 10);
+const today = localToday;
 
 /** A polite, pre-filled rent reminder to send the resident on WhatsApp. */
 const reminder = (name: string, amount: number, due: string, month: string) =>
@@ -82,8 +83,8 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
   const res = useData<{ items: Res[] }>(`/residents?status=ACTIVE&property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
-  const [pay, setPay] = useState({ amount: "", mode: "CASH", ref: "" });
-  const [bill, setBill] = useState<null | { resident: string; type: string; amount: string; due: string; notes: string }>(null);
+  const [pay, setPay] = useState({ amount: "", mode: "CASH", ref: "", key: "" });
+  const [bill, setBill] = useState<null | { resident: string; type: string; amount: string; due: string; notes: string; key: string }>(null);
   const [recordFor, setRecordFor] = useState<null | string>(null); // "" once searching, a resident id once picked
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,7 +98,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
     setBusy(true); setError(null);
     try {
       const r = await api<{ receipt_number: string; remaining_balance: number }>("/payments/collect", {
-        method: "POST", json: { resident_id: i.resident_id, invoice_id: i.id, property_id: propertyId, collect_amount: Number(pay.amount).toFixed(2), payment_mode: pay.mode, transaction_reference: pay.ref.trim() || null },
+        method: "POST", json: { resident_id: i.resident_id, invoice_id: i.id, property_id: propertyId, collect_amount: Number(pay.amount).toFixed(2), payment_mode: pay.mode, transaction_reference: pay.ref.trim() || null, idempotency_key: pay.key },
       });
       setOpen(null); toast(`Payment saved, receipt ${r.receipt_number}${r.remaining_balance > 0 ? `. ${rupees(r.remaining_balance)} still due` : ""}`); inv.reload(); onUpdated?.();
       return true;
@@ -107,7 +108,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
     if (!bill) return;
     setBusy(true); setError(null);
     try {
-      await api("/invoices", { method: "POST", json: { property_id: propertyId, resident_id: bill.resident, invoice_type: bill.type, amount: Number(bill.amount), due_date: bill.due, billing_month: bill.due.slice(0, 7), notes: bill.notes.trim() || null } });
+      await api("/invoices", { method: "POST", json: { property_id: propertyId, resident_id: bill.resident, invoice_type: bill.type, amount: Number(bill.amount), due_date: bill.due, billing_month: bill.due.slice(0, 7), notes: bill.notes.trim() || null, idempotency_key: bill.key } });
       setBill(null); toast("Bill created. The resident sees it in their app."); inv.reload(); onUpdated?.();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -118,7 +119,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
         <Body style={{ fontWeight: "600" }}>{dues.length} unpaid {dues.length === 1 ? "bill" : "bills"}, {rupees(total)}</Body>
         <View style={{ flexDirection: "row", gap: space(2) }}>
           <SmallButton label="Record payment" tone="light" icon={<Wallet size={16} color={color.ink} />} onPress={() => { setBill(null); setRecordFor(""); }} />
-          <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "" }); }} />
+          <SmallButton label="New bill" tone="light" icon={<Plus size={16} color={color.ink} />} onPress={() => { setRecordFor(null); setBill({ resident: "", type: "RENT", amount: "", due: today(), notes: "", key: newFormKey() }); }} />
         </View>
       </View>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
@@ -148,7 +149,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                 <>
                   <Body muted>{name} has no pending bill to record a payment against.</Body>
                   <Button title="Create a bill for them instead" variant="secondary"
-                    onPress={() => { setBill({ resident: recordFor, type: "RENT", amount: "", due: today(), notes: "" }); setRecordFor(null); }} />
+                    onPress={() => { setBill({ resident: recordFor, type: "RENT", amount: "", due: today(), notes: "", key: newFormKey() }); setRecordFor(null); }} />
                 </>
               );
             }
@@ -166,7 +167,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
                       <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} />
                     </View>
                   ) : (
-                    <Pressable key={i.id} onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }}
+                    <Pressable key={i.id} onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "", key: newFormKey() }); setError(null); }}
                       style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
                       <Body>{nice(i.invoice_type)} for {monthName(i.billing_month)}</Body>
                       <Text style={[type.label, { color: color.ink }]}>{rupees(bal)}</Text>
@@ -189,7 +190,7 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
             const iconBtn = { width: 40, height: 40, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, alignItems: "center" as const, justifyContent: "center" as const };
             const actions = open === i.id ? null : (
               <View style={{ flexDirection: "row", gap: space(2), alignItems: "center" }}>
-                <View style={{ flex: wide ? undefined : 1 }}><SmallButton label="Record payment" tone="light" onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "" }); setError(null); }} /></View>
+                <View style={{ flex: wide ? undefined : 1 }}><SmallButton label="Record payment" tone="light" onPress={() => { setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "", key: newFormKey() }); setError(null); }} /></View>
                 {whatsappUrl(phone, text) ? (
                   <Pressable {...fx("hover")} onPress={() => openWhatsapp(phone, text, () => toast("Couldn't open WhatsApp", "error"))} accessibilityRole="button" accessibilityLabel={`Send ${i.resident_name ?? "resident"} a WhatsApp reminder`} style={iconBtn}>
                     <WhatsappLogo size={20} color={color.ok} weight="fill" />

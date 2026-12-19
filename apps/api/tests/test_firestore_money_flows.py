@@ -327,3 +327,39 @@ def test_receipt_shows_the_bill_number(w):
     assert w.call("GET", f"/payments/{paid['payment_id']}/status").json()["data"]["invoice_number"] == bill["invoice_number"]
     pdf = w.call("GET", f"/receipts/{paid['receipt_id']}/pdf", r.headers)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+
+def test_a_burst_of_identical_confirmations_all_succeed(w):
+    """Requests that lock the same records used to exhaust their retries, and some got a 409 for a payment that went through."""
+    r = _join(w)
+    pid = w.call("POST", "/payments/upi/initiate", r.headers, json={"invoice_id": f"{r.id}:2026-12"}).json()["data"]["payment_id"]
+    codes = at_once(20, lambda i: w.call("POST", f"/payments/upi/{pid}/admin-settle", json={"bank_reference": "U20"}).status_code)
+    assert codes == [200] * 20
+    _agree(w, 0, 5000)
+
+
+def test_a_rejected_or_cancelled_payment_leaves_the_bill_due_and_can_be_retried(w):
+    r = _join(w)
+    for how in ("reject", "cancel", "FAILURE"):
+        pid = w.call("POST", "/payments/upi/initiate", r.headers, json={"invoice_id": f"{r.id}:2026-12"}).json()["data"]["payment_id"]
+        if how == "reject":
+            w.call("POST", f"/payments/upi/{pid}/reconcile", json={"action": "REJECT"})
+        elif how == "cancel":
+            w.call("POST", f"/payments/upi/{pid}/cancel", r.headers, json={})
+        else:
+            w.call("POST", "/payments/upi/response", r.headers, json={"payment_id": pid, "status": how})
+        assert w.call("POST", f"/payments/upi/{pid}/admin-settle", json={"bank_reference": "U" + how}).status_code == 400
+        _agree(w, 5000, 0)
+
+
+def test_two_homes_never_mix(w):
+    other = w.repo.create_property(company_id=w.cid, name="Second", code="SEC")
+    a, b = _join(w, 5000), _join(w, 8000, property_id=other["id"])
+    assert _collect(w, b, f"{b.id}:2026-12", 1000).status_code == 404  # b does not live in the first home
+    body = {"resident_id": b.id, "invoice_id": f"{b.id}:2026-12", "property_id": other["id"], "collect_amount": 1000}
+    assert w.call("POST", "/payments/collect", json=body).status_code == 201
+    homes = {h["id"]: (h["rent_due"], h["collected_this_month"]) for h in w.call("GET", "/reports/homes").json()["data"]["homes"]}
+    assert homes == {w.pid: (5000, 0), other["id"]: (7000, 1000)}
+    assert [x[0] for x in _dues(w)] == [a.id]
+    one = w.call("GET", f"/reports/finance?property_id={other['id']}").json()["data"]["current"]
+    assert (one["unpaid_now"], one["collected"], _finance(w)["unpaid_now"]) == (7000, 1000, 12000)

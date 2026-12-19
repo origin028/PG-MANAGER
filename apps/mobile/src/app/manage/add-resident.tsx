@@ -5,6 +5,7 @@ import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-nati
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { PropertyPicker, Header, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, Screen } from "@/components/ui";
+import { localToday } from "@/lib/dates";
 import { api } from "@/lib/api";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
@@ -34,7 +35,7 @@ export default function AddResident() {
         method: "POST",
         json: {
           full_name: f.full_name.trim(), phone: digits(f.phone).slice(-10), email: f.email.trim().toLowerCase(), property_id: current,
-          check_in_date: new Date().toISOString().slice(0, 10),
+          check_in_date: localToday(),
           ...(withBed && bed ? { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(f.monthly_rent), security_deposit: Number(f.security_deposit || 0) } : {}),
         },
       });
