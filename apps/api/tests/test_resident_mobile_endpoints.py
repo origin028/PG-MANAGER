@@ -383,6 +383,10 @@ def test_payment_verify_and_receipt_retrieval(client, monkeypatch):
         "razorpay_payment_id": pay_id,
         "razorpay_signature": valid_sig,
     }
+    from types import SimpleNamespace
+
+    captured = {"order_id": order_id, "status": "captured", "amount": 850000}
+    monkeypatch.setattr("razorpay.Client", lambda **_: SimpleNamespace(payment=SimpleNamespace(fetch=lambda _id: captured)))
     res_good = client.post("/api/v1/payments/verify", json=good_verify_payload, headers=headers_1)
     assert res_good.status_code == 200
     verified_data = res_good.json()["data"]
