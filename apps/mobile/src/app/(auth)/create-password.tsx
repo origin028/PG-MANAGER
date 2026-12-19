@@ -46,6 +46,9 @@ export default function CreatePassword() {
     return true;
   }, []);
 
+  // The router has already read the address by now and would write the token back, so tell it too.
+  useEffect(() => { router.setParams({ "#": undefined }); }, []);
+
   useEffect(() => {
     if (step !== "checking") return;
     api<{ email: string }>("/auth/password-link/check", { method: "POST", json: { token: passwordLink.token() }, auth: false }).then(

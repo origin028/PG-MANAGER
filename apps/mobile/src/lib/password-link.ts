@@ -1,8 +1,8 @@
 /**
  * The one-time token from a "create your password" email: https://<site>/create-password#token=...
- * Picked up as soon as the app's code runs (imported first by the root layout), and taken out of the address
- * bar before anything else sees it, so it stays out of the browser history. It is kept for this tab only,
- * so that refreshing the page doesn't lose it.
+ * Picked up as soon as the app's code runs (imported first by the root layout) and taken out of the address
+ * bar (the create-password screen does the same for the router's copy), so it doesn't stay in the browser
+ * history. It is kept for this tab only, so that refreshing the page doesn't lose it.
  */
 import { Platform } from "react-native";
 
