@@ -3,7 +3,7 @@ import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from app.core.rate_limit import auth_throttle
+from app.core.rate_limit import auth_throttle, client_ip, throttle_refresh
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -37,6 +37,7 @@ from app.schemas.admin_auth import (
 )
 from app.schemas.auth import (
     LoginRequest,
+    LogoutRequest,
     PasswordChangeRequest,
     PasswordChangeOtpRequest,
     PasswordChangeOtpVerifyRequest,
@@ -58,12 +59,10 @@ from app.schemas.resident_registration import (
 from app.schemas.user import UserProfile
 from app.services import upload_service
 from app.services.audit_service import record_audit_log
-from app.services.auth_service import AuthService
+from app.services.auth_service import AuthService, refresh_session_key, revoke_all_sessions
 from app.services.file_service import FileService
 from app.services.otp_service import OTPService, hash_otp, normalize_phone
 from app.services.phone_claim_service import release
-
-from app.models.user import RefreshToken
 
 router = APIRouter(dependencies=[Depends(auth_throttle)])
 
@@ -100,9 +99,11 @@ def login(
 @router.post("/refresh", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def refresh_token(
     payload: RefreshRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Refreshes access token using a valid, unrevoked refresh token."""
+    throttle_refresh(refresh_session_key(payload.refresh_token), request)
     service = AuthService(db)
     token_data = service.refresh(
         refresh_token_str=payload.refresh_token,
@@ -117,7 +118,7 @@ def refresh_token(
 
 @router.post("/logout", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def logout(
-    payload: RefreshRequest,
+    payload: LogoutRequest,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -132,6 +133,8 @@ def logout(
         refresh_token_str=payload.refresh_token,
         ip_address=ip_address,
         user_agent=user_agent,
+        session_id=getattr(request.state, "session_id", None),
+        device_token=payload.device_token,
     )
     return APIResponse(
         success=True,
@@ -173,6 +176,7 @@ def change_user_password(
         new_password=payload.new_password,
         ip_address=ip_address,
         user_agent=user_agent,
+        current_session_id=getattr(request.state, "session_id", None),
     )
     return APIResponse(
         success=True,
@@ -184,11 +188,12 @@ def change_user_password(
 @router.post("/change-password/request-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def request_password_change_otp(
     payload: PasswordChangeOtpRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Dispatches a 6-digit OTP to the registered administrator email for password reset/change."""
     service = OTPService(db)
-    result = service.request_password_change_otp(email=payload.email)
+    result = service.request_password_change_otp(email=payload.email, client=client_ip(request))
     return APIResponse(
         success=True,
         message="Verification code sent to registered email.",
@@ -199,11 +204,12 @@ def request_password_change_otp(
 @router.post("/change-password/verify-otp", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
 def verify_password_change_otp(
     payload: PasswordChangeOtpVerifyRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """Verifies the 6-digit OTP for password change without consuming it."""
     service = OTPService(db)
-    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=False)
+    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=False, client=client_ip(request))
     return APIResponse(
         success=True,
         message="Verification code validated successfully.",
@@ -219,12 +225,12 @@ def reset_password_with_otp(
 ):
     """Verifies OTP, consumes it, and securely updates the user's password."""
     service = OTPService(db)
-    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=True)
+    user = service.verify_password_change_otp(email=payload.email, otp=payload.otp, consume=True, client=client_ip(request))
 
     user.password_hash = get_password_hash(payload.new_password)
     user.is_verified = True
     # Sign out every existing session: whoever had the old password loses access.
-    db.execute(sa.update(RefreshToken).where(RefreshToken.user_id == user.id).values(is_revoked=True))
+    revoke_all_sessions(db, user.id)
     db.commit()
 
     ip_address = request.client.host if request.client else None
@@ -738,6 +744,7 @@ def verify_resident_registration_otp(
 )
 def request_resident_login_otp(
     payload: ResidentLoginOTPRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
@@ -747,7 +754,7 @@ def request_resident_login_otp(
     Never sends OTP through SMS or WhatsApp.
     """
     service = OTPService(db)
-    result = service.request_login_otp(payload.phone)
+    result = service.request_login_otp(payload.phone, client=client_ip(request))
     return APIResponse(
         success=True,
         message=f"Verification code sent to registered email ({result['email_masked']}).",
@@ -777,7 +784,7 @@ def verify_resident_login_otp(
     No resident password is required or accepted.
     """
     otp_service = OTPService(db)
-    user = otp_service.verify_login_otp(payload.phone, payload.otp, consume=True)
+    user = otp_service.verify_login_otp(payload.phone, payload.otp, consume=True, client=client_ip(request))
 
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
@@ -1108,7 +1115,7 @@ def admin_login(
     user_agent = request.headers.get("user-agent")
 
     auth_service = AuthService(db)
-    user = auth_service.authenticate_user(payload.email, payload.password)
+    user = auth_service.authenticate_user(payload.email, payload.password, ip_address)
 
     if user.role.name == "RESIDENT":
         raise PermissionDeniedError("Resident accounts must authenticate via the Resident Mobile App.")

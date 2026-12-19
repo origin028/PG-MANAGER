@@ -152,6 +152,8 @@ class Settings(BaseSettings):
     SIGNUP_EMAILS_PER_INBOX_DAILY: int = 10
     SIGNUP_EMAILS_HOURLY: int = 60
     SIGNUP_EMAILS_DAILY: int = 200
+    # LOGIN_MAX_ATTEMPTS counts per account and address; this is the ceiling across all addresses.
+    LOGIN_MAX_ATTEMPTS_PER_ACCOUNT: int = 30
 
     # ---- Business rules ----------------------------------------------------
     DEPOSIT_REFUND_PERCENT: int = 50

@@ -20,6 +20,8 @@ class DeviceToken(Base, UUIDMixin, TimestampMixin):
         nullable=False,
         index=True,
     )
+    # The sign-in that registered this phone (RefreshToken.family_id); alerts stop when it ends.
+    session_id: Mapped[Optional[uuid.UUID]] = mapped_column(sa.Uuid(as_uuid=True), nullable=True, index=True)
     device_token: Mapped[str] = mapped_column(sa.String(255), index=True, nullable=False)
     platform: Mapped[str] = mapped_column(sa.String(50), default="android", nullable=False)
     device_name: Mapped[Optional[str]] = mapped_column(sa.String(100), nullable=True)

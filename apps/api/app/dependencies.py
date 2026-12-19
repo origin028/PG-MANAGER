@@ -56,6 +56,19 @@ def get_current_user(
     if not user:
         raise AuthenticationError("User associated with token does not exist.")
 
+    # The access token dies with the sign-in it belongs to (logout, password change, reuse detection).
+    # Tokens issued before sessions had ids carry no "sid" and simply run out.
+    request.state.session_id = None
+    if payload.get("sid"):
+        from app.repositories.user_repository import UserRepository
+
+        try:
+            request.state.session_id = uuid.UUID(payload["sid"])
+        except (ValueError, TypeError, AttributeError):
+            raise AuthenticationError("Invalid access token.")
+        if not UserRepository(db).is_session_active(user.id, request.state.session_id):
+            raise AuthenticationError("Your session has ended. Please sign in again.")
+
     if not user.is_active or getattr(user, "approval_status", "APPROVED") == "REJECTED":
         raise AuthenticationError("Account has been deactivated or rejected. Please contact administrator.")
 

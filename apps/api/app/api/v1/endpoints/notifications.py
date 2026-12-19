@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
@@ -19,11 +19,19 @@ router = APIRouter()
 @router.post("/device-token", response_model=APIResponse[DeviceTokenRead], status_code=status.HTTP_200_OK)
 def register_device_token(
     payload: DeviceTokenRegisterRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Registers or refreshes an authenticated client device push token (Pushy/native)."""
     now = datetime.now(timezone.utc)
+    session_id = getattr(request.state, "session_id", None)
+    # One phone belongs to whoever is signed in on it now: stop sending it earlier users' alerts.
+    db.execute(
+        sa.update(DeviceToken)
+        .where(DeviceToken.device_token == payload.device_token, DeviceToken.user_id != current_user.id)
+        .values(is_active=False)
+    )
     token_record = db.scalar(
         sa.select(DeviceToken).where(
             DeviceToken.user_id == current_user.id,
@@ -34,10 +42,12 @@ def register_device_token(
         token_record.platform = payload.platform
         token_record.device_name = payload.device_name
         token_record.is_active = True
+        token_record.session_id = session_id
         token_record.last_seen_at = now
     else:
         token_record = DeviceToken(
             user_id=current_user.id,
+            session_id=session_id,
             device_token=payload.device_token,
             platform=payload.platform,
             device_name=payload.device_name,

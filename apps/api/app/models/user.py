@@ -105,6 +105,8 @@ class RefreshToken(Base, UUIDMixin, TimestampMixin):
         nullable=False,
         index=True,
     )
+    # Stays the same across rotations, so it identifies one sign-in (the access token's "sid").
+    family_id: Mapped[Optional[uuid.UUID]] = mapped_column(sa.Uuid(as_uuid=True), nullable=True, index=True)
     token_hash: Mapped[str] = mapped_column(sa.String(255), index=True, nullable=False)
     client_type: Mapped[str] = mapped_column(
         sa.String(50), default="admin_web", nullable=False
