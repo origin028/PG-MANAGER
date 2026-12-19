@@ -220,7 +220,7 @@ def test_admin_registration_to_login_case_insensitive_super_key_and_dashboard_ac
     email = f"owner_flow_{unique}@originpg.com"
     password = "OwnerPass@2026!"
     # User types lowercase super key
-    super_key_input = "org-240-x7k9-pq82"
+    super_key_input = "test-only-fake-owner-key"
 
     reg_resp = client.post(
         "/api/v1/auth/admin/register",
@@ -274,7 +274,7 @@ def test_admin_register_verify_is_deprecated_and_never_issues_tokens(client: Tes
     unique = secrets.token_hex(4)
     email = f"verify_valid_{unique}@originpg.com"
     password = "AdminPass@2026!"
-    super_key = "ORG-240-X7K9-PQ82"
+    super_key = "TEST-ONLY-FAKE-OWNER-KEY"
 
     reg_resp = client.post(
         "/api/v1/auth/admin/register",
@@ -335,7 +335,7 @@ def test_admin_register_verify_does_not_impersonate_existing_admin(client: TestC
     unique = secrets.token_hex(4)
     email = f"already_verified_{unique}@originpg.com"
     password = "AdminPass@2026!"
-    super_key = "ORG-240-X7K9-PQ82"
+    super_key = "TEST-ONLY-FAKE-OWNER-KEY"
 
     reg_resp = client.post(
         "/api/v1/auth/admin/register",

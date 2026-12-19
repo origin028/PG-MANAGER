@@ -322,21 +322,23 @@ def delete_food_menu_item(
 
 
 @router.post("/{menu_id}/image", status_code=status.HTTP_200_OK, summary="Upload Meal Photo")
-async def upload_menu_image(
+def upload_menu_image(
     menu_id: uuid.UUID,
     photo: UploadFile = File(..., description="JPG or PNG, max 5MB"),
     current_user: User = Depends(require_roles("SUPER_ADMIN", "ADMIN", "OWNER", "PROPERTY_MANAGER", "KITCHEN")),
     db: Session = Depends(get_db),
 ):
     """Attaches a photo to one meal of the weekly menu (validated by content, stored encrypted)."""
-    from app.services.file_service import FileService
+    from app.services import upload_service
 
     item = db.get(FoodMenu, menu_id)
     if not item:
         raise NotFoundError("Menu entry not found.")
     verify_property_access(item.property_id, current_user, db)
-    item.image_path = await FileService.validate_and_save_upload(photo, "photo")
+    stored = upload_service.store(db, {"photo": photo}, upload_service.MENU_PHOTO, current_user.id)
+    old, item.image_path = item.image_path, stored["photo"]
     db.commit()
+    upload_service.discard(db, [old])
     return APIResponse(success=True, message="Photo added.", data={"has_image": True})
 
 

@@ -1,9 +1,11 @@
 import json
+import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from app.core.rate_limit import auth_throttle
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
+from fastapi import APIRouter, Depends, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 import sqlalchemy as sa
 
@@ -54,10 +56,12 @@ from app.schemas.resident_registration import (
     ResidentRegistrationVerifyRequest,
 )
 from app.schemas.user import UserProfile
+from app.services import upload_service
 from app.services.audit_service import record_audit_log
 from app.services.auth_service import AuthService
 from app.services.file_service import FileService
 from app.services.otp_service import OTPService, hash_otp, normalize_phone
+from app.services.phone_claim_service import release
 
 from app.models.user import RefreshToken
 
@@ -247,7 +251,7 @@ RESIDENT_REGISTRATION_OPENAPI_EXTRA = {
     "requestBody": {
         "description": (
             "Resident registration and KYC onboarding payload. Supports both 'multipart/form-data' "
-            "(recommended for file uploads) and 'application/json' (with pre-uploaded file paths)."
+            "(required for ID photos) and 'application/json' (without documents; they are added after approval)."
         ),
         "required": True,
         "content": {
@@ -361,296 +365,199 @@ def get_resident_onboarding_properties(
     )
 
 
+_REGISTRATION_REQUIRED = ("full_name", "date_of_birth", "gender", "occupation", "primary_phone", "email",
+                          "emergency_contact", "house_flat_no", "street", "city", "state", "pincode",
+                          "property_id", "verification_method")
+_REGISTRATION_MAX_LENGTH = {"full_name": 150, "gender": 20, "occupation": 100, "email": 255, "emergency_contact": 150,
+                            "house_flat_no": 100, "street": 150, "landmark": 150, "city": 100, "state": 100, "pincode": 20}
+_KYC_FILES = ("aadhaar_front_file", "aadhaar_back_file", "pan_card_file", "passport_file", "resident_selfie_file")
+
+
+async def read_registration_body(request: Request) -> dict:
+    """Reads the sign-up form or JSON. Only this part is async: the route itself blocks (database,
+    files, email) and so must be a plain ``def``, which FastAPI runs in a worker thread."""
+    content_type = request.headers.get("content-type", "").lower()
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+        return dict(await request.form(max_files=len(_KYC_FILES), max_fields=50))
+    raw_body = await request.body()
+    if not raw_body or not raw_body.strip():
+        raise BadRequestError(
+            "Request body cannot be empty. Please provide registration data in application/json or multipart/form-data format."
+        )
+    try:
+        body = json.loads(raw_body)
+    except Exception as exc:
+        raise BadRequestError(
+            f"Invalid JSON payload: {exc}. Please provide a valid JSON object or multipart/form-data."
+        )
+    if not isinstance(body, dict):
+        raise BadRequestError("Invalid JSON payload. Expected a JSON object at the root level.")
+    return body
+
+
+def _request_phone_only_otp(phone_val, db: Session) -> APIResponse:
+    """Legacy phone-only OTP request compatibility."""
+    if not phone_val:
+        raise BadRequestError("Missing required field 'phone'.")
+    norm_phone = normalize_phone(str(phone_val))
+    if db.scalar(sa.select(User).where(User.phone == norm_phone)):
+        raise ConflictError("This mobile number is already registered. Please log in instead.")
+
+    now = datetime.now(timezone.utc)
+    recent_otp = db.scalar(
+        sa.select(OTPVerification)
+        .where(
+            OTPVerification.phone == norm_phone,
+            OTPVerification.purpose == "RESIDENT_REGISTRATION",
+            OTPVerification.email.is_(None),  # codes emailed to applicants are not ours to count or cancel
+            OTPVerification.created_at >= now - timedelta(seconds=60),
+        )
+        .order_by(OTPVerification.created_at.desc())
+    )
+    if recent_otp:
+        time_passed = (now - recent_otp.created_at.replace(tzinfo=timezone.utc)).total_seconds()
+        retry_after = max(1, int(60 - time_passed))
+        raise TooManyRequestsError(f"Please wait {retry_after} seconds before requesting a new OTP.")
+
+    db.execute(
+        sa.update(OTPVerification)
+        .where(
+            OTPVerification.phone == norm_phone,
+            OTPVerification.purpose == "RESIDENT_REGISTRATION",
+            OTPVerification.email.is_(None),  # codes emailed to applicants are not ours to count or cancel
+            OTPVerification.is_verified == False,
+        )
+        .values(is_verified=True)
+    )
+
+    raw_otp = str(secrets.randbelow(900000) + 100000)
+    salt = secrets.token_hex(16)
+    digest = hash_otp(salt, raw_otp)
+    expires_at = now + timedelta(minutes=10)
+
+    otp_record = OTPVerification(
+        phone=norm_phone,
+        otp_hash=digest,
+        salt=salt,
+        purpose="RESIDENT_REGISTRATION",
+        attempts=0,
+        max_attempts=3,
+        expires_at=expires_at,
+        is_verified=False,
+    )
+    from app.services.otp_service import get_sms_provider
+    sms_provider = get_sms_provider()
+    sms_provider.send_otp(norm_phone, raw_otp, f"Your registration code is {raw_otp}")
+    db.add(otp_record)
+    db.commit()
+
+    is_mock = getattr(sms_provider, "is_mock", False)
+    message = (
+        "Verification code generated (Demo Mode: check console log)."
+        if is_mock
+        else "Verification code sent to registered mobile number."
+    )
+    return APIResponse(
+        success=True,
+        message=message,
+        data=OTPResponse(
+            phone=norm_phone,
+            expires_in_seconds=600,
+            cooldown_seconds=60,
+        ),
+    )
+
+
 @router.post(
     "/resident/register/otp/request",
     response_model=APIResponse[OTPResponse],
     status_code=status.HTTP_200_OK,
     openapi_extra=RESIDENT_REGISTRATION_OPENAPI_EXTRA,
 )
-async def request_resident_registration_otp(
-    request: Request,
+def request_resident_registration_otp(
+    body: dict = Depends(read_registration_body),
     db: Session = Depends(get_db),
 ):
     """
     Step 1 & 2 of Resident Onboarding:
     Validates submitted personal information, address, target property, and KYC documents.
     Stages the pending registration and dispatches a 6-digit OTP strictly via email.
-    Supports both multipart/form-data (with file uploads) and application/json.
+    Supports both multipart/form-data (with file uploads) and application/json (without documents).
     """
-    content_type = request.headers.get("content-type", "").lower()
+    if set(body).issubset({"phone", "primary_phone"}):
+        return _request_phone_only_otp(body.get("phone") or body.get("primary_phone"), db)
 
-    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
-        form = await request.form()
-        full_name = form.get("full_name")
-        dob_raw = form.get("date_of_birth")
-        gender = form.get("gender")
-        occupation = form.get("occupation")
-        primary_phone = form.get("primary_phone") or form.get("phone")
-        email = form.get("email")
-        emergency_contact = form.get("emergency_contact")
-        house_flat_no = form.get("house_flat_no")
-        street = form.get("street")
-        landmark = form.get("landmark") or ""
-        city = form.get("city")
-        state = form.get("state")
-        pincode = form.get("pincode")
-        prop_id_raw = form.get("property_id")
-        verification_method = form.get("verification_method")
+    # 1. Everything that is cheap to check comes before any file is stored or email sent.
+    body = {**body, "primary_phone": body.get("primary_phone") or body.get("phone")}
+    missing_fields = [name for name in _REGISTRATION_REQUIRED if not body.get(name)]
+    if missing_fields:
+        raise BadRequestError(f"Missing required registration fields: {', '.join(missing_fields)}.")
+    fields = {name: str(body.get(name) or "").strip() for name in (*_REGISTRATION_REQUIRED, "landmark")}
+    for name, limit in _REGISTRATION_MAX_LENGTH.items():
+        if len(fields[name]) > limit:
+            raise BadRequestError(f"{name.replace('_', ' ').capitalize()} is too long (at most {limit} characters).")
+    if re.search(r"[<>\x00-\x1f\x7f]|://", fields["full_name"]):
+        raise BadRequestError("Please enter your name using letters only.")
 
-        missing_fields = []
-        if not full_name: missing_fields.append("full_name")
-        if not dob_raw: missing_fields.append("date_of_birth")
-        if not gender: missing_fields.append("gender")
-        if not occupation: missing_fields.append("occupation")
-        if not primary_phone: missing_fields.append("primary_phone")
-        if not email: missing_fields.append("email")
-        if not emergency_contact: missing_fields.append("emergency_contact")
-        if not house_flat_no: missing_fields.append("house_flat_no")
-        if not street: missing_fields.append("street")
-        if not city: missing_fields.append("city")
-        if not state: missing_fields.append("state")
-        if not pincode: missing_fields.append("pincode")
-        if not prop_id_raw: missing_fields.append("property_id")
-        if not verification_method: missing_fields.append("verification_method")
+    uploads = {name: body[name] for name in _KYC_FILES if getattr(body.get(name), "filename", None)}
+    # A document counts only when its file arrives in this request. Paths or names sent as text prove
+    # nothing, so such sign-ups continue without documents and the resident adds them after approval.
+    claimed = {name: bool(body.get(name) or body.get(name.replace("_file", "_path"))) for name in _KYC_FILES}
+    later = fields["verification_method"].upper() == "LATER" and not any(claimed.values())
+    resolved_method = None if later else FileService.validate_kyc_method_and_files(
+        fields["verification_method"], {name: name in uploads for name in _KYC_FILES} if uploads else claimed)
+    if not uploads:
+        resolved_method = None
 
-        if missing_fields:
-            raise BadRequestError(f"Missing required registration fields: {', '.join(missing_fields)}.")
-
-        aadhaar_front_file = form.get("aadhaar_front_file")
-        aadhaar_back_file = form.get("aadhaar_back_file")
-        pan_card_file = form.get("pan_card_file")
-        passport_file = form.get("passport_file")
-        resident_selfie_file = form.get("resident_selfie_file")
-
-        files_present = {
-            "aadhaar_front_file": hasattr(aadhaar_front_file, "filename") and bool(aadhaar_front_file.filename),
-            "aadhaar_back_file": hasattr(aadhaar_back_file, "filename") and bool(aadhaar_back_file.filename),
-            "pan_card_file": hasattr(pan_card_file, "filename") and bool(pan_card_file.filename),
-            "passport_file": hasattr(passport_file, "filename") and bool(passport_file.filename),
-            "resident_selfie_file": hasattr(resident_selfie_file, "filename") and bool(resident_selfie_file.filename),
-        }
-
-        later = str(verification_method).strip().upper() == "LATER" and not any(files_present.values())
-        resolved_method = None if later else FileService.validate_kyc_method_and_files(str(verification_method), files_present)
-
-        aadhaar_front_path = await FileService.validate_and_save_upload(aadhaar_front_file, "aadhaar_front_file") if files_present["aadhaar_front_file"] else None
-        aadhaar_back_path = await FileService.validate_and_save_upload(aadhaar_back_file, "aadhaar_back_file") if files_present["aadhaar_back_file"] else None
-        pan_card_path = await FileService.validate_and_save_upload(pan_card_file, "pan_card_file") if files_present["pan_card_file"] else None
-        passport_path = await FileService.validate_and_save_upload(passport_file, "passport_file") if files_present["passport_file"] else None
-        resident_selfie_path = await FileService.validate_and_save_upload(resident_selfie_file, "resident_selfie_file") if files_present["resident_selfie_file"] else None
-
-    else:
-        raw_body = await request.body()
-        if not raw_body or not raw_body.strip():
-            raise BadRequestError(
-                "Request body cannot be empty. Please provide registration data in application/json or multipart/form-data format."
-            )
-        try:
-            body = await request.json()
-        except Exception as exc:
-            raise BadRequestError(
-                f"Invalid JSON payload: {exc}. Please provide a valid JSON object or multipart/form-data."
-            )
-        if not isinstance(body, dict):
-            raise BadRequestError(
-                "Invalid JSON payload. Expected a JSON object at the root level."
-            )
-        if set(body.keys()).issubset({"phone", "primary_phone"}):
-            # Legacy phone-only OTP request compatibility
-            phone_val = body.get("phone") or body.get("primary_phone")
-            if not phone_val:
-                raise BadRequestError("Missing required field 'phone'.")
-            norm_phone = normalize_phone(str(phone_val))
-            if db.scalar(sa.select(User).where(User.phone == norm_phone)):
-                raise ConflictError("This mobile number is already registered. Please log in instead.")
-
-            now = datetime.now(timezone.utc)
-            recent_otp = db.scalar(
-                sa.select(OTPVerification)
-                .where(
-                    OTPVerification.phone == norm_phone,
-                    OTPVerification.purpose == "RESIDENT_REGISTRATION",
-                    OTPVerification.created_at >= now - timedelta(seconds=60),
-                )
-                .order_by(OTPVerification.created_at.desc())
-            )
-            if recent_otp:
-                time_passed = (now - recent_otp.created_at.replace(tzinfo=timezone.utc)).total_seconds()
-                retry_after = max(1, int(60 - time_passed))
-                raise TooManyRequestsError(f"Please wait {retry_after} seconds before requesting a new OTP.")
-
-            db.execute(
-                sa.update(OTPVerification)
-                .where(
-                    OTPVerification.phone == norm_phone,
-                    OTPVerification.purpose == "RESIDENT_REGISTRATION",
-                    OTPVerification.is_verified == False,
-                )
-                .values(is_verified=True)
-            )
-
-            raw_otp = str(secrets.randbelow(900000) + 100000)
-            salt = secrets.token_hex(16)
-            digest = hash_otp(salt, raw_otp)
-            expires_at = now + timedelta(minutes=10)
-
-            otp_record = OTPVerification(
-                phone=norm_phone,
-                otp_hash=digest,
-                salt=salt,
-                purpose="RESIDENT_REGISTRATION",
-                attempts=0,
-                max_attempts=3,
-                expires_at=expires_at,
-                is_verified=False,
-            )
-            db.add(otp_record)
-            db.commit()
-
-            from app.services.otp_service import get_sms_provider
-            sms_provider = get_sms_provider()
-            sms_provider.send_otp(norm_phone, raw_otp, f"Your registration code is {raw_otp}")
-
-            is_mock = getattr(sms_provider, "is_mock", False)
-            message = (
-                "Verification code generated (Demo Mode: check console log)."
-                if is_mock
-                else "Verification code sent to registered mobile number."
-            )
-            return APIResponse(
-                success=True,
-                message=message,
-                data=OTPResponse(
-                    phone=norm_phone,
-                    expires_in_seconds=600,
-                    cooldown_seconds=60,
-                ),
-            )
-
-        full_name = body.get("full_name")
-        dob_raw = body.get("date_of_birth")
-        gender = body.get("gender")
-        occupation = body.get("occupation")
-        primary_phone = body.get("primary_phone") or body.get("phone")
-        email = body.get("email")
-        emergency_contact = body.get("emergency_contact")
-        house_flat_no = body.get("house_flat_no")
-        street = body.get("street")
-        landmark = body.get("landmark") or ""
-        city = body.get("city")
-        state = body.get("state")
-        pincode = body.get("pincode")
-        prop_id_raw = body.get("property_id")
-        verification_method = body.get("verification_method")
-
-        missing_fields = []
-        if not full_name: missing_fields.append("full_name")
-        if not dob_raw: missing_fields.append("date_of_birth")
-        if not gender: missing_fields.append("gender")
-        if not occupation: missing_fields.append("occupation")
-        if not primary_phone: missing_fields.append("primary_phone")
-        if not email: missing_fields.append("email")
-        if not emergency_contact: missing_fields.append("emergency_contact")
-        if not house_flat_no: missing_fields.append("house_flat_no")
-        if not street: missing_fields.append("street")
-        if not city: missing_fields.append("city")
-        if not state: missing_fields.append("state")
-        if not pincode: missing_fields.append("pincode")
-        if not prop_id_raw: missing_fields.append("property_id")
-        if not verification_method: missing_fields.append("verification_method")
-
-        if missing_fields:
-            raise BadRequestError(f"Missing required registration fields: {', '.join(missing_fields)}.")
-
-        aadhaar_front_path = body.get("aadhaar_front_path") or body.get("aadhaar_front_file")
-        aadhaar_back_path = body.get("aadhaar_back_path") or body.get("aadhaar_back_file")
-        pan_card_path = body.get("pan_card_path") or body.get("pan_card_file")
-        passport_path = body.get("passport_path") or body.get("passport_file")
-        resident_selfie_path = body.get("resident_selfie_path") or body.get("resident_selfie_file")
-
-        files_present = {
-            "aadhaar_front_file": bool(aadhaar_front_path),
-            "aadhaar_back_file": bool(aadhaar_back_path),
-            "pan_card_file": bool(pan_card_path),
-            "passport_file": bool(passport_path),
-            "resident_selfie_file": bool(resident_selfie_path),
-        }
-        resolved_method = FileService.validate_kyc_method_and_files(str(verification_method), files_present)
-
-    # Validate date_of_birth format
     try:
-        if isinstance(dob_raw, str):
-            dob = datetime.strptime(dob_raw.strip(), "%Y-%m-%d").date()
-        elif isinstance(dob_raw, date):
-            dob = dob_raw
-        else:
-            raise ValueError()
-    except Exception:
+        dob = datetime.strptime(fields["date_of_birth"], "%Y-%m-%d").date()
+    except ValueError:
         raise BadRequestError("Invalid date_of_birth format. Expected YYYY-MM-DD.")
-
-    # Validate target property
     try:
-        prop_id = uuid.UUID(str(prop_id_raw).strip())
-    except Exception:
+        prop_id = uuid.UUID(fields["property_id"])
+    except ValueError:
         raise BadRequestError("Invalid property_id format. Expected a valid UUID.")
-
     prop = db.get(Property, prop_id)
     if not prop or not prop.is_active:
         raise NotFoundError("The specified PG property does not exist or is currently inactive.")
 
-    norm_phone = normalize_phone(str(primary_phone))
-    norm_email = str(email).strip().lower()
-
-    # Generate OTP and send strictly via email
+    norm_phone = normalize_phone(fields["primary_phone"])
+    norm_email = fields["email"].lower()
     otp_service = OTPService(db)
-    result = otp_service.request_registration_otp(
-        phone=norm_phone,
-        email=norm_email,
-        full_name=str(full_name).strip(),
-    )
+    otp_service.check_registration_allowed(norm_phone, norm_email)
 
-    # Stage registration data safely
-    reg_data = {
-        "full_name": str(full_name).strip(),
-        "date_of_birth": dob.isoformat(),
-        "gender": str(gender).strip(),
-        "occupation": str(occupation).strip(),
-        "primary_phone": norm_phone,
-        "email": norm_email,
-        "emergency_contact": str(emergency_contact).strip(),
-        "house_flat_no": str(house_flat_no).strip(),
-        "street": str(street).strip(),
-        "landmark": str(landmark).strip() if landmark else "",
-        "city": str(city).strip(),
-        "state": str(state).strip(),
-        "pincode": str(pincode).strip(),
-        "property_id": str(prop_id),
-        "verification_method": resolved_method,
-        "aadhaar_front_path": aadhaar_front_path,
-        "aadhaar_back_path": aadhaar_back_path,
-        "pan_card_path": pan_card_path,
-        "passport_path": passport_path,
-        "resident_selfie_path": resident_selfie_path,
-    }
+    # 2. Store the files, send the code, stage the sign-up. If any of it fails, the files go again.
+    keys = upload_service.store(db, uploads, upload_service.REGISTRATION)
+    try:
+        result = otp_service.request_registration_otp(phone=norm_phone, email=norm_email, full_name=fields["full_name"])
 
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
-    existing_pending = db.scalar(
-        sa.select(PendingResidentRegistration).where(PendingResidentRegistration.phone == norm_phone)
-    )
-    if existing_pending:
-        existing_pending.email = norm_email
-        existing_pending.registration_data = reg_data
-        existing_pending.expires_at = expires_at
-    else:
-        pending_record = PendingResidentRegistration(
-            phone=norm_phone,
-            email=norm_email,
-            registration_data=reg_data,
-            expires_at=expires_at,
+        reg_data = {
+            **fields,
+            "date_of_birth": dob.isoformat(),
+            "primary_phone": norm_phone,
+            "email": norm_email,
+            "property_id": str(prop_id),
+            "verification_method": resolved_method,
+            **{name.replace("_file", "_path"): keys.get(name) for name in _KYC_FILES},
+        }
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+        pending = db.scalar(
+            sa.select(PendingResidentRegistration).where(
+                PendingResidentRegistration.phone == norm_phone, PendingResidentRegistration.email == norm_email
+            ).with_for_update()
         )
-        db.add(pending_record)
-
-    db.commit()
+        replaced = [(pending.registration_data or {}).get(f) for f in upload_service.KYC_PATH_FIELDS] if pending else []
+        if not pending:
+            pending = PendingResidentRegistration(phone=norm_phone, email=norm_email)
+            db.add(pending)
+        pending.registration_data = reg_data
+        pending.expires_at = expires_at
+        db.commit()
+    except Exception:
+        db.rollback()
+        upload_service.discard(db, keys.values())
+        raise
+    upload_service.discard(db, replaced)
 
     return APIResponse(
         success=True,
@@ -684,11 +591,15 @@ def verify_resident_registration_otp(
     norm_phone = normalize_phone(payload.phone)
 
     # 1. Verify registration OTP (enforces expiry, attempt limits, constant-time hash)
-    otp_service.verify_registration_otp(norm_phone, payload.otp, consume=True)
+    verified_email = otp_service.verify_registration_email_otp(norm_phone, payload.otp, payload.email)
 
     # 2. Retrieve staged pending registration
     pending = db.scalar(
-        sa.select(PendingResidentRegistration).where(PendingResidentRegistration.phone == norm_phone)
+        sa.select(PendingResidentRegistration).where(
+            PendingResidentRegistration.phone == norm_phone,
+            PendingResidentRegistration.email == verified_email,
+            PendingResidentRegistration.expires_at >= datetime.now(timezone.utc),
+        ).with_for_update()
     )
     if not pending:
         raise BadRequestError("No pending registration found for this mobile number or registration has expired.")
@@ -701,7 +612,8 @@ def verify_resident_registration_otp(
 
     resident_role = get_or_create_system_role(db, RoleEnum.RESIDENT)
 
-    # 3. Duplicate checks
+    # 3. Duplicate checks (unapproved sign-ups that no longer hold the number give way)
+    release(db, norm_phone, verified_email)
     if db.scalar(sa.select(User).where(User.phone == norm_phone)):
         raise ConflictError("This mobile number is already registered. Please log in instead.")
     if db.scalar(sa.select(User).where(sa.func.lower(User.email) == pending.email.lower())):
@@ -723,6 +635,9 @@ def verify_resident_registration_otp(
     db.add(user)
     db.flush()
 
+    # Only files we issued and still have count as documents
+    documents = {f: reg_data.get(f) if FileService.exists(reg_data.get(f)) else None for f in upload_service.KYC_PATH_FIELDS}
+
     # 5. Create Resident profile with all registration & KYC document references
     dob = (
         datetime.strptime(reg_data["date_of_birth"], "%Y-%m-%d").date()
@@ -743,11 +658,7 @@ def verify_resident_registration_otp(
         state=reg_data.get("state"),
         pincode=reg_data.get("pincode"),
         verification_method=reg_data.get("verification_method"),
-        aadhaar_front_path=reg_data.get("aadhaar_front_path"),
-        aadhaar_back_path=reg_data.get("aadhaar_back_path"),
-        pan_card_path=reg_data.get("pan_card_path"),
-        passport_path=reg_data.get("passport_path"),
-        resident_selfie_path=reg_data.get("resident_selfie_path"),
+        **documents,
         check_in_date=date.today(),
         monthly_rent=0.0,
         security_deposit=0.0,
@@ -758,7 +669,12 @@ def verify_resident_registration_otp(
 
     # 6. Delete staged pending record
     db.delete(pending)
-    db.commit()
+    upload_service.confirm_registration(db, [k for k in documents.values() if k], user.id)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError("This mobile number or email address is already registered.")
     db.refresh(resident)
     db.refresh(user)
 
@@ -777,6 +693,7 @@ def verify_resident_registration_otp(
         resource_id=str(resident.id),
         details={
             "phone": user.phone,
+            "phone_verified": False,
             "property_name": prop.name,
             "verification_method": resident.verification_method,
             "status": "PENDING_APPROVAL",
@@ -791,7 +708,8 @@ def verify_resident_registration_otp(
     notify_home(
         db, prop.id, "NEW_SIGNUP", f"New sign-up at {prop.name}",
         f"{user.full_name} ({user.phone}) wants to join {prop.name}."
-        + (" ID photos are attached." if resident.resident_selfie_path else " They'll add ID photos after you approve."),
+        + (" ID photos are attached." if resident.resident_selfie_path else " They'll add ID photos after you approve.")
+        + " Their phone number is not verified: call it before you approve.",
         "/manage/approvals", email=True,
     )
 
@@ -899,6 +817,7 @@ def register_resident(
 
     norm_phone = normalize_phone(payload.phone)
 
+    release(db, norm_phone, None)
     if db.scalar(sa.select(User).where(User.phone == norm_phone)):
         raise ConflictError("This mobile number is already registered. Please log in instead.")
 
@@ -968,7 +887,8 @@ def register_resident(
     notify_home(
         db, prop.id, "NEW_SIGNUP", f"New sign-up at {prop.name}",
         f"{user.full_name} ({user.phone}) wants to join {prop.name}."
-        + (" ID photos are attached." if resident.resident_selfie_path else " They'll add ID photos after you approve."),
+        + (" ID photos are attached." if resident.resident_selfie_path else " They'll add ID photos after you approve.")
+        + " Their phone number is not verified: call it before you approve.",
         "/manage/approvals", email=True,
     )
 

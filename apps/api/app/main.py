@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -8,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.exceptions import PGException
-from app.core.http import RequestContextMiddleware
+from app.core.http import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.core.logging import logger, setup_logging
 from app.schemas.common import ErrorDetail, ErrorResponse
 
@@ -47,7 +48,15 @@ async def lifespan(app: FastAPI):
             if settings.is_production:
                 raise RuntimeError("System role bootstrap failed. Run `alembic upgrade head` first.") from exc
 
+    cleanup_task = None
+    if settings.DATA_BACKEND.strip().lower() != "firestore":
+        from app.tasks.cleanup_jobs import cleanup_loop
+
+        cleanup_task = asyncio.create_task(cleanup_loop())
+
     yield
+    if cleanup_task:
+        cleanup_task.cancel()
     # Shutdown lifecycle
     logger.info("Application shutdown completed.")
 
@@ -62,6 +71,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Innermost, so a 413 still carries CORS headers, a request id and a log line.
+app.add_middleware(BodySizeLimitMiddleware)
 # Explicit allow-list only. Never reflect arbitrary origins.
 app.add_middleware(
     CORSMiddleware,

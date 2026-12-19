@@ -610,8 +610,10 @@ class ResidentMobileService:
         ) or 0
         if open_count >= MAX_OPEN_COMPLAINTS:
             raise BadRequestError("You have too many open complaints. Please wait for some to be resolved first.")
+        from app.services.upload_service import claim_photo
 
         desc = payload.description.strip()
+        photo_path = claim_photo(self.db, payload.photo_path, active_resident.user_id)
         complaint = Complaint(
             property_id=active_resident.property_id,
             resident_id=active_resident.id,
@@ -620,7 +622,7 @@ class ResidentMobileService:
             description=desc,
             priority=payload.priority.upper(),
             status="PENDING",
-            photo_path=payload.photo_path,
+            photo_path=photo_path,
         )
         # Ensure legacy column 'issue' is populated for complete backward compatibility
         if hasattr(complaint, "issue"):

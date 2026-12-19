@@ -181,6 +181,11 @@ def onboard_resident(
     clean_phone = normalize_phone(payload.phone)
     clean_email = payload.email.strip().lower() if payload.email else None
 
+    # An unapproved self sign-up must not block the owner from adding the real person
+    from app.services.phone_claim_service import release
+
+    release(db, clean_phone, clean_email, by_owner=True)
+
     # Check duplicate phone
     existing_phone = db.scalar(sa.select(User).where(User.phone == clean_phone))
     if existing_phone:
@@ -1145,6 +1150,9 @@ def update_resident_details(
     phone_val = update_dict.pop("phone", None)
     if phone_val and str(phone_val).strip():
         clean_p = normalize_phone(str(phone_val))
+        from app.services.phone_claim_service import release
+
+        release(db, clean_p, None, by_owner=True, keep=resident.user_id)
         if user and db.scalar(sa.select(User.id).where(User.phone == clean_p, User.id != user.id)):
             raise ConflictError("Another account already uses this mobile number.")
         resident.phone = clean_p

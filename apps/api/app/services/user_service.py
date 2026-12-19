@@ -61,7 +61,8 @@ class UserService:
             # 7. Synchronize staged PendingResidentRegistration if present
             pending = self.db.scalar(
                 sa.select(PendingResidentRegistration).where(
-                    PendingResidentRegistration.phone == target_user.phone
+                    PendingResidentRegistration.phone == target_user.phone,
+                    PendingResidentRegistration.email == (old_email or "").strip().lower(),  # never a stranger's
                 )
             )
             if pending:

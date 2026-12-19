@@ -59,6 +59,7 @@ class ResidentRegistrationForm(BaseModel):
 
 class ResidentRegistrationVerifyRequest(BaseModel):
     phone: str = Field(..., description="Indian 10-digit mobile number")
+    email: Optional[str] = Field(None, max_length=255, description="Email the code was sent to (recommended)")
     otp: str = Field(..., min_length=6, max_length=6, description="6-digit verification code")
 
 
@@ -100,6 +101,8 @@ class PendingResidentApprovalItem(BaseModel):
     user_id: uuid.UUID
     full_name: str
     phone: str
+    # Sign-up proves the email only (no SMS gateway): call the number before approving.
+    phone_verified: bool = False
     email: Optional[str] = None
     property_id: uuid.UUID
     property_name: str

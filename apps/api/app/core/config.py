@@ -35,6 +35,14 @@ _DEV_CORS = [
 ]
 
 
+# SHA-256 of owner-registration keys that were published in this repository (an old code default and
+# the .env.example placeholder). Anyone who can read the repo knows them, so production refuses them.
+_PUBLISHED_OWNER_KEY_HASHES = {
+    "4a9cf98caf4de59247a8cad40229adaf500b9ef1aaedca7cad460b002fef649f",
+    hashlib.sha256(b"DEV-OWNER-KEY").hexdigest(),
+}
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Smart Group PGs Management System API"
     VERSION: str = "2.0.0"
@@ -139,6 +147,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_MAX_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
+    # Sign-up code emails: per inbox, and for everyone together (protects the mail provider's quota).
+    SIGNUP_EMAILS_PER_INBOX_HOURLY: int = 5
+    SIGNUP_EMAILS_PER_INBOX_DAILY: int = 10
+    SIGNUP_EMAILS_HOURLY: int = 60
+    SIGNUP_EMAILS_DAILY: int = 200
 
     # ---- Business rules ----------------------------------------------------
     DEPOSIT_REFUND_PERCENT: int = 50
@@ -249,6 +262,12 @@ class Settings(BaseSettings):
             problems.append("MEAL_DEMO_OPEN must be false in production")
         if not (self.ADMIN_REGISTRATION_SUPER_KEY or self.ADMIN_REGISTRATION_SUPER_KEY_HASH):
             problems.append("ADMIN_REGISTRATION_SUPER_KEY or its hash must be set")
+        configured_hashes = {
+            hashlib.sha256(self.ADMIN_REGISTRATION_SUPER_KEY.strip().upper().encode("utf-8")).hexdigest(),
+            self.ADMIN_REGISTRATION_SUPER_KEY_HASH.strip().lower(),
+        }
+        if configured_hashes & _PUBLISHED_OWNER_KEY_HASHES:
+            problems.append("ADMIN_REGISTRATION_SUPER_KEY is a value published in the source repository; generate a new random one")
         if problems:
             raise ValueError("Refusing to start with insecure production configuration: " + "; ".join(problems))
         return self

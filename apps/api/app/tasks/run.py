@@ -3,6 +3,7 @@
     python -m app.tasks.run monthly-invoices [YYYY-MM]
     python -m app.tasks.run reminders
     python -m app.tasks.run kyc-deadlines
+    python -m app.tasks.run cleanup-uploads   (the API also runs this itself every 15 minutes)
 """
 import sys
 
@@ -30,6 +31,10 @@ def main(argv: list) -> int:
             print(run_daily(db))
         finally:
             db.close()
+    elif job == "cleanup-uploads":
+        from app.tasks.cleanup_jobs import cleanup_uploads_job
+
+        print(cleanup_uploads_job())
     else:
         print(f"Unknown job '{job}'.\n{__doc__}")
         return 2
