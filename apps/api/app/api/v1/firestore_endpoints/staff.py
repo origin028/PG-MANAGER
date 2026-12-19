@@ -13,6 +13,12 @@ router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
+def _check_property(property_id: Optional[str], current_user: FSUser) -> None:
+    prop = repo.get_property(property_id) if property_id else None
+    if property_id and (not prop or prop.get("company_id") != current_user.company_id):
+        raise NotFoundError("Property not found.")
+
+
 class StaffCreateRequest(BaseModel):
     name: str = Field(min_length=2)
     role: str = "HOUSEKEEPING"
@@ -46,6 +52,7 @@ def list_staff(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_staff(payload: StaffCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    _check_property(payload.property_id, current_user)
     s = repo.create_staff(
         company_id=current_user.company_id, property_id=payload.property_id, name=payload.name,
         role=payload.role, phone=payload.phone, salary=payload.salary, joining_date=payload.joining_date,
@@ -56,6 +63,7 @@ def create_staff(payload: StaffCreateRequest, current_user: FSUser = Depends(req
 @router.patch("/{staff_id}", status_code=status.HTTP_200_OK)
 def update_staff(staff_id: str, payload: StaffUpdateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_staff(staff_id, current_user)
+    _check_property(payload.property_id, current_user)
     s = repo.update_staff(staff_id, payload.model_dump(exclude_none=True))
     return APIResponse(success=True, message="Staff updated.", data=s)
 

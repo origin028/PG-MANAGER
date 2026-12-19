@@ -1,7 +1,7 @@
 """stored upload ledger; staged registrations keyed by phone and email
 
 Revision ID: 0009_b
-Revises: 0008
+Revises: 0009_a
 Create Date: 2026-12-19 12:00:00
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision: str = '0009_b'
-down_revision: Union[str, Sequence[str], None] = '0008'
+down_revision: Union[str, Sequence[str], None] = '0009_a'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

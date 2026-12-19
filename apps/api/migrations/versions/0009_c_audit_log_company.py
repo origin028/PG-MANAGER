@@ -1,7 +1,7 @@
 """fill in the missing company on old audit rows
 
 Revision ID: 0009_c
-Revises: 0008
+Revises: 0009_b
 Create Date: 2026-12-19 10:00:00
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 
 revision: str = '0009_c'
-down_revision: Union[str, Sequence[str], None] = '0008'
+down_revision: Union[str, Sequence[str], None] = '0009_b'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

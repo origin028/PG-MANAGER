@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
 from app.firestore_db import ops, repo
@@ -17,6 +18,7 @@ from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
 
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
+ID_PATTERN = r"^[A-Za-z0-9-]{1,64}$"  # `after` cursors: the last id of the page before
 invoices_router = APIRouter()
 leads_router = APIRouter()
 public_router = APIRouter()
@@ -38,7 +40,7 @@ class BillCreate(BaseModel):
     property_id: str
     resident_id: str
     invoice_type: str = "RENT"
-    amount: float = Field(gt=0)
+    amount: float = Field(gt=0, allow_inf_nan=False)
     due_date: date
     billing_month: Optional[str] = None
     notes: Optional[str] = None
@@ -100,8 +102,9 @@ def register_device_token(payload: DeviceTokenIn, current_user: FSUser = Depends
 
 
 def list_notifications(unread_only: bool = Query(False), limit: int = Query(50, ge=1, le=100),
+                       after: Optional[str] = Query(None, pattern=ID_PATTERN),
                        current_user: FSUser = Depends(get_current_fs_user)):
-    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only)
+    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only, after)
     return APIResponse(success=True, message=f"{len(items)} notifications.", data=items)
 
 
@@ -116,7 +119,7 @@ def read_all(current_user: FSUser = Depends(get_current_fs_user)):
 
 
 def read_one(notification_id: str, current_user: FSUser = Depends(get_current_fs_user)):
-    if not ops.mark_read(notification_id, current_user.company_id):
+    if not ops.mark_read(notification_id, current_user.company_id, current_user.id, _is_owner(current_user)):
         raise NotFoundError("Notification not found.")
     return APIResponse(success=True, message="Marked as read.", data={"id": notification_id})
 
@@ -142,21 +145,21 @@ class LeadIn(BaseModel):
     property_id: str
     name: str = Field(min_length=1, max_length=150)
     phone: str = Field(min_length=5, max_length=30)
-    email: Optional[str] = None
-    source: Optional[str] = "WALK_IN"
-    requirement: Optional[str] = None
-    notes: Optional[str] = None
+    email: Optional[str] = Field(default=None, max_length=255)
+    source: Optional[str] = Field(default="WALK_IN", max_length=50)
+    requirement: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class LeadPatch(BaseModel):
-    name: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    status: Optional[str] = None
-    requirement: Optional[str] = None
-    notes: Optional[str] = None
-    visit_date: Optional[str] = None
-    follow_up_date: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    phone: Optional[str] = Field(default=None, min_length=5, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=255)
+    status: Optional[str] = Field(default=None, max_length=30)
+    requirement: Optional[str] = Field(default=None, max_length=1000)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+    visit_date: Optional[str] = Field(default=None, max_length=40)
+    follow_up_date: Optional[str] = Field(default=None, max_length=40)
 
 
 class LeadConvertIn(BaseModel):
@@ -174,8 +177,10 @@ def _own_lead(lead_id: str, current_user: FSUser) -> dict:
 
 
 @leads_router.get("", status_code=status.HTTP_200_OK)
-def list_leads(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    items = [x for x in ops.list_leads(current_user.company_id) if not property_id or x["property_id"] == property_id]
+def list_leads(property_id: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500),
+               after: Optional[str] = Query(None, pattern=ID_PATTERN), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Newest first. For older ones, pass the last id received as `after`."""
+    items = ops.list_leads(current_user.company_id, property_id, limit, after)
     return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
 
 
@@ -221,6 +226,7 @@ def convert_lead(lead_id: str, payload: LeadConvertIn, current_user: FSUser = De
         bed = repo.get_bed(payload.bed_id)
         if not bed or bed.get("property_id") != prop["id"] or bed.get("status") != "AVAILABLE":
             raise BadRequestError("That bed is no longer free. Pick another.")
+        payload.room_id = bed["room_id"]
     doc = repo.onboard_resident(
         company_id=current_user.company_id, property_id=prop["id"], property_name=prop.get("name", ""),
         full_name=lead["name"], phone=re.sub(r"\D", "", lead["phone"])[-10:], email=lead.get("email"),
@@ -255,6 +261,11 @@ class EnquiryIn(BaseModel):
             raise ValueError("Enter a valid 10-digit mobile number.")
         return digits
 
+    @field_validator("name", "message")
+    @classmethod
+    def strip(cls, v: Optional[str]) -> Optional[str]:
+        return v.strip() if v else v
+
 
 @public_router.post("/enquiries", status_code=status.HTTP_201_CREATED,
                     dependencies=[Depends(rate_limit("public-enquiry", 5, 3600))])
@@ -264,12 +275,12 @@ def create_enquiry(payload: EnquiryIn):
     prop = repo.get_property(payload.property_id)
     if not prop or prop.get("is_active") is False:
         raise NotFoundError("Home not found.")
-    ops.create_lead(company_id=prop["company_id"], property_id=prop["id"], property_name=prop.get("name"),
-                    name=payload.name.strip(), phone=payload.phone, source="WEBSITE",
-                    requirement=(payload.message or "").strip() or None)
-    ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name.strip()}",
-                      body=f"{payload.name.strip()} ({payload.phone}) wants to visit {prop.get('name')}.",
-                      kind="LEAD", link="/manage/leads")
+    if ops.claim_enquiry(prop["id"], payload.phone):  # the same person asking again today is already in Leads
+        ops.create_lead(company_id=prop["company_id"], property_id=prop["id"], property_name=prop.get("name"),
+                        name=payload.name, phone=payload.phone, source="WEBSITE", requirement=payload.message or None)
+        ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name}",
+                          body=f"{payload.name} ({payload.phone}) wants to visit {prop.get('name')}.",
+                          kind="LEAD", link="/manage/leads", dedupe_key=f"LEAD:{prop['id']}")
     return APIResponse(success=True, message="Thanks. We will call you shortly.", data=None)
 
 
@@ -313,7 +324,7 @@ def _csv(rows: list[list], filename: str) -> Response:
     import io
 
     out = io.StringIO()
-    csv.writer(out).writerows(rows)
+    csv.writer(out).writerows([csv_safe(cell) for cell in row] for row in rows)
     return Response(content=out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
@@ -323,7 +334,7 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
     rows = [["Payment Number", "Property", "Resident Name", "Room", "Amount (INR)", "Payment Mode", "Status",
              "Month", "Paid Date", "Receipt Number", "Reference"]]
     for prop in props:
-        for p in repo.list_payments(prop["id"], limit=5000):
+        for p in repo.list_payments(prop["id"]):
             ok = p.get("status") == "SUCCESS"
             rows.append([p["id"][:8].upper(), prop.get("name", ""), p.get("resident_name") or "", p.get("room_number") or "",
                          f"{float(p['amount']):.2f}", p.get("method") or "", p.get("status") or "", p.get("billing_month") or "",
@@ -334,8 +345,8 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
 
 def export_occupancy(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = _own_property(property_id, current_user)
-    by_bed = {r["bed_id"]: r for r in repo.list_residents(property_id, limit=2000)
-              if r.get("bed_id") and r.get("status") in ops.LIVE_STATUSES}
+    by_bed = {r["bed_id"]: r for r in repo.residents_for_report(property_id, ops.LIVE_STATUSES)
+              if r.get("bed_id")}
     rows = [["Property", "Room Number", "Bed Number", "Bed Status", "Resident Name", "Resident Phone", "Check-in Date"]]
     beds = sorted(repo.list_beds_by_property(property_id), key=lambda b: (str(b.get("room_number")), str(b.get("bed_number"))))
     for b in beds:

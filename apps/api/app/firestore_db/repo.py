@@ -10,11 +10,19 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Optional
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
-from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
+from app.core.exceptions import (
+    BadRequestError,
+    BedCapacityExceededError,
+    ConflictError,
+    NotFoundError,
+    TooManyRequestsError,
+)
 from app.core.security import get_password_hash, verify_password
 from app.firestore_db.client import db
+from app.firestore_db.fsutil import newest, newest_first_id, run_transaction, stream_all
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -643,19 +651,52 @@ def delete_bed(bed_id: str) -> None:
     db().collection("beds").document(bed_id).delete()
 
 
+def _bed_limit(company: dict) -> int:
+    return int(company.get("bed_limit") or 250)
+
+
+def _provisioned_beds(company_id: str, txn=None) -> int:
+    """Every bed set up in any of the company's homes, occupied or not. A count query, so it costs about one read per home."""
+    homes = db().collection("properties").where("company_id", "==", company_id).stream(transaction=txn)
+    return sum(int(db().collection("beds").where("property_id", "==", h.id).where("is_active", "==", True)
+                   .count().get(transaction=txn)[0][0].value) for h in homes)
+
+
+def provision_beds(company_id: str, room: dict, count: int, monthly_rent: float, *, new_room: bool = False) -> list[dict]:
+    """Adds `count` beds to a room (creating the room too, if new) unless that takes the company over its
+    bed limit. The company document is the lock: two requests cannot both take the last free places."""
+    company_ref = db().collection("companies").document(company_id)
+    room_ref = db().collection("rooms").document(room["id"])
+
+    def body(txn):
+        limit = _bed_limit(company_ref.get(transaction=txn).to_dict() or {})
+        here = db().collection("beds").where("room_id", "==", room["id"]).where("is_active", "==", True)
+        start = 0 if new_room else len(list(here.stream(transaction=txn)))
+        if count and _provisioned_beds(company_id, txn) + count > limit:
+            raise BedCapacityExceededError(f"Your organization has reached its maximum bed capacity of {limit}. Please contact Origin for assistance.")
+        if new_room:
+            txn.set(room_ref, {k: v for k, v in room.items() if k != "id"})
+        beds = []
+        for i in range(start, start + count):
+            bed = {"property_id": room["property_id"], "room_id": room["id"], "room_number": room["room_number"],
+                   "bed_number": chr(65 + i) if i < 8 else str(i + 1), "monthly_rent": monthly_rent, "status": "AVAILABLE", "is_active": True}
+            ref = db().collection("beds").document(new_id())
+            txn.set(ref, bed)
+            beds.append({**bed, "id": ref.id})
+        if count:
+            txn.update(company_ref, {"beds_changed_at": now_iso()})
+        return beds
+
+    return run_transaction(body)
+
+
 def company_bed_capacity(company_id: str) -> dict:
     company = db().collection("companies").document(company_id).get().to_dict() or {}
-    total_capacity = int(company.get("bed_limit") or 250)
-    props = list_properties(company_id)
-    used = 0
-    for p in props:
-        used += sum(1 for b in list_beds_by_property(p["id"]) if b.get("status") != "AVAILABLE")
-    remaining = max(total_capacity - used, 0)
-    pct = round((used / total_capacity) * 100, 1) if total_capacity else 0.0
+    total, used = _bed_limit(company), _provisioned_beds(company_id)
     return {
-        "total_capacity": total_capacity, "used_beds": used, "remaining_beds": remaining,
-        "usage_percentage": pct, "is_warning_threshold": pct >= 90, "is_capacity_reached": used >= total_capacity,
-        "company_id": company_id, "company_name": company.get("name"),
+        "total_capacity": total, "used_beds": used, "remaining_beds": max(total - used, 0),
+        "usage_percentage": round(used / total * 100, 1), "is_warning_threshold": used >= int(0.9 * total),
+        "is_capacity_reached": used >= total, "company_id": company_id, "company_name": company.get("name"),
     }
 
 
@@ -1093,27 +1134,53 @@ def update_resident(resident_id: str, patch: dict) -> dict:
 # payments
 # ---------------------------------------------------------------------------
 
-def create_payment(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
-                    room_number: Optional[str], amount: float, method: str = "UPI",
-                    status: str = "PENDING_VERIFICATION", billing_month: Optional[str] = None) -> dict:
-    pid = new_id()
-    doc = {
+def payment_doc(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
+                room_number: Optional[str], amount: float, method: str = "UPI",
+                status: str = "PENDING_VERIFICATION", billing_month: Optional[str] = None, **extra) -> dict:
+    """The stored shape of a payment, for callers that write it inside their own transaction."""
+    return {
         "company_id": company_id, "property_id": property_id, "resident_id": resident_id,
         "resident_name": resident_name, "room_number": room_number, "amount": float(amount),
         "method": method, "status": status, "billing_month": billing_month or datetime.now(timezone.utc).strftime("%Y-%m"),
-        "bank_reference": None, "notes": None, "created_at": now_iso(), "paid_at": None,
+        "bank_reference": None, "notes": None, "created_at": now_iso(), "paid_at": None, **extra,
     }
+
+
+def create_payment(**fields) -> dict:
+    pid = new_id()
+    doc = payment_doc(**fields)
     db().collection("payments").document(pid).set(doc)
     doc["id"] = pid
     return doc
 
 
-def list_payments(property_id: str, status: Optional[str] = None, limit: int = 100) -> list[dict]:
-    q = db().collection("payments").where("property_id", "==", property_id)
-    if status:
-        q = q.where("status", "==", status)
-    items = [_with_id(d) for d in q.limit(limit).stream()]
-    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)
+def _payments(**equals) -> list[dict]:
+    """Every payment matching the given fields (equality only, so no composite index is needed)."""
+    q = db().collection("payments")
+    for field, value in equals.items():
+        q = q.where(field, "==", value)
+    return [_with_id(d) for d in stream_all(q)]
+
+
+def list_payments(property_id: str, status: Optional[str] = None, limit: Optional[int] = None) -> list[dict]:
+    """Newest first. `limit` trims after sorting, so it always keeps the newest payments."""
+    items = _payments(property_id=property_id, **({"status": status} if status else {}))
+    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)[:limit]
+
+
+def list_payments_for_month(property_id: str, billing_month: str) -> list[dict]:
+    return _payments(property_id=property_id, billing_month=billing_month)
+
+
+def list_rent_payments(resident_id: str, billing_month: str) -> list[dict]:
+    return _payments(resident_id=resident_id, billing_month=billing_month)
+
+
+def list_payments_paid_since(company_id: str, since: str) -> list[dict]:
+    """The company's payments settled on or after an ISO date. Filters on paid_at alone because adding
+    company_id to the query would need a composite index; other companies' rows are dropped here."""
+    q = db().collection("payments").where("paid_at", ">=", since)
+    return [p for p in map(_with_id, q.stream()) if p.get("company_id") == company_id and p.get("status") == "SUCCESS"]
 
 
 def get_payment(payment_id: str) -> Optional[dict]:
@@ -1122,64 +1189,65 @@ def get_payment(payment_id: str) -> Optional[dict]:
 
 
 def list_payments_for_resident(resident_id: str) -> list[dict]:
-    q = db().collection("payments").where("resident_id", "==", resident_id)
-    items = [_with_id(d) for d in q.stream()]
-    return sorted(items, key=lambda p: p.get("created_at") or "", reverse=True)
+    return sorted(_payments(resident_id=resident_id), key=lambda p: p.get("created_at") or "", reverse=True)
 
 
 def list_payments_by_company(company_id: str, status: Optional[str] = None) -> list[dict]:
-    q = db().collection("payments").where("company_id", "==", company_id)
-    if status:
-        q = q.where("status", "==", status)
-    return [_with_id(d) for d in q.stream()]
+    return _payments(company_id=company_id, **({"status": status} if status else {}))
 
 
 def update_payment(payment_id: str, patch: dict) -> dict:
+    """For details only. Status changes go through the transactions in ops.py."""
     ref = db().collection("payments").document(payment_id)
     ref.update(patch)
     return {"id": payment_id, **ref.get().to_dict()}
 
 
-def admin_settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> dict:
-    patch = {"status": "SUCCESS", "bank_reference": bank_reference, "notes": notes, "paid_at": now_iso()}
-    db().collection("payments").document(payment_id).update(patch)
-    return get_payment(payment_id) or {}
-
-
 def record_manual_payment(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
                            room_number: Optional[str], amount: float, notes: Optional[str] = None) -> dict:
     """Owner records a payment directly as settled (cash/bank transfer collected in person)."""
-    doc = create_payment(company_id=company_id, property_id=property_id, resident_id=resident_id,
+    return create_payment(company_id=company_id, property_id=property_id, resident_id=resident_id,
                           resident_name=resident_name, room_number=room_number, amount=amount,
-                          method="MANUAL", status="SUCCESS")
-    db().collection("payments").document(doc["id"]).update({"notes": notes, "paid_at": now_iso()})
-    doc["notes"], doc["paid_at"] = notes, now_iso()
-    return doc
+                          method="MANUAL", status="SUCCESS", notes=notes, paid_at=now_iso())
 
 
 # ---------------------------------------------------------------------------
 # reports
 # ---------------------------------------------------------------------------
 
+def residents_for_report(property_id: str, statuses: Optional[tuple] = None) -> list[dict]:
+    """Every resident of a home, optionally only those in the given statuses. Never truncated."""
+    q = db().collection("residents").where("property_id", "==", property_id)
+    queries = [q.where("status", "==", s) for s in statuses] if statuses else [q]
+    return [_with_id(d) for one in queries for d in stream_all(one)]
+
+
+OPEN_COMPLAINTS = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
+
+
 def homes_overview(company_id: str) -> dict:
-    """One Firestore read per collection (not per-row): counts are done in Python over the small
-    per-property document sets a single PG actually has, so this stays well inside the free tier."""
+    """The owner's home screen: opened often, so it reads only this month's settled payments and what is
+    open right now, not whole collections. Each of those reads is complete."""
     props = list_properties(company_id)
     month_start = datetime.now(timezone.utc).strftime("%Y-%m")
     open_by_property: dict[str, int] = {}
-    for c in list_complaints(company_id):
-        if c.get("status") in ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS"):
-            open_by_property[c.get("property_id")] = open_by_property.get(c.get("property_id"), 0) + 1
+    for st in OPEN_COMPLAINTS:
+        for c in stream_all(db().collection("complaints").where("company_id", "==", company_id).where("status", "==", st)):
+            pid = (c.to_dict() or {}).get("property_id")
+            open_by_property[pid] = open_by_property.get(pid, 0) + 1
+    collected_by_property: dict[str, float] = {}
+    for pay in list_payments_paid_since(company_id, month_start):
+        collected_by_property[pay.get("property_id")] = collected_by_property.get(pay.get("property_id"), 0) + pay["amount"]
     homes = []
     for p in props:
-        residents = list_residents(p["id"])
+        residents = residents_for_report(p["id"], ("ACTIVE", "NOTICE_PERIOD", "PENDING_APPROVAL"))
         active = [r for r in residents if r.get("status") in ("ACTIVE", "NOTICE_PERIOD")]
         pending = [r for r in residents if r.get("status") == "PENDING_APPROVAL"]
         beds = [_with_id(d) for d in db().collection("beds").where("property_id", "==", p["id"]).stream()]
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
-        payments = list_payments(p["id"])
-        collected = sum(pay["amount"] for pay in payments if pay.get("status") == "SUCCESS" and (pay.get("paid_at") or "") >= month_start)
-        pending_amt = sum(pay["amount"] for pay in payments if pay.get("status") == "PENDING_VERIFICATION")
+        waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
+        collected = collected_by_property.get(p["id"], 0)
+        pending_amt = sum(pay["amount"] for pay in waiting)
         room_ids = {b["room_id"] for b in beds}
         rooms_in_use = {b["room_id"] for b in occupied_beds}
         homes.append({
@@ -1190,7 +1258,7 @@ def homes_overview(company_id: str) -> dict:
             "residents": len(active), "on_notice": len([r for r in active if r.get("status") == "NOTICE_PERIOD"]),
             "collected_this_month": collected, "rent_due": pending_amt,
             "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending), "kyc_to_verify": 0, "access_paused": 0,
-            "upi_to_confirm": len([pay for pay in payments if pay.get("status") == "PENDING_VERIFICATION"]),
+            "upi_to_confirm": len(waiting),
         })
     total = lambda k: sum((h[k] or 0) for h in homes)  # noqa: E731
     t_beds, t_occ = total("beds"), total("occupied_beds")
@@ -1230,60 +1298,63 @@ def create_kitchen_staff(*, company_id: str, full_name: str, username: str, phon
     sid = new_id()
     doc = {"company_id": company_id, "name": full_name.strip(), "username": username.strip().lower(),
            "phone": phone.strip(), "password_hash": get_password_hash(password), "is_active": True}
-    db().collection("kitchen_staff").document(sid).set(doc)
-    db().collection("login_index").document(doc["username"]).set({"kitchen_staff_id": sid})
-    doc["id"] = sid
-    return doc
+    login = db().collection("login_index").document(doc["username"])
+
+    def body(txn):
+        if login.get(transaction=txn).exists:  # never take over the sign-in name of another account
+            raise ConflictError("That username is already in use.")
+        txn.set(login, {"kitchen_staff_id": sid})
+        txn.set(db().collection("kitchen_staff").document(sid), doc)
+
+    run_transaction(body)
+    return {**doc, "id": sid}
 
 
-def update_kitchen_staff(staff_id: str, patch: dict) -> dict:
-    if "password" in patch and patch["password"]:
-        patch = {**patch, "password_hash": get_password_hash(patch.pop("password"))}
-    patch = {k: v for k, v in patch.items() if v is not None}
-    db().collection("kitchen_staff").document(staff_id).update(patch)
+def get_kitchen_staff(staff_id: str) -> Optional[dict]:
     snap = db().collection("kitchen_staff").document(staff_id).get()
-    return _with_id(snap)
+    return _with_id(snap) if snap.exists else None
 
 
-def _meal_day_ref(property_id: str, day: str):
+def update_kitchen_staff(staff_id: str, *, is_active: Optional[bool] = None, password: Optional[str] = None) -> dict:
+    from google.cloud.firestore import DELETE_FIELD
+
+    patch: dict = {"password": DELETE_FIELD}  # resets used to leave the plain password here; remove any that remain
+    if is_active is not None:
+        patch["is_active"] = is_active
+    if password:
+        patch["password_hash"] = get_password_hash(password)
+    db().collection("kitchen_staff").document(staff_id).update(patch)
+    return get_kitchen_staff(staff_id)
+
+
+def meal_day_ref(property_id: str, day: str):
     return db().collection("meal_days").document(f"{property_id}_{day}")
 
 
-def record_scan(property_id: str, resident_id: str, resident_name: str, room: Optional[str], meal: str) -> dict:
-    day = datetime.now(timezone.utc).date().isoformat()
-    ref = _meal_day_ref(property_id, day)
-    snap = ref.get()
-    data = snap.to_dict() if snap.exists else {"served": {"BREAKFAST": 0, "LUNCH": 0, "DINNER": 0}, "recent": []}
-    data["served"][meal] = data["served"].get(meal, 0) + 1
-    entry = {"name": resident_name, "room": room, "meal": meal, "served_at": now_iso()}
-    data["recent"] = [entry] + (data.get("recent") or [])[:19]
-    ref.set(data)
-    return entry
-
-
-def today_kitchen(property_id: str) -> dict:
-    day = datetime.now(timezone.utc).date().isoformat()
-    snap = _meal_day_ref(property_id, day).get()
-    return snap.to_dict() if snap.exists else {"served": {"BREAKFAST": 0, "LUNCH": 0, "DINNER": 0}, "recent": []}
+def empty_meal_day() -> dict:
+    return {"served": {"BREAKFAST": 0, "LUNCH": 0, "DINNER": 0}, "recent": []}
 
 
 def seed_recent_scans(property_id: str, entries: list[dict]) -> None:
     """Demo convenience: pre-populate today's feed so the kitchen screen has something to show."""
-    day = datetime.now(timezone.utc).date().isoformat()
-    served = {"BREAKFAST": 0, "LUNCH": 0, "DINNER": 0}
+    day = datetime.now(ZoneInfo(settings.PG_TIMEZONE)).date().isoformat()
+    served = empty_meal_day()["served"]
     for e in entries:
         served[e["meal"]] = served.get(e["meal"], 0) + 1
-    _meal_day_ref(property_id, day).set({"served": served, "recent": entries})
+    meal_day_ref(property_id, day).set({"served": served, "recent": entries})
 
 
 # ---------------------------------------------------------------------------
 # complaints
 # ---------------------------------------------------------------------------
 
+MAX_OPEN_COMPLAINTS = 10  # per resident; the owner resolving one makes room for the next
+
+
 def create_complaint(*, company_id: str, property_id: str, resident_id: str, resident_name: str,
                       room_number: str, category: str, title: str, description: str,
                       priority: str = "MEDIUM", photo_path: Optional[str] = None) -> dict:
-    cid = new_id()
+    cid = newest_first_id()
     doc = {
         "company_id": company_id, "property_id": property_id, "resident_id": resident_id,
         "resident_name": resident_name, "room_number": room_number, "category": category,
@@ -1291,16 +1362,23 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         "assigned_staff_id": None, "assigned_staff_name": None, "resolution_notes": None,
         "photo_path": photo_path, "created_at": now_iso(),
     }
-    db().collection("complaints").document(cid).set(doc)
-    doc["id"] = cid
-    return doc
+    lock = db().collection("resident_limits").document(resident_id)  # written each time, so overlapping sends are counted
+
+    def body(txn):
+        lock.get(transaction=txn)
+        mine = db().collection("complaints").where("resident_id", "==", resident_id)
+        waiting = sum(1 for st in OPEN_COMPLAINTS for _ in mine.where("status", "==", st).limit(MAX_OPEN_COMPLAINTS).stream(transaction=txn))
+        if waiting >= MAX_OPEN_COMPLAINTS:
+            raise TooManyRequestsError(f"You already have {waiting} open complaints. Your PG needs to resolve some before you can add more.")
+        txn.set(lock, {"updated_at": now_iso()}, merge=True)
+        txn.set(db().collection("complaints").document(cid), doc)
+
+    run_transaction(body)
+    return {**doc, "id": cid}
 
 
-def list_complaints(company_id: str) -> list[dict]:
-    q = db().collection("complaints").where("company_id", "==", company_id)
-    out = [_with_id(d) for d in q.stream()]
-    out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
-    return out
+def list_complaints(company_id: str, limit: int = 100, after: Optional[str] = None) -> list[dict]:
+    return newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)
 
 
 def list_complaints_for_resident(resident_id: str) -> list[dict]:
