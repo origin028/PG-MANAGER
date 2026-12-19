@@ -1,7 +1,12 @@
 import uuid
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated, Optional
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.schemas.common import Rupees
+
+BedNumber = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=50)]
+BedStatus = Annotated[str, StringConstraints(to_upper=True, pattern=r"(?i)^(AVAILABLE|OCCUPIED|RESERVED|MAINTENANCE)$")]
 
 
 class BedBase(BaseModel):
@@ -14,24 +19,24 @@ class BedBase(BaseModel):
 class BedCreate(BaseModel):
     property_id: Optional[uuid.UUID] = None
     room_id: uuid.UUID
-    bed_number: str = Field(..., min_length=1, max_length=50)
-    status: str = "AVAILABLE"
-    monthly_rent: Optional[float] = 0.00
+    bed_number: BedNumber
+    status: BedStatus = "AVAILABLE"
+    monthly_rent: Optional[Rupees] = None  # empty means the room's rent
     is_active: bool = True
 
 
 class BedBulkCreate(BaseModel):
     room_id: uuid.UUID
-    bed_numbers: list[str] = Field(..., min_length=1)
-    status: str = "AVAILABLE"
-    monthly_rent: Optional[float] = 0.00
+    bed_numbers: list[BedNumber] = Field(..., min_length=1)
+    status: BedStatus = "AVAILABLE"
+    monthly_rent: Optional[Rupees] = None  # empty means the room's rent
     is_active: bool = True
 
 
 class BedUpdate(BaseModel):
-    bed_number: Optional[str] = None
-    status: Optional[str] = None
-    monthly_rent: Optional[float] = None
+    bed_number: Optional[BedNumber] = None
+    status: Optional[BedStatus] = None
+    monthly_rent: Optional[Rupees] = None
     is_active: Optional[bool] = None
 
 

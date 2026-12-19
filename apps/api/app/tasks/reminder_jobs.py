@@ -5,6 +5,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.logging import logger
 from app.db.session import SessionLocal
 from app.integrations.email import get_email_provider
@@ -14,7 +15,7 @@ from app.models.resident import Resident
 
 def run_payment_reminders(db: Session, today: Optional[date] = None, upcoming_days: int = 3) -> dict:
     """Marks past-due invoices OVERDUE, then emails residents with overdue or soon-due invoices."""
-    today = today or date.today()
+    today = today or clock.today()
     overdue_rows = db.execute(
         sa.update(Invoice)
         .where(Invoice.status.in_(("PENDING", "PARTIALLY_PAID")), Invoice.due_date < today, Invoice.paid_amount < Invoice.amount)

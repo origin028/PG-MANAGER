@@ -11,7 +11,7 @@ from app.dependencies import accessible_property_ids, get_current_user, get_db, 
 from app.models.expense import Expense
 from app.models.property import Property
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.expense import ExpenseCreate, ExpenseListResponse, ExpenseRead, ExpenseUpdate
 from app.services.audit_service import describe_changes, record_audit_log
 
@@ -195,7 +195,7 @@ def update_expense(
     if expense.property_id:
         verify_property_access(expense.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Expense)
     if not update_data:
         read_data = ExpenseRead(
             id=expense.id,

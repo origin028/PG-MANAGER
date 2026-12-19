@@ -7,9 +7,9 @@ import sqlalchemy as sa
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.dependencies import assigned_property_ids, get_current_user, get_db, require_roles, verify_property_access
 from app.models.property import Property
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.user import User, UserPropertyAccess
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.property import (
     PropertyAccessAssignRequest,
     PropertyCreate,
@@ -26,7 +26,7 @@ def _ensure_no_active_residents(prop: Property, db: Session) -> None:
     active_residents = db.scalar(
         sa.select(sa.func.count(Resident.id)).where(
             Resident.property_id == prop.id,
-            Resident.status == "ACTIVE",
+            Resident.status.in_(LIVING_STATUSES),
         )
     )
     if active_residents:
@@ -153,7 +153,7 @@ def update_property(
     if not prop:
         raise NotFoundError(f"Property with ID '{property_id}' not found.")
 
-    update_dict = payload.model_dump(exclude_unset=True)
+    update_dict = sent_changes(payload, Property)
     if "code" in update_dict and update_dict["code"]:
         new_code = update_dict["code"].strip().upper()
         if new_code != prop.code:

@@ -3,6 +3,8 @@ from datetime import date, datetime
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import Rupees
+
 
 class InvoiceBase(BaseModel):
     billing_month: str
@@ -13,6 +15,9 @@ class InvoiceBase(BaseModel):
 
 
 class InvoiceCreate(InvoiceBase):
+    billing_month: str = Field(..., pattern=r"^20\d{2}-(0[1-9]|1[0-2])$", description="YYYY-MM")
+    invoice_type: str = Field("RENT", max_length=50)
+    amount: Rupees = Field(..., gt=0, description="Invoice amount in INR (must be greater than 0)")
     property_id: uuid.UUID
     resident_id: uuid.UUID
 

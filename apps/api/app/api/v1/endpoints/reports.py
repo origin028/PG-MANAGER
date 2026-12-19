@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from app.core.clock import day_end, day_start, local, today
 from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.dependencies import accessible_property_ids, get_db, require_roles, verify_property_access
@@ -18,7 +19,7 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.property import Property
 from app.models.receipt import Receipt
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -88,7 +89,7 @@ def get_dashboard_summary(
         res_query = res_query.where(Resident.property_id.in_(sa.select(Property.id).where(*prop_filter)))
     total_residents = db.scalar(res_query) or 0
 
-    active_res_query = res_query.where(Resident.status == "ACTIVE")
+    active_res_query = res_query.where(Resident.status.in_(LIVING_STATUSES))
     active_residents = db.scalar(active_res_query) or 0
 
     # Financials
@@ -181,9 +182,9 @@ def get_financial_report(
     else:
         pay_query = pay_query.where(Payment.property_id.in_(accessible_property_ids(current_user, db)))
     if date_from:
-        pay_query = pay_query.where(sa.cast(Payment.paid_at, sa.Date) >= date_from)
+        pay_query = pay_query.where(Payment.paid_at >= day_start(date_from))
     if date_to:
-        pay_query = pay_query.where(sa.cast(Payment.paid_at, sa.Date) <= date_to)
+        pay_query = pay_query.where(Payment.paid_at < day_end(date_to))
 
     payments = db.scalars(pay_query).all()
     gross_collections = Decimal("0.00")
@@ -272,9 +273,9 @@ def get_payments_report(
     if payment_mode:
         query = query.where(Payment.payment_mode == payment_mode.upper())
     if date_from:
-        query = query.where(sa.cast(Payment.paid_at, sa.Date) >= date_from)
+        query = query.where(Payment.paid_at >= day_start(date_from))
     if date_to:
-        query = query.where(sa.cast(Payment.paid_at, sa.Date) <= date_to)
+        query = query.where(Payment.paid_at < day_end(date_to))
 
     payments = db.scalars(query).all()
     items = []
@@ -331,9 +332,9 @@ def export_payments_csv(
     if payment_mode:
         query = query.where(Payment.payment_mode == payment_mode.upper())
     if date_from:
-        query = query.where(sa.cast(Payment.paid_at, sa.Date) >= date_from)
+        query = query.where(Payment.paid_at >= day_start(date_from))
     if date_to:
-        query = query.where(sa.cast(Payment.paid_at, sa.Date) <= date_to)
+        query = query.where(Payment.paid_at < day_end(date_to))
 
     payments = db.scalars(query).all()
 
@@ -362,7 +363,7 @@ def export_payments_csv(
             Decimal(str(p.amount)).quantize(Decimal("0.01")),
             p.payment_mode,
             p.status,
-            p.paid_at.strftime("%Y-%m-%d %H:%M:%S") if p.paid_at else "",
+            local(p.paid_at).strftime("%Y-%m-%d %H:%M:%S") if p.paid_at else "",
             receipt.receipt_number if receipt else "",
         )])
 
@@ -514,17 +515,14 @@ def get_homes_overview(
 ):
     """One row per PG the user can see (beds, occupancy, residents, this month's money, things to act on)
     and company totals, including how much of the bed capacity (e.g. 250 across all PGs) is used."""
-    from datetime import datetime as _dt
-
     from app.models.property import Company
     from app.services.bed_capacity_service import BedCapacityService
-    from app.services.meal_service import tz
     from app.models.user import User as _User
 
     ids = accessible_property_ids(current_user, db)
     props = db.scalars(sa.select(Property).where(Property.id.in_(ids), Property.is_active.is_(True)).order_by(Property.name)).all()
     pids = [p.id for p in props]
-    month_start = _dt.now(tz()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start = day_start(today().replace(day=1))
 
     def grouped(q):
         return {k: v for k, v in db.execute(q).all()}

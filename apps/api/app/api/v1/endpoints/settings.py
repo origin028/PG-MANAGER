@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.dependencies import get_current_user, get_db, require_roles
 from app.models.property import Company, Property
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.services.audit_service import record_audit_log
 
 router = APIRouter()
@@ -66,7 +66,7 @@ def update_company_settings(
     if not company:
         raise NotFoundError("Company record not found.")
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Company)
     if "name" in update_data and update_data["name"]:
         company.name = update_data["name"].strip()
     if "phone" in update_data:
@@ -131,7 +131,7 @@ def get_subscription_details(
     total_residents = db.scalar(
         sa.select(sa.func.count(Resident.id))
         .join(Property, Resident.property_id == Property.id)
-        .where(Property.company_id == company.id, Resident.status == "ACTIVE")
+        .where(Property.company_id == company.id, Resident.status.in_(LIVING_STATUSES))
     ) or 0
 
     plan = getattr(company, "subscription_plan", "STANDARD") or "STANDARD"

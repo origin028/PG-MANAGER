@@ -3,6 +3,8 @@ from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import Rupees
+
 
 class LeadBase(BaseModel):
     name: str = Field(..., max_length=150)
@@ -46,8 +48,8 @@ class LeadRead(LeadBase):
 class LeadConvertRequest(BaseModel):
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
-    monthly_rent: Optional[float] = 6000.0
-    security_deposit: Optional[float] = 6000.0
+    monthly_rent: Optional[Rupees] = None
+    security_deposit: Optional[Rupees] = None
     check_in_date: Optional[datetime] = None
     notes: Optional[str] = None
 

@@ -12,7 +12,7 @@ from app.models.resident import Resident
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.bed import BedBulkCreate, BedCreate, BedRead, BedSummary, BedUpdate
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.services.bed_allocation_service import may_see_occupant
 from app.services.bed_capacity_service import BedCapacityService
 from app.services.property_service import PropertyService
@@ -47,7 +47,7 @@ def create_bed(
     db: Session = Depends(get_db),
 ):
     """Adds a new bed to a room."""
-    room = db.scalar(sa.select(Room).where(Room.id == payload.room_id))
+    room = db.scalar(sa.select(Room).where(Room.id == payload.room_id).with_for_update())
     if not room:
         raise NotFoundError("Room not found.")
     verify_property_access(room.property_id, current_user, db)
@@ -105,12 +105,14 @@ def create_beds_bulk(
     db: Session = Depends(get_db),
 ):
     """Bulk creates beds in a room, enforcing room capacity and organization bed capacity."""
-    room = db.scalar(sa.select(Room).where(Room.id == payload.room_id))
+    room = db.scalar(sa.select(Room).where(Room.id == payload.room_id).with_for_update())
     if not room:
         raise NotFoundError("Room not found.")
     verify_property_access(room.property_id, current_user, db)
 
     num_beds = len(payload.bed_numbers)
+    if len(set(payload.bed_numbers)) < num_beds:
+        raise BadRequestError("The same bed number is in the list twice.")
     if num_beds == 0:
         raise BadRequestError("At least one bed number must be provided.")
 
@@ -260,7 +262,7 @@ def update_bed(
         raise NotFoundError("Bed not found.")
     verify_property_access(bed.property_id, current_user, db)
 
-    update_dict = payload.model_dump(exclude_unset=True)
+    update_dict = sent_changes(payload, Bed)
     if "bed_number" in update_dict and update_dict["bed_number"]:
         clean_num = update_dict["bed_number"].strip().upper()
         if clean_num != bed.bed_number:

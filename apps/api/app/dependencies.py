@@ -223,7 +223,7 @@ def get_current_active_resident(
     Blocks pending, rejected, and suspended resident accounts from protected data.
     """
     import sqlalchemy as sa
-    from app.models.resident import Resident
+    from app.models.resident import LIVING_STATUSES, Resident
 
     if current_user.role.name != "RESIDENT":
         raise PermissionDeniedError("Only resident accounts can access this resource.")
@@ -239,7 +239,7 @@ def get_current_active_resident(
     if getattr(current_user, "approval_status", "APPROVED") == "REJECTED" or resident.status == "REJECTED":
         raise PermissionDeniedError("Your account registration was rejected by the property administrator.")
 
-    if not current_user.is_active or resident.status != "ACTIVE":
+    if not current_user.is_active or resident.status not in LIVING_STATUSES:
         raise PermissionDeniedError("Resident account is inactive or suspended.")
 
     return resident

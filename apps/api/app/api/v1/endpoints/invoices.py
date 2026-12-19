@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 import sqlalchemy as sa
 
+from app.core.clock import today
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.dependencies import (
     get_current_active_resident,
@@ -18,7 +19,7 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.property import Property
 from app.models.receipt import Receipt
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.invoice import (
@@ -60,9 +61,11 @@ def create_invoice(
             Invoice.resident_id == payload.resident_id,
             Invoice.billing_month == payload.billing_month,
             Invoice.invoice_type == effective_invoice_type,
-        )
+        ).with_for_update()
     )
-    if existing:
+    # A cancelled bill was never paid, so a corrected one for the same month takes its place.
+    replaces = existing if existing and existing.status == "CANCELLED" else None
+    if existing and not replaces:
         if effective_invoice_type.startswith("TEST"):
             idx = 2
             while True:
@@ -84,7 +87,8 @@ def create_invoice(
             )
 
     invoice_number = f"INV-{payload.billing_month.replace('-', '')}-{uuid.uuid4().hex[:8].upper()}"
-    invoice = Invoice(
+    invoice = replaces or Invoice()
+    for field, value in dict(
         property_id=payload.property_id,
         resident_id=payload.resident_id,
         invoice_number=invoice_number,
@@ -95,7 +99,8 @@ def create_invoice(
         due_date=payload.due_date,
         status="PENDING",
         notes=payload.notes,
-    )
+    ).items():
+        setattr(invoice, field, value)
     db.add(invoice)
     db.commit()
     db.refresh(invoice)
@@ -184,7 +189,7 @@ def get_invoice_detail(
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied. Residents can only view their own invoices.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)
@@ -195,9 +200,10 @@ def get_invoice_detail(
     receipt = db.scalar(
         sa.select(Receipt).where(Receipt.invoice_id == invoice.id).order_by(Receipt.issued_at.desc())
     )
-    # Check for latest payment record
+    # The payment that went through, or the latest try
     latest_payment = db.scalar(
-        sa.select(Payment).where(Payment.invoice_id == invoice.id).order_by(Payment.created_at.desc())
+        sa.select(Payment).where(Payment.invoice_id == invoice.id).order_by(
+            Payment.status.in_(("PAID", "SUCCESS")).desc(), Payment.created_at.desc())
     )
 
     detail = ResidentInvoiceDetail(
@@ -304,7 +310,7 @@ def download_invoice_pdf(
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied. Residents can only download their own invoices.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)
@@ -383,6 +389,8 @@ def update_invoice(
 
     if "due_date" in update_data and update_data["due_date"]:
         invoice.due_date = update_data["due_date"]
+        if invoice.status == "OVERDUE" and invoice.due_date >= today() and not update_data.get("status"):
+            invoice.status = "PARTIALLY_PAID" if invoice.paid_amount > 0 else "PENDING"  # given more time
 
     if "notes" in update_data:
         invoice.notes = update_data["notes"]

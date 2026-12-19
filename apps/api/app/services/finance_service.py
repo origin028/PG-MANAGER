@@ -16,14 +16,15 @@ Definitions (shown to the owner in the app, keep them in sync):
 """
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from app.dependencies import accessible_property_ids
+from app.core.clock import day_start, tz
+from app.dependencies import accessible_property_ids, has_company_wide_access
 from app.models.bed import Bed
 from app.models.deposit_ledger import DEPOSIT_RECEIVED, DEPOSIT_REFUNDED, DepositLedgerEntry
 from app.models.expense import Expense
@@ -32,8 +33,7 @@ from app.models.payment import Payment
 from app.models.property import Property
 from app.models.resident import Resident
 from app.models.room import Room
-from app.models.user import User, UserPropertyAccess
-from app.services.meal_service import tz
+from app.models.user import User
 
 PAID = ("SUCCESS", "PAID")
 OPEN = ("PENDING", "PARTIALLY_PAID", "OVERDUE")
@@ -70,7 +70,7 @@ def scope_for(db: Session, company_id: uuid.UUID, property_id: Optional[uuid.UUI
     ids = list(db.scalars(sa.select(Property.id).where(Property.company_id == company_id)))
     if property_id is not None:
         ids = [i for i in ids if i == property_id]
-    return Scope(company_id, ids)
+    return Scope(company_id, ids, include_company_costs=property_id is None)  # no single home pays for shared costs
 
 
 def scope_for_user(db: Session, user: User, property_id: Optional[uuid.UUID]) -> Scope:
@@ -78,17 +78,14 @@ def scope_for_user(db: Session, user: User, property_id: Optional[uuid.UUID]) ->
     scope = scope_for(db, user.company_id, property_id)
     allowed = set(accessible_property_ids(user, db))
     scope.property_ids = [i for i in scope.property_ids if i in allowed]
-    scope.include_company_costs = user.role.name == "SUPER_ADMIN" or not db.scalar(
-        sa.select(UserPropertyAccess.id).where(UserPropertyAccess.user_id == user.id).limit(1)
-    )
+    scope.include_company_costs = property_id is None and has_company_wide_access(user, db)
     return scope
 
 
 def month_summary(db: Session, scope: Scope, month: date, today: Optional[date] = None) -> dict:
-    zone = tz()
-    today = today or datetime.now(zone).date()
+    today = today or datetime.now(tz()).date()
     start, end = month_bounds(month)
-    start_dt, end_dt = datetime.combine(start, time.min, zone), datetime.combine(end, time.min, zone)
+    start_dt, end_dt = day_start(start), day_start(end)
     as_of = min(today, end - timedelta(days=1))  # month end, or today for the current month
     ym = start.strftime("%Y-%m")
     props = scope.property_ids or [uuid.uuid4()]  # empty scope matches nothing

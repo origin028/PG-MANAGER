@@ -5,11 +5,11 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
-from app.dependencies import accessible_property_ids, get_current_user, get_db, require_roles, verify_property_access, verify_record_access
+from app.dependencies import accessible_property_ids, has_company_wide_access, get_current_user, get_db, require_roles, verify_property_access, verify_record_access
 from app.models.property import Property
 from app.models.staff import Staff
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.staff import StaffCreate, StaffRead, StaffUpdate
 from app.services.audit_service import record_audit_log
 
@@ -94,7 +94,10 @@ def list_staff(
         verify_property_access(property_id, current_user, db)
         query = query.where(Staff.property_id == property_id)
     else:
-        query = query.where(Staff.property_id.in_(accessible_property_ids(current_user, db)))
+        mine = Staff.property_id.in_(accessible_property_ids(current_user, db))
+        if has_company_wide_access(current_user, db):  # staff who work for every home
+            mine = sa.or_(mine, sa.and_(Staff.property_id.is_(None), Staff.company_id == current_user.company_id))
+        query = query.where(mine)
 
     if role:
         query = query.where(Staff.role == role.strip().upper())
@@ -183,7 +186,7 @@ def update_staff(
 
     verify_record_access(staff.company_id, staff.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Staff)
     if not update_data:
         read_data = StaffRead(
             id=staff.id,

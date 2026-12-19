@@ -1,38 +1,20 @@
 """Meal passes: rotating signed QR tokens for residents, validated by kitchen staff at serving time."""
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 import jwt
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.clock import tz
 from app.core.config import settings
+from app.core.meal_times import DAYS, DEFAULT_WINDOWS, MEALS, parse_time
 from app.models.food_menu import FoodMenu
 from app.models.meal_serving import MealServing
-from app.models.resident import Resident
-
-MEALS = ("BREAKFAST", "LUNCH", "DINNER")
-DEFAULT_WINDOWS = {"BREAKFAST": (time(7, 0), time(10, 0)), "LUNCH": (time(12, 0), time(15, 0)), "DINNER": (time(19, 30), time(22, 30))}
-DAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
-
-
-def tz() -> ZoneInfo:
-    return ZoneInfo(settings.PG_TIMEZONE)
-
-
-def _parse(t: Optional[str]) -> Optional[time]:
-    if not t:
-        return None
-    for fmt in ("%I:%M %p", "%H:%M", "%I %p"):
-        try:
-            return datetime.strptime(t.strip().upper(), fmt).time()
-        except ValueError:
-            continue
-    return None
+from app.models.resident import LIVING_STATUSES, Resident
 
 
 @dataclass(frozen=True)
@@ -52,9 +34,10 @@ def windows_for(db: Session, property_id: uuid.UUID, day: date) -> list[MealWind
     out = []
     for meal in MEALS:
         r = by_meal.get(meal)
-        start = (_parse(r.start_time) if r else None) or DEFAULT_WINDOWS[meal][0]
-        end = (_parse(r.end_time) if r else None) or DEFAULT_WINDOWS[meal][1]
-        out.append(MealWindow(meal, datetime.combine(day, start, tz()) - grace, datetime.combine(day, end, tz()) + grace))
+        start = (parse_time(r.start_time) if r else None) or DEFAULT_WINDOWS[meal][0]
+        end = (parse_time(r.end_time) if r else None) or DEFAULT_WINDOWS[meal][1]
+        last_day = day + timedelta(days=1) if end <= start else day  # "to 12:00 AM" runs up to midnight
+        out.append(MealWindow(meal, datetime.combine(day, start, tz()) - grace, datetime.combine(last_day, end, tz()) + grace))
     return out
 
 
@@ -110,7 +93,7 @@ def scan(db: Session, token: str, scanner_property_ids: Optional[set[uuid.UUID]]
         return ScanResult("INVALID", "Resident not found.")
     if scanner_property_ids is not None and resident.property_id not in scanner_property_ids:
         return ScanResult("WRONG_HOME", "This resident does not live in this home.", resident)
-    if resident.status != "ACTIVE" or not (resident.user and resident.user.is_active):
+    if resident.status not in LIVING_STATUSES or not (resident.user and resident.user.is_active):
         return ScanResult("NOT_ACTIVE", "This person is not an active resident.", resident)
 
     current, _ = current_meal(db, resident.property_id, now)

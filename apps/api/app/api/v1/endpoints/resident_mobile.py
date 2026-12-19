@@ -3,6 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.core.clock import today
 from app.core.exceptions import BadRequestError
 from app.dependencies import get_current_active_resident, get_current_user, get_db
 from app.models.resident import Resident
@@ -514,7 +515,8 @@ def submit_my_kyc(form=Depends(_kyc_form), current_user: User = Depends(get_curr
         dob = _date.fromisoformat(g("date_of_birth"))
     except ValueError:
         raise BadRequestError("Date of birth must look like 1999-08-14.")
-    if not (_date(1940, 1, 1) <= dob <= _date.today().replace(year=_date.today().year - 15)):
+    now = today()
+    if dob < _date(1940, 1, 1) or (dob.year + 15, dob.month, dob.day) > (now.year, now.month, now.day):
         raise BadRequestError("Please check your date of birth.")
     if not re.fullmatch(r"\d{6}", g("pincode")):
         raise BadRequestError("PIN code must be 6 digits.")

@@ -238,9 +238,8 @@ def update_announcement(
     """Updates an existing announcement."""
     ann = _get_writable(announcement_id, current_user, db)
 
-    if payload.property_id is not None:
-        if payload.property_id:
-            verify_property_access(payload.property_id, current_user, db)
+    if "property_id" in payload.model_fields_set:  # null means every home
+        verify_record_access(ann.company_id, payload.property_id, current_user, db)
         ann.property_id = payload.property_id
 
     if payload.title is not None:

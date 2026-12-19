@@ -13,7 +13,7 @@ from app.models.property import Property
 from app.models.resident import Resident
 from app.models.room import Room
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.room import (
     BedInfoInRoom,
     FloorWiseRoomsGroup,
@@ -123,26 +123,25 @@ def create_room(
     if payload.deposit_amount is not None and payload.deposit_amount < 0:
         raise BadRequestError("Deposit amount cannot be negative.")
 
-    # Check duplicate room number in property
+    # Check duplicate room number in property. Adding and renaming rooms take turns, so two cannot both pass.
+    db.execute(sa.select(Property.id).where(Property.id == payload.property_id).with_for_update())
     existing = db.scalar(
         sa.select(Room).where(
             Room.property_id == payload.property_id,
             Room.room_number == clean_num,
         )
     )
-    if existing:
+    if existing and existing.is_active:
         raise ConflictError(f"Room number '{clean_num}' already exists in this property.")
 
-    room = Room(
-        property_id=payload.property_id,
-        floor_number=payload.floor_number,
-        room_number=clean_num,
-        room_type=payload.room_type,
-        base_monthly_rent=rent or 0.00,
-        deposit_amount=payload.deposit_amount or 0.00,
-        is_active=payload.is_active,
-        amenities=payload.amenities or {},
-    )
+    # A deleted room that people once lived in is only archived. Adding its number again brings it back.
+    room = existing or Room(property_id=payload.property_id, room_number=clean_num)
+    room.floor_number = payload.floor_number
+    room.room_type = payload.room_type
+    room.base_monthly_rent = rent or 0.00
+    room.deposit_amount = payload.deposit_amount or 0.00
+    room.is_active = payload.is_active
+    room.amenities = payload.amenities or {}
     db.add(room)
     db.flush()
 
@@ -262,7 +261,7 @@ def get_rooms_floor_wise(
 
     rooms = (
         db.query(Room)
-        .filter(Room.property_id == property_id)
+        .filter(Room.property_id == property_id, Room.is_active.is_(True))
         .order_by(Room.floor_number.asc(), Room.room_number.asc())
         .all()
     )
@@ -357,7 +356,7 @@ def update_room(
         raise NotFoundError("Room not found.")
     verify_property_access(room.property_id, current_user, db)
 
-    update_dict = payload.model_dump(exclude_unset=True)
+    update_dict = sent_changes(payload, Room)
     update_dict.pop("floor", None)
     if "floor_number" in update_dict and update_dict["floor_number"] is not None and update_dict["floor_number"] < 0:
         raise BadRequestError("Floor number cannot be negative.")
@@ -378,6 +377,7 @@ def update_room(
         if not clean_num:
             raise BadRequestError("Room number cannot be empty.")
         if clean_num != room.room_number:
+            db.execute(sa.select(Property.id).where(Property.id == room.property_id).with_for_update())
             existing = db.scalar(
                 sa.select(Room).where(
                     Room.property_id == room.property_id,
@@ -389,11 +389,18 @@ def update_room(
             room.room_number = clean_num
         update_dict.pop("room_number")
 
-    if "add_beds" in update_dict and update_dict["add_beds"] is not None:
-        num_new_beds = int(update_dict["add_beds"])
+    if "auto_create_beds" in update_dict:
+        update_dict.pop("auto_create_beds")
+    add_beds = update_dict.pop("add_beds", None)
+    for f, v in update_dict.items():  # before the beds, which take the room's new rent
+        if hasattr(room, f):
+            setattr(room, f, v)
+
+    if add_beds is not None:
+        num_new_beds = int(add_beds)
         if num_new_beds <= 0:
             raise BadRequestError("Number of beds to add must be at least 1.")
-        if not room.is_active and not update_dict.get("is_active"):
+        if not room.is_active:
             raise BadRequestError("Cannot add beds to an archived room.")
         BedCapacityService.assert_can_add_beds_for_property(room.property_id, num_new_beds, db)
         existing_beds = db.scalars(
@@ -410,15 +417,6 @@ def update_room(
                 is_deleted=False,
             )
             db.add(bed)
-        update_dict.pop("add_beds")
-    elif "add_beds" in update_dict:
-        update_dict.pop("add_beds")
-    if "auto_create_beds" in update_dict:
-        update_dict.pop("auto_create_beds")
-
-    for f, v in update_dict.items():
-        if hasattr(room, f):
-            setattr(room, f, v)
 
     db.commit()
     db.refresh(room)

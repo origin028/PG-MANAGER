@@ -4,11 +4,12 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.router import api_router
 from app.core.config import settings
-from app.core.exceptions import PGException
+from app.core.exceptions import ConflictError, PGException
 from app.core.http import BodySizeLimitMiddleware, RequestContextMiddleware
 from app.core.logging import logger, setup_logging
 from app.schemas.common import ErrorDetail, ErrorResponse
@@ -143,6 +144,25 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         ).model_dump(mode="json"),
     )
     return res
+
+
+@app.exception_handler(DataError)
+async def data_error_handler(request: Request, exc: DataError):
+    """The database refused a value: text longer than its column, or a number out of range."""
+    logger.warning("rejected value on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
+    return await pg_exception_handler(request, PGException(
+        status.HTTP_422_UNPROCESSABLE_ENTITY, "One of the values is too long or too large. Please shorten it and try again.", "VALIDATION_ERROR"))
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """The database refused a row. Endpoints check for duplicates first; this is for two requests at the same moment."""
+    logger.warning("conflicting write on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
+    if getattr(exc.orig, "sqlstate", None) == "23502":  # a required value was missing
+        return await pg_exception_handler(request, PGException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "A required value is missing.", "VALIDATION_ERROR"))
+    return await pg_exception_handler(request, ConflictError(
+        "This was already saved, or it clashes with another record. Refresh and check before trying again."))
 
 
 @app.exception_handler(Exception)

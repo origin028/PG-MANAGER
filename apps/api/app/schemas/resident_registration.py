@@ -3,6 +3,8 @@ from datetime import date, datetime
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.schemas.common import Rupees
+
 
 class OTPRequest(BaseModel):
     phone: str = Field(..., description="Indian 10-digit mobile number")
@@ -134,7 +136,7 @@ class PendingResidentApprovalItem(BaseModel):
 class ResidentApprovalActionRequest(BaseModel):
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
-    monthly_rent: Optional[float] = None
+    monthly_rent: Optional[Rupees] = None
     security_deposit: Optional[float] = None
     check_in_date: Optional[date] = None
     rent_due_day: Optional[int] = Field(default=None, ge=1, le=28, description="Day of the month rent is due (1-28)")

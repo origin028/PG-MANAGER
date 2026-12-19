@@ -7,6 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin, UUIDMixin
 
 
+# Living here now. Someone serving notice still has their bed, rent, meals and app until they move out.
+LIVING_STATUSES = ("ACTIVE", "NOTICE_PERIOD")
+
+
 class Resident(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "residents"
     # The daily KYC-deadline job only looks at residents whose access is still on.
@@ -109,9 +113,15 @@ class Resident(Base, UUIDMixin, TimestampMixin):
         if getattr(self, "user", None):
             self.user.full_name = value
 
+    def _former(self, key: str) -> Optional[str]:
+        """Contact details a moved-out resident had before someone registered with them again."""
+        return self.kyc_documents.get(key) if isinstance(self.kyc_documents, dict) else None
+
     @property
     def phone(self) -> Optional[str]:
-        return self.user.phone if self.user else getattr(self, "_phone_val", None)
+        if not self.user:
+            return getattr(self, "_phone_val", None)
+        return self._former("former_phone") if self.user.phone.startswith("released-") else self.user.phone
 
     @phone.setter
     def phone(self, value: Optional[str]) -> None:
@@ -121,7 +131,9 @@ class Resident(Base, UUIDMixin, TimestampMixin):
 
     @property
     def email(self) -> Optional[str]:
-        return self.user.email if self.user else getattr(self, "_email_val", None)
+        if not self.user:
+            return getattr(self, "_email_val", None)
+        return self.user.email or self._former("former_email")
 
     @email.setter
     def email(self, value: Optional[str]) -> None:
@@ -156,11 +168,9 @@ class Resident(Base, UUIDMixin, TimestampMixin):
     @kyc_notes.setter
     def kyc_notes(self, value: Optional[str]) -> None:
         self._kyc_notes_val = value
-        if self.kyc_documents is None:
-            self.kyc_documents = {}
-        if isinstance(self.kyc_documents, dict):
-            self.kyc_documents["rejection_reason"] = value
-            self.kyc_documents["notes"] = value
+        if self.kyc_documents is None or isinstance(self.kyc_documents, dict):
+            # A new dict each time: a change made inside the old one is not noticed and never saved.
+            self.kyc_documents = {**(self.kyc_documents or {}), "rejection_reason": value, "notes": value}
 
     # Relationships
     user: Mapped["User"] = relationship("User", back_populates="resident_profile")

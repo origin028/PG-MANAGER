@@ -16,7 +16,7 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.property import Property
 from app.models.receipt import Receipt
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -85,7 +85,7 @@ def get_receipt_detail(
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied. Residents can only view their own receipts.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)
@@ -153,7 +153,7 @@ def download_receipt_pdf(
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied. Residents can only download their own receipts.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)

@@ -332,6 +332,9 @@ class UpiPaymentService:
                     existing.gateway_payment_id = None
                     existing.gateway_signature = initial_sig
                     existing.paid_at = None
+                    # A new try starts clean: what was said about the last one is not about this one.
+                    existing.utr_number = existing.rejection_reason = existing.verified_by = existing.verified_at = None
+                    existing.verification_status = "PENDING"
                     transition_payment(existing, "PENDING")
                     existing.amount = outstanding
                     existing.reservation_expires_at = now + timedelta(minutes=30)
@@ -721,6 +724,15 @@ class UpiPaymentService:
             transition_payment(payment, "PENDING_VERIFICATION")
             self.db.commit()
             self.db.refresh(payment)
+
+        if payment.status in ("FAILED", "CANCELLED", "EXPIRED"):
+            return {
+                "payment_id": payment.id,
+                "status": payment.status,
+                "is_verified": False,
+                "message": payment.rejection_reason or "This payment did not go through. Please try again.",
+                "required_integration": None,
+            }
 
         # Delegate verification to modular provider interface
         verification_provider = provider or DefaultPendingVerificationProvider()

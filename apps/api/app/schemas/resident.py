@@ -4,6 +4,8 @@ from decimal import Decimal
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
+from app.schemas.common import Rupees
+
 
 class ResidentBase(BaseModel):
     check_in_date: date
@@ -42,7 +44,7 @@ class AdminResidentOnboardRequest(BaseModel):
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
     check_in_date: Optional[date] = None
-    monthly_rent: Optional[float] = None
+    monthly_rent: Optional[Rupees] = None
     security_deposit: Optional[float] = 0.00
     id_proof_type: Optional[str] = "AADHAAR"
     id_proof_number: Optional[str] = None
@@ -79,8 +81,8 @@ class ResidentUpdateRequest(BaseModel):
     pincode: Optional[str] = None
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
-    monthly_rent: Optional[float] = None
-    rent: Optional[float] = None
+    monthly_rent: Optional[Rupees] = None
+    rent: Optional[Rupees] = None
     security_deposit: Optional[float] = None
     deposit: Optional[float] = None
     status: Optional[str] = None  # ACTIVE, NOTICE_PERIOD, CHECKED_OUT

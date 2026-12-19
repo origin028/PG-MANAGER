@@ -6,15 +6,24 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
+from app.core.meal_times import DAYS, MEALS, tidy_times
 from app.dependencies import get_current_user, get_db, require_roles, verify_property_access
 from app.models.food_menu import FoodMenu
 from app.models.property import Property
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.food_menu import FoodMenuCreate, FoodMenuRead, FoodMenuUpdate
 from app.services.audit_service import record_audit_log
 
 router = APIRouter()
+
+
+def _check(day: str, meal: str, start: Optional[str], end: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """The serving times to store. A day, meal or time the meal pass could not read is refused."""
+    for value, known in ((day, DAYS), (meal, (*MEALS, "SNACKS"))):
+        if value not in known:
+            raise BadRequestError(f"'{value}' is not one of {', '.join(known).lower()}.")
+    return tidy_times(meal, start, end)
 
 
 @router.post("", response_model=APIResponse[FoodMenuRead], status_code=status.HTTP_201_CREATED)
@@ -32,6 +41,7 @@ def create_food_menu_item(
 
     day = payload.day_of_week.strip().upper()
     meal = payload.meal_type.strip().upper()
+    starts, ends = _check(day, meal, payload.start_time, payload.end_time)
 
     existing = db.scalar(
         sa.select(FoodMenu).where(
@@ -47,8 +57,8 @@ def create_food_menu_item(
         property_id=payload.property_id,
         day_of_week=day,
         meal_type=meal,
-        start_time=payload.start_time,
-        end_time=payload.end_time,
+        start_time=starts,
+        end_time=ends,
         dishes=payload.dishes,
         is_active=payload.is_active,
     )
@@ -217,7 +227,7 @@ def update_food_menu_item(
 
     verify_property_access(item.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, FoodMenu)
     if not update_data:
         read_data = FoodMenuRead(
             id=item.id,
@@ -236,14 +246,14 @@ def update_food_menu_item(
         )
         return APIResponse(success=True, message="No changes requested.", data=read_data)
 
-    if "day_of_week" in update_data and update_data["day_of_week"]:
-        item.day_of_week = update_data["day_of_week"].strip().upper()
-    if "meal_type" in update_data and update_data["meal_type"]:
-        item.meal_type = update_data["meal_type"].strip().upper()
-    if "start_time" in update_data:
-        item.start_time = update_data["start_time"]
-    if "end_time" in update_data:
-        item.end_time = update_data["end_time"]
+    if update_data.keys() & {"day_of_week", "meal_type", "start_time", "end_time"}:
+        day = (update_data.get("day_of_week") or item.day_of_week).strip().upper()
+        meal = (update_data.get("meal_type") or item.meal_type).strip().upper()
+        starts, ends = _check(day, meal, update_data.get("start_time", item.start_time), update_data.get("end_time", item.end_time))
+        if db.scalar(sa.select(FoodMenu.id).where(
+            FoodMenu.property_id == item.property_id, FoodMenu.day_of_week == day, FoodMenu.meal_type == meal, FoodMenu.id != item.id)):
+            raise ConflictError(f"A food menu entry for {day} {meal} already exists for this property.")
+        item.day_of_week, item.meal_type, item.start_time, item.end_time = day, meal, starts, ends
     if "dishes" in update_data and update_data["dishes"] is not None:
         item.dishes = update_data["dishes"]
     if "is_active" in update_data and update_data["is_active"] is not None:
