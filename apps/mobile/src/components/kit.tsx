@@ -3,18 +3,22 @@
  * confirm dialogs and choice pickers. Keeps every management screen consistent and short.
  */
 import { Image as ExpoImage } from "expo-image";
-import { router, usePathname } from "expo-router";
+import { router, usePathname, type Href } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import { ArrowLeft, Buildings, CaretDown, CaretRight, Check } from "phosphor-react-native";
 import { Sheet } from "@/components/motion";
-import { Body, Button, Empty, tap } from "@/components/ui";
+import { Body, Button, Empty, ErrorBox, tap } from "@/components/ui";
 import { fx } from "@/lib/fx";
 import { useWide } from "@/lib/layout";
+import { propertiesError, reloadProperties } from "@/lib/owner";
 import { color, radius, space, type } from "@/lib/theme";
 
 /** Screens the desktop sidebar links to directly, so they need no back button there. */
 const TOP_LEVEL = /^\/manage\/(notifications|properties|finance|reports|complaints|menu|announcements|staff|attendance|leads|join-qr|kitchen|settings)$/;
+
+/** Back, or to `home` when there is nothing to go back to (page refreshed, or opened from a link). */
+export const goBack = (home: Href) => (router.canGoBack() ? router.back() : router.replace(home));
 
 export function Header({ title, sub, action, back = true }: { title: string; sub?: string; action?: ReactNode; back?: boolean }) {
   const wide = useWide();
@@ -23,7 +27,7 @@ export function Header({ title, sub, action, back = true }: { title: string; sub
   return (
     <View style={{ marginTop: space(3), marginBottom: space(4), flexDirection: "row", alignItems: "center", gap: space(3) }}>
       {showBack ? (
-        <Pressable {...fx("hover")} onPress={() => (router.canGoBack() ? router.back() : router.replace(path.startsWith("/manage") || path.startsWith("/approve") ? "/owner" : "/"))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back"
+        <Pressable {...fx("hover")} onPress={() => goBack(path.startsWith("/manage") || path.startsWith("/approve") ? "/owner" : "/")} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back"
           style={{ width: 38, height: 38, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" }}>
           <ArrowLeft size={18} color={color.ink} weight="bold" />
         </Pressable>
@@ -120,9 +124,13 @@ export function confirmAction(title: string, message: string, confirmLabel: stri
 const ACRONYMS: Record<string, string> = { UPI: "UPI", KYC: "KYC", PAN: "PAN", CASH: "Cash", BANK_TRANSFER: "Bank transfer" };
 export const nice = (s?: string | null) => ACRONYMS[s ?? ""] ?? (s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 export const digits = (s: string) => s.replace(/\D/g, "");
+/** Rupees as typed, paise included: "1234.5" must not turn into "12345". */
+export const money = (s: string) => s.replace(/[^\d.]/g, "").replace(/^(\d*\.?\d{0,2}).*$/, "$1");
 
 /** Friendly interactive state shown on owner screens before any PG property has been added. */
 export function NoPropertyState({ title = "No PG added yet", body = "Add your first PG property to get started." }: { title?: string; body?: string }) {
+  const failed = propertiesError();
+  if (failed) return <ErrorBox message={failed} onRetry={reloadProperties} />;
   return (
     <Empty
       icon={<Buildings size={36} color={color.ink} weight="light" />}

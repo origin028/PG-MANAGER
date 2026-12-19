@@ -10,7 +10,7 @@ import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type A = { id: string; title: string; content: string; is_active: boolean; property_id?: string | null; property_name?: string | null; created_at: string };
-type Form = { id?: string; title: string; content: string; target: string };
+type Form = { id?: string; live?: boolean; title: string; content: string; target: string };
 
 export default function Announcements() {
   const { props } = useProperties();
@@ -23,7 +23,7 @@ export default function Announcements() {
     setBusy(true); setError(null);
     try { await fn(); setF(null); list.reload(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  const save = () => f && run(() => api(f.id ? `/announcements/${f.id}` : "/announcements", { method: f.id ? "PUT" : "POST", json: { title: f.title.trim(), content: f.content.trim(), property_id: f.target === "all" ? null : f.target, is_active: true } }));
+  const save = () => f && run(() => api(f.id ? `/announcements/${f.id}` : "/announcements", { method: f.id ? "PUT" : "POST", json: { title: f.title.trim(), content: f.content.trim(), property_id: f.target === "all" ? null : f.target, is_active: f.live ?? true } }));
   const toggle = (a: A) => run(() => api(`/announcements/${a.id}/status`, { method: "PATCH", json: { is_active: !a.is_active } }));
   const remove = (a: A) => confirmAction("Delete announcement?", a.title, "Delete", () => run(() => api(`/announcements/${a.id}`, { method: "DELETE" })));
 
@@ -53,7 +53,7 @@ export default function Announcements() {
               <Body>{a.content}</Body>
               <Body muted>{a.property_name ?? "All homes"}, {fmtDate(a.created_at)}</Body>
               <View style={{ flexDirection: "row", gap: space(5), marginTop: space(2) }}>
-                <Pressable onPress={() => setF({ id: a.id, title: a.title, content: a.content, target: a.property_id ?? "all" })}><Text style={[type.label, { color: color.ink }]}>Edit</Text></Pressable>
+                <Pressable onPress={() => setF({ id: a.id, live: a.is_active, title: a.title, content: a.content, target: a.property_id ?? "all" })}><Text style={[type.label, { color: color.ink }]}>Edit</Text></Pressable>
                 <Pressable onPress={() => toggle(a)}><Text style={[type.label, { color: color.ink }]}>{a.is_active ? "Pause" : "Resume"}</Text></Pressable>
                 <Pressable onPress={() => remove(a)}><Text style={[type.label, { color: color.bad }]}>Delete</Text></Pressable>
               </View>

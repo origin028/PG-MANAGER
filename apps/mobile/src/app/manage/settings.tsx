@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
 import { Header, confirmAction, digits } from "@/components/kit";
@@ -17,9 +17,11 @@ export default function Settings() {
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => { api<Company>("/settings/company").then(setC).catch((e) => setError((e as Error).message)); }, []);
+  const load = useCallback(() => { api<Company>("/settings/company").then((d) => { setC(d); setLoadError(null); }).catch((e) => setLoadError((e as Error).message)); }, []);
+  useEffect(load, [load]);
 
   async function run(fn: () => Promise<unknown>, done: string) {
     setBusy(true); setError(null); setNotice(null);
@@ -44,7 +46,7 @@ export default function Settings() {
             hint="If their KYC isn't verified by then, their app access pauses automatically. 1 to 60 days." />
           <Button title="Save company details" onPress={saveCompany} loading={busy} disabled={!c.name?.trim() || !c.kyc_deadline_days || c.kyc_deadline_days > 60} />
         </Card>
-      ) : null}
+      ) : loadError ? <ErrorBox message={loadError} onRetry={load} /> : null}
 
       <H2>Subscription plan</H2>
       <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>

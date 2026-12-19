@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { Bell, CheckCircle, IdentificationCard, Megaphone, Wallet } from "phosphor-react-native";
 import { Header } from "@/components/kit";
 import { IconTile, Reveal } from "@/components/motion";
-import { Body, Card, Empty, LoadingCards, Screen } from "@/components/ui";
+import { Body, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { color, rupees, space, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -25,6 +25,9 @@ export default function Notifications() {
   const portal = useData<Portal>("/resident/portal");
   const loading = dash.loading || complaints.loading || news.loading || portal.loading;
 
+  const failed = [dash, complaints, news, portal].find((x) => x.error && !x.isEmptyError);
+  const reload = () => { dash.reload(); complaints.reload(); news.reload(); portal.reload(); };
+
   const rows: Row[] = [];
   const due = dash.data?.rent_summary.outstanding_dues ?? 0;
   if (due > 0) {
@@ -42,8 +45,9 @@ export default function Notifications() {
   rows.sort((a, b) => (b.date ?? "9999").localeCompare(a.date ?? "9999"));
 
   return (
-    <Screen onRefresh={() => { dash.reload(); complaints.reload(); news.reload(); portal.reload(); }} refreshing={dash.refreshing}>
+    <Screen onRefresh={reload} refreshing={dash.refreshing}>
       <Header title="Notifications" />
+      {!loading && failed ? <View style={{ marginBottom: space(3) }}><ErrorBox message={failed.error!} onRetry={reload} /></View> : null}
       {loading ? <LoadingCards n={3} /> : rows.length ? (
         <View style={{ gap: space(2) }}>
           {rows.map((r, i) => (
@@ -61,7 +65,7 @@ export default function Notifications() {
             </Reveal>
           ))}
         </View>
-      ) : <Empty icon={<Bell size={40} color={color.ink} weight="light" />} title="You're all caught up" body="Nothing needs your attention right now." />}
+      ) : failed ? null : <Empty icon={<Bell size={40} color={color.ink} weight="light" />} title="You're all caught up" body="Nothing needs your attention right now." />}
     </Screen>
   );
 }

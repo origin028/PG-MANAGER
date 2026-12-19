@@ -123,7 +123,7 @@ export default function Home() {
                   ) : null}
                 </View>
                 <CountUp value={due} format={rupees} style={{ fontSize: 46, fontWeight: "700", letterSpacing: -1.6, color: onBrandBlack }} />
-                <Text style={[type.body, { color: "#ffffffaa" }]}>Due {fmtDate(d.rent_summary.rent_due_date)}</Text>
+                <Text style={[type.body, { color: "#ffffffaa" }]}>{d.rent_summary.rent_due_date ? `Due ${fmtDate(d.rent_summary.rent_due_date)}` : "Other charges. See Rent for details."}</Text>
                 <Button title="Pay now with UPI" variant="secondary" onPress={() => router.push("/resident/pay")} />
               </Card>
             )}
@@ -164,7 +164,7 @@ export default function Home() {
             </View>
           </Card>
         </Reveal>
-      ) : (
+      ) : menu.error && !menu.isEmptyError ? <ErrorBox message={menu.error} onRetry={menu.reload} /> : menu.loading ? <LoadingCards n={1} /> : (
         <Card tone="cream"><Body muted>{today.length ? "That's all the meals for today. See tomorrow's menu in Food." : "Today's menu hasn't been added yet."}</Body></Card>
       )}
 
@@ -186,7 +186,7 @@ export default function Home() {
             </Reveal>
           ))}
         </View>
-      ) : <Card tone="cream"><Body muted>No announcements right now.</Body></Card>}
+      ) : news.error && !news.isEmptyError ? <ErrorBox message={news.error} onRetry={news.reload} /> : news.loading ? <LoadingCards n={1} /> : <Card tone="cream"><Body muted>No announcements right now.</Body></Card>}
     </Screen>
   );
 }

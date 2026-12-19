@@ -30,7 +30,7 @@ const PHOTOS: number[] = [
   require("../../../assets/images/pg_property_05.jpg"),
 ];
 
-const kind = (t?: string) => (t === "WOMEN_ONLY" ? "Women only" : t === "MEN_ONLY" ? "Men only" : "Co-living");
+const kind = (t?: string) => (t === "GIRLS" || t === "WOMEN_ONLY" ? "Women only" : t === "MENS" || t === "MEN_ONLY" ? "Men only" : "Co-living");
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /* "new sign-ups to approve" and "rent due" are deliberately left out here — both already have

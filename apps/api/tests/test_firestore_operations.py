@@ -291,3 +291,13 @@ def test_owner_alert_email_escapes_resident_text(w, monkeypatch):
     for _, kw in sent:
         assert "<a href" not in kw["body_html"] and "&lt;a href" in kw["body_html"] and "&amp;amp;" not in kw["body_html"]
     assert len(sent) == 2
+
+
+def test_resident_home_shows_floor_and_move_in_date(client):
+    w = World(client)
+    room = w.repo.create_room(property_id=w.pid, room_number="301", floor=3)
+    r = w.resident(room_id=room["id"], room_number="301", check_in_date="2026-11-03")
+    stay = w.call("GET", "/resident/dashboard", r.headers).json()["data"]["stay_details"]
+    assert (stay["floor_number"], stay["living_since"]) == (3, "2026-11-03")
+    no_room = w.resident(room_number=None)
+    assert w.call("GET", "/resident/dashboard", no_room.headers).json()["data"]["stay_details"]["floor_number"] is None

@@ -1,8 +1,8 @@
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { CheckCircle, Clock, X } from "phosphor-react-native";
+import { goBack } from "@/components/kit";
 import { Body, ErrorBox, Screen, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { color, radius, space, type } from "@/lib/theme";
@@ -42,7 +42,7 @@ export default function MealPass() {
     <Screen>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(4) }}>
         <Text style={[type.h1, { color: color.ink }]}>Meal pass</Text>
-        <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
+        <Pressable onPress={() => goBack("/resident/food")} hitSlop={12} accessibilityLabel="Close"><X size={26} color={color.ink} /></Pressable>
       </View>
       {error ? <View style={{ marginTop: space(5) }}><ErrorBox message={error} /></View> : null}
       {!pass ? (

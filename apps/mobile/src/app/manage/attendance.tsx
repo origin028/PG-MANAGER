@@ -1,7 +1,7 @@
 import { Text, View } from "react-native";
 import { Fingerprint } from "phosphor-react-native";
-import { PropertyPicker, Header } from "@/components/kit";
-import { Badge, Body, Card, Empty, LoadingCards, Screen, StatStrip } from "@/components/ui";
+import { PropertyPicker, Header, NoPropertyState } from "@/components/kit";
+import { Badge, Body, Card, Empty, ErrorBox, LoadingCards, Screen, StatStrip } from "@/components/ui";
 import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -15,7 +15,7 @@ export default function AttendanceScreen() {
     <Screen onRefresh={att.reload} refreshing={att.refreshing}>
       <Header title="Attendance" sub="From the fingerprint machine, today." />
       <PropertyPicker props={props} value={current} onChange={setCurrent} />
-      {propsLoading || att.loading ? <LoadingCards n={2} /> : att.data && att.data.punches.length ? (
+      {propsLoading || att.loading ? <LoadingCards n={2} /> : !current ? <NoPropertyState /> : att.error && !att.isEmptyError ? <ErrorBox message={att.error} onRetry={att.reload} /> : att.data && att.data.punches.length ? (
         <>
           <StatStrip items={[{ label: "Inside now", value: att.data.currently_in }, { label: "Out", value: att.data.currently_out }]} />
           <Card style={{ marginTop: space(3), paddingVertical: space(1) }}>

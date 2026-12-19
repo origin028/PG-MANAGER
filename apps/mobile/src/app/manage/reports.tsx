@@ -36,14 +36,18 @@ export default function Reports() {
               <Row label="Occupancy" value={`${Math.round(occ.data.occupancy_rate_percent)}%`} />
             </Card>
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No occupancy data yet" body="Add rooms and beds to see occupancy numbers here." />}
-          <H2>Money</H2>
+          {/* These totals cover the whole business, whichever PG is picked above. */}
+          <H2>{props.length > 1 ? "Money, all PGs" : "Money"}</H2>
           {fin.loading ? <LoadingCards n={1} /> : fin.error && !fin.isEmptyError ? <ErrorBox message={fin.error} onRetry={fin.reload} /> : fin.data ? (
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Collected" value={rupees(fin.data.gross_collections)} /><Divider />
               {Object.entries(fin.data.collections_by_mode ?? {}).map(([m, v]) => <Row key={m} label={`Paid by ${m === "UPI" ? "UPI" : m.charAt(0) + m.slice(1).toLowerCase().replace("_", " ")}`} value={rupees(v)} />)}
-              <Row label="Spent" value={rupees(fin.data.total_expenses)} /><Divider />
-              <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
+              {fin.data.total_expenses > 0 ? <>
+                <Row label="Spent" value={rupees(fin.data.total_expenses)} /><Divider />
+                <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
+              </> : null}
               <Row label="Rent pending" value={rupees(fin.data.pending_rent)} />
+              {fin.data.total_expenses > 0 ? null : <Body muted style={{ fontSize: 13, paddingVertical: space(2) }}>Expenses aren&apos;t tracked here, so profit isn&apos;t shown.</Body>}
             </Card>
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No financial data yet" body="Recorded payments and expenses appear in this summary." />}
           <H2>Export to Excel</H2>

@@ -1,8 +1,8 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Switch, Text, View } from "react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { Divider, Header, confirmAction, digits, nice } from "@/components/kit";
+import { Divider, Header, confirmAction, digits, goBack, money, nice } from "@/components/kit";
 import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Row, Screen, Segmented, statusTone } from "@/components/ui";
 import { KycDoc } from "@/components/kyc-doc";
 import { newFormKey } from "@/lib/form-key";
@@ -129,6 +129,7 @@ export default function ResidentDetail() {
     try {
       await fn();
       setPanel(null);
+      setBed(null); setAmount(""); setReason("");
       setNotice(done);
       refresh();
     } catch (e) {
@@ -301,8 +302,8 @@ export default function ResidentDetail() {
                 <Field label="Full name" value={form.full_name} onChangeText={(t) => setForm({ ...form, full_name: t })} />
                 <Field label="Mobile" value={form.phone} onChangeText={(t) => setForm({ ...form, phone: t })} keyboardType="phone-pad" />
                 <Field label="Email" value={form.email} onChangeText={(t) => setForm({ ...form, email: t })} autoCapitalize="none" keyboardType="email-address" />
-                <Field label="Monthly rent (₹)" value={form.monthly_rent} onChangeText={(t) => setForm({ ...form, monthly_rent: digits(t) })} keyboardType="number-pad" hint="Applies from the next rent bill." />
-                <Field label="Security deposit (₹)" value={form.security_deposit} onChangeText={(t) => setForm({ ...form, security_deposit: digits(t) })} keyboardType="number-pad" />
+                <Field label="Monthly rent (₹)" value={form.monthly_rent} onChangeText={(t) => setForm({ ...form, monthly_rent: money(t) })} keyboardType="decimal-pad" hint="Applies from the next rent bill." />
+                <Field label="Security deposit (₹)" value={form.security_deposit} onChangeText={(t) => setForm({ ...form, security_deposit: money(t) })} keyboardType="decimal-pad" />
                 <Body muted style={{ fontSize: 13, marginBottom: space(3) }}>Occupation, gender, date of birth, address and emergency contact come from the resident's own KYC and can't be edited here.</Body>
                 <Button title="Save details" onPress={save} loading={busy} disabled={form.full_name.trim().length < 2 || digits(form.phone).length < 10} />
               </Card>
@@ -322,7 +323,7 @@ export default function ResidentDetail() {
                 <Text style={[type.label, { color: color.ink }]}>Check out {d.full_name.split(" ")[0]}</Text>
                 <Body muted>They get {dep.data ? rupees(Number(dep.data.refund_if_moving_out_today)) : "50% of the deposit"} back, minus unpaid rent and any damage. Their bed becomes free and their login stops working.</Body>
                 <View style={{ height: space(2) }} />
-                <Field label="Damage charges (₹, optional)" value={damage} onChangeText={(t) => setDamage(digits(t))} keyboardType="number-pad" />
+                <Field label="Damage charges (₹, optional)" value={damage} onChangeText={(t) => setDamage(money(t))} keyboardType="decimal-pad" />
                 <Button title="Confirm check-out" variant="danger" onPress={() => confirmAction("Check out?", `${d.full_name} will be moved out today.`, "Check out", () => checkout(false))} loading={busy} />
               </Card>
             ) : null}
@@ -377,7 +378,7 @@ export default function ResidentDetail() {
               ) : null}
               {active ? (panel === "deposit" ? (
                 <>
-                  <Field label="Amount received (₹)" value={amount} onChangeText={(t) => setAmount(digits(t))} keyboardType="number-pad" />
+                  <Field label="Amount received (₹)" value={amount} onChangeText={(t) => setAmount(money(t))} keyboardType="decimal-pad" />
                   <Button title="Record deposit" onPress={addDeposit} loading={busy} disabled={Number(amount) <= 0} />
                 </>
               ) : <Button title="Record deposit received" variant="secondary" onPress={() => { setDepositKey(newFormKey()); open("deposit"); }} />) : null}
@@ -465,7 +466,7 @@ export default function ResidentDetail() {
               </View>
             ) : null}
 
-            <Button title="Back to residents" variant="ghost" onPress={() => router.back()} style={{ marginTop: space(6) }} />
+            <Button title="Back to residents" variant="ghost" onPress={() => goBack("/owner/residents")} style={{ marginTop: space(6) }} />
           </>
         )
       )}
