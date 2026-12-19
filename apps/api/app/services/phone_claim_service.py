@@ -7,6 +7,9 @@ sign-up, its hold on the number is therefore only provisional:
 - rejected sign-ups never hold a number;
 - a waiting sign-up holds it against other sign-ups for ``HOLD`` only;
 - an owner adding a resident themselves takes the number from any waiting sign-up at once.
+
+Someone who moved out gives way too: their login is closed for good, and they (or the number's next
+owner) must be able to register again.
 """
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -29,10 +32,12 @@ def holders(db: Session, phone: Optional[str], email: Optional[str]) -> List[Use
 
 
 def is_provisional(user: User, by_owner: bool = False) -> bool:
-    """True when this account is an unapproved sign-up that must give way."""
+    """True when this account is an unapproved sign-up, or a closed login, that must give way."""
     resident = user.resident_profile
     if not user.role or user.role.name != "RESIDENT" or not resident:
         return False
+    if resident.status == "CHECKED_OUT" and not user.is_active:
+        return True
     if user.approval_status == "REJECTED" and resident.status == "REJECTED":
         return True
     if user.approval_status not in _WAITING or resident.status not in _WAITING:
@@ -43,7 +48,7 @@ def is_provisional(user: User, by_owner: bool = False) -> bool:
 
 def release(db: Session, phone: Optional[str], email: Optional[str], by_owner: bool = False,
             keep: Optional[uuid.UUID] = None) -> None:
-    """Frees the phone/email from sign-ups that must give way (never from account ``keep``). Does not commit."""
+    """Frees the phone/email from accounts that must give way (never from account ``keep``). Does not commit."""
     for user in holders(db, phone, email):
         if user.id == keep or not is_provisional(user, by_owner):
             continue
@@ -62,6 +67,6 @@ def release(db: Session, phone: Optional[str], email: Optional[str], by_owner: b
             user.is_active = False
         db.flush()
         record_audit_log(
-            db=db, action="UNAPPROVED_SIGNUP_RELEASED", resource_type="resident", company_id=user.company_id,
+            db=db, action="MOVED_OUT_LOGIN_RELEASED" if resident.status == "CHECKED_OUT" else "UNAPPROVED_SIGNUP_RELEASED", resource_type="resident", company_id=user.company_id,
             property_id=resident.property_id, resource_id=str(resident.id), details=details, commit=False,
         )

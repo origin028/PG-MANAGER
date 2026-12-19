@@ -88,3 +88,27 @@ def test_password_reset_signs_out_old_sessions(client: TestClient, monkeypatch):
     client.post("/api/v1/auth/change-password/reset-with-otp", json={"email": "neha.k@example.com", "otp": inbox.last_code("neha.k@example.com"), "new_password": "Second2026pass"})
     r = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh, "client_type": "resident_mobile"})
     assert r.status_code == 401
+
+
+def test_moved_out_resident_can_come_back_but_nothing_old_works(client: TestClient, monkeypatch):
+    inbox = Inbox(monkeypatch)
+    tokens, ids = setup_test_context(client.app.state.testing_session)
+
+    def choose(password):
+        return client.post("/api/v1/auth/change-password/reset-with-otp", json={
+            "email": "neha.k@example.com", "otp": inbox.last_code("neha.k@example.com"), "new_password": password})
+
+    first = add_resident(client, tokens, ids)
+    assert choose("Neha2026home").status_code == 200
+    old = login(client, "9845066601", "Neha2026home").json()["data"]
+    out = client.post(f"/api/v1/residents/{first['id']}/checkout", headers=auth(tokens["pm1"]), json={"force_checkout": True})
+    assert out.status_code == 200, out.text
+    assert login(client, "9845066601", "Neha2026home").status_code == 401
+
+    add_resident(client, tokens, ids)
+    assert login(client, "9845066601", "Neha2026home").status_code == 401
+    assert client.get("/api/v1/auth/me", headers=auth(old["access_token"])).status_code == 401
+    refreshed = client.post("/api/v1/auth/refresh", json={"refresh_token": old["refresh_token"], "client_type": "resident_mobile"})
+    assert refreshed.status_code == 401
+    assert choose("Back-again-27").status_code == 200
+    assert login(client, "+91 98450 66601", "Back-again-27").status_code == 200
