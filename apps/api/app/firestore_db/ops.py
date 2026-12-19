@@ -4,27 +4,30 @@ leads and the monthly finance report.
 Rent is not stored as invoice documents. Like /resident/invoices, this month's rent for a resident
 is worked out from their monthly_rent and the payments already made for that month, and is
 identified as "{resident_id}:{YYYY-MM}". That keeps the owner's "Who owes" list and the resident's
-"Pay rent" screen in exact agreement, with no monthly job to run. One-off bills the owner raises
+"Pay rent" screen in exact agreement, with no monthly job to run. When a month ends, rent still unpaid
+for it becomes a stored bill (carry_unpaid_rent), so it stays owed. One-off bills the owner raises
 ("New bill": electricity, damage, ...) are real documents in the `charges` collection.
 """
 import re
-from datetime import date, datetime, timedelta, timezone
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.logging import logger
 from app.firestore_db.client import db
-from app.firestore_db.fsutil import newest, newest_first_id, run_transaction, stream_all
+from app.firestore_db.fsutil import (
+    is_repeat, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
+)
 from app.firestore_db.repo import (
-    _with_id, get_resident, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
+    _with_id, get_resident, list_beds_by_property, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
     now_iso, payment_doc, residents_for_report,
 )
 
 LIVE_STATUSES = ("ACTIVE", "NOTICE_PERIOD")
-
-
-def this_month() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+# The first month whose unpaid rent is carried forward. Older months were never kept as dues, so homes
+# already using the app are not suddenly told that residents owe for months settled outside it.
+CARRY_RENT_FROM = "2026-12"
+MOVE_OUT_BALANCE = "MOVE_OUT_BALANCE"
 
 
 def payable_months() -> tuple[str, str]:
@@ -36,7 +39,7 @@ def payable_months() -> tuple[str, str]:
 def _status(amount: float, paid: float, due_date: str) -> str:
     if paid >= amount - 0.005:
         return "PAID"
-    if due_date < date.today().isoformat():
+    if due_date < today_iso():
         return "OVERDUE"
     return "PARTIALLY_PAID" if paid > 0 else "PENDING"
 
@@ -52,14 +55,18 @@ def _rent_paid(payments: list[dict], resident_id: str, month: str) -> float:
 
 
 def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[str] = None) -> Optional[dict]:
-    """This month's rent for one resident, or None if they don't pay rent yet (no bed / no rent)."""
+    """A month's rent for one resident (this month's by default), or None if they don't pay rent yet
+    (no rent set, or they move in later). Nobody is late before the day they moved in."""
     rent = float(resident.get("monthly_rent") or 0)
     if rent <= 0 or resident.get("status") not in LIVE_STATUSES:
         return None
     month = billing_month or this_month()
+    joined = to_local(resident.get("check_in_date"))[:10]
+    if joined[:7] > month:
+        return None
     paid = _rent_paid(payments, resident["id"], month)
     due_day = min(max(int(resident.get("rent_due_day") or 5), 1), 28)
-    due_date = f"{month}-{due_day:02d}"
+    due_date = max(f"{month}-{due_day:02d}", joined)
     return {
         "id": f"{resident['id']}:{month}",
         "invoice_number": f"INV-{month.replace('-', '')}-{resident['id'][:6].upper()}",
@@ -73,23 +80,100 @@ def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[s
 
 def _charge_out(c: dict) -> dict:
     out = dict(c)
-    out["status"] = _status(float(c["amount"]), float(c.get("paid_amount") or 0), c["due_date"])
+    out["status"] = "PAID" if c.get("closed_at_checkout") else _status(float(c["amount"]), float(c.get("paid_amount") or 0), c["due_date"])
     return out
 
 
-def create_charge(*, company_id: str, resident: dict, invoice_type: str, amount: float, due_date: str,
-                  billing_month: str, notes: Optional[str]) -> dict:
-    cid = f"chg_{new_id()}"
-    doc = {
-        "company_id": company_id, "property_id": resident["property_id"], "property_name": resident.get("property_name"),
+def amount_due(bills: list[dict]) -> float:
+    """What is still unpaid on these bills. Every "due" figure in the app is this sum over the same bills."""
+    return round(sum(float(b["amount"]) - float(b.get("paid_amount") or 0) for b in bills if b["status"] != "PAID"), 2)
+
+
+def _charge_doc(resident: dict, *, invoice_number: str, invoice_type: str, amount: float, due_date: str,
+                billing_month: str, notes: Optional[str] = None, **extra) -> dict:
+    return {
+        "company_id": resident["company_id"], "property_id": resident["property_id"], "property_name": resident.get("property_name"),
         "resident_id": resident["id"], "resident_name": resident.get("full_name"), "resident_phone": resident.get("phone"),
-        "room_number": resident.get("room_number"), "invoice_number": f"BILL-{billing_month.replace('-', '')}-{cid[4:10].upper()}",
-        "invoice_type": invoice_type, "amount": float(amount), "paid_amount": 0.0, "due_date": due_date,
-        "billing_month": billing_month, "notes": notes, "created_at": now_iso(),
+        "room_number": resident.get("room_number"), "invoice_number": invoice_number,
+        "invoice_type": invoice_type, "amount": round(float(amount), 2), "paid_amount": 0.0, "due_date": due_date,
+        "billing_month": billing_month, "notes": notes, "created_at": now_iso(), **extra,
     }
-    db().collection("charges").document(cid).set(doc)
-    doc["id"] = cid
-    return _charge_out(doc)
+
+
+def create_charge(*, company_id: str, resident: dict, invoice_type: str, amount: float, due_date: str,
+                  billing_month: str, notes: Optional[str], repeat_key: Optional[str] = None, once: bool = False) -> dict:
+    """`once`: the same request sent twice makes one bill, and a month gets only one rent bill."""
+    ref = db().collection("charges").document(f"chg_{new_id()}")
+    doc = _charge_doc({**resident, "company_id": company_id}, invoice_number=f"BILL-{billing_month.replace('-', '')}-{ref.id[4:10].upper()}",
+                      invoice_type=invoice_type, amount=amount, due_date=due_date, billing_month=billing_month, notes=notes,
+                      repeat_key=repeat_key)
+
+    def body(txn):
+        lock = db().collection("resident_limits").document(resident["id"])
+        lock.get(transaction=txn)
+        theirs = [_with_id(s) for s in db().collection("charges").where("resident_id", "==", resident["id"]).stream(transaction=txn)]
+        same = {k: doc[k] for k in ("invoice_type", "amount", "due_date", "billing_month", "notes")}
+        if repeated := next((c for c in theirs if is_repeat(c, repeat_key, **same)), None):
+            return repeated
+        if invoice_type == "RENT" and any(c["invoice_type"] == "RENT" and c["billing_month"] == billing_month for c in theirs):
+            raise BadRequestError("There is already a rent bill for that month.")
+        txn.set(ref, doc)
+        txn.set(lock, {"updated_at": now_iso()}, merge=True)
+        return {**doc, "id": ref.id}
+
+    if once:
+        return _charge_out(run_transaction(body))
+    ref.set(doc)
+    return _charge_out({**doc, "id": ref.id})
+
+
+def carry_unpaid_rent(property_id: str) -> None:
+    """Turns rent left unpaid in the months that have ended into stored bills, once per month and home.
+    Runs on the first look at a home's money after the month changes; costs one read afterwards."""
+    last = _shift(this_month(), -1)
+    marker = db().collection("rent_rollover").document(property_id)
+    month = _shift((marker.get().to_dict() or {}).get("through") or _shift(CARRY_RENT_FROM, -1), 1)
+    if month > last:
+        return
+    residents = residents_for_report(property_id, LIVE_STATUSES)
+    has_bill = {(c["resident_id"], c["billing_month"]) for c in list_charges(property_id=property_id) if c["invoice_type"] == "RENT"}
+    while month <= last:
+        payments = list_payments_for_month(property_id, month)
+        for r in residents:
+            if (r["id"], month) in has_bill or to_local(r.get("created_at"))[:7] > month:
+                continue
+            bill = rent_invoice(r, payments, month)
+            if bill and bill["status"] != "PAID":
+                _store_rent_bill(r, bill)
+        month = _shift(month, 1)
+    marker.set({"through": last, "updated_at": now_iso()})
+
+
+def _store_rent_bill(resident: dict, bill: dict) -> None:
+    """From here on the stored bill is the record for that month: _read_bill sends late payments to it."""
+    month = bill["billing_month"]
+    ref = db().collection("charges").document(f"chg_rent_{resident['id']}_{month}")
+    who = db().collection("residents").document(resident["id"])
+    ledger = db().collection("rent_ledger").document(f"{resident['id']}:{month}")
+    doc = _charge_doc(resident, invoice_number=bill["invoice_number"], invoice_type="RENT", amount=bill["amount"],
+                      due_date=bill["due_date"], billing_month=month, carried=True)
+
+    def body(txn):
+        ledger.get(transaction=txn)
+        if ref.get(transaction=txn).exists or (who.get(transaction=txn).to_dict() or {}).get("status") not in LIVE_STATUSES:
+            return
+        q = db().collection("payments").where("resident_id", "==", resident["id"]).where("billing_month", "==", month)
+        payments = [_with_id(s) for s in q.stream(transaction=txn)]
+        paid = _rent_paid(payments, resident["id"], month)
+        if paid >= doc["amount"] - 0.005:
+            return
+        txn.set(ref, {**doc, "paid_amount": paid})
+        txn.set(ledger, {"charge_id": ref.id, "updated_at": now_iso()}, merge=True)
+        for p in payments:  # a UPI payment still waiting now belongs to the stored bill
+            if p["status"] != "SUCCESS" and not p.get("charge_id"):
+                txn.update(db().collection("payments").document(p["id"]), {"charge_id": ref.id})
+
+    run_transaction(body)
 
 
 def get_charge(charge_id: str) -> Optional[dict]:
@@ -112,21 +196,22 @@ MAX_ATTEMPTS_PER_DAY = 20  # UPI attempts per bill per day (open, cancel, try ag
 
 
 def _read_bill(txn, *, resident_id: str, month: str, charge_id: Optional[str]):
-    """(amount already credited, bill total or None for rent, record(new_paid)). Every writer also writes
-    the document read here, so two overlapping money movements on one bill can never both commit."""
+    """(amount already credited, bill or None for rent, record(new_paid)). Every writer also writes the
+    document read here, so two overlapping money movements on one bill can never both commit."""
+    if not charge_id:
+        # Rent has no document of its own: its payments are the record, and this one is only the lock.
+        ledger = db().collection("rent_ledger").document(f"{resident_id}:{month}")
+        charge_id = (ledger.get(transaction=txn).to_dict() or {}).get("charge_id")  # set once the month has ended unpaid
     if charge_id:
         ref = db().collection("charges").document(charge_id)
         snap = ref.get(transaction=txn)
         if not snap.exists:
             raise NotFoundError("Bill not found.")
-        c = snap.to_dict()
-        return float(c.get("paid_amount") or 0), float(c["amount"]), lambda paid: txn.update(ref, {"paid_amount": paid})
-    # Rent has no document of its own: its payments are the record, and this one is only the lock.
-    ref = db().collection("rent_ledger").document(f"{resident_id}:{month}")
-    ref.get(transaction=txn)
+        c = _with_id(snap)
+        return float(c.get("paid_amount") or 0), c, lambda paid: txn.update(ref, {"paid_amount": paid})
     q = db().collection("payments").where("resident_id", "==", resident_id).where("billing_month", "==", month)
     paid = _rent_paid([s.to_dict() for s in q.stream(transaction=txn)], resident_id, month)
-    return paid, None, lambda new_paid: txn.set(ref, {"paid_amount": new_paid, "updated_at": now_iso()})
+    return paid, None, lambda new_paid: txn.set(ledger, {"paid_amount": new_paid, "updated_at": now_iso()})
 
 
 def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str] = None) -> tuple[dict, bool]:
@@ -145,14 +230,17 @@ def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str]
         if any(s.id != payment_id and s.to_dict().get("status") == "SUCCESS" for s in same_ref.stream(transaction=txn)):
             raise ConflictError(f"Bank reference '{bank_reference}' is already used on another payment.")
         amount = float(p["amount"])
-        paid, total, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
-        if total is None:  # the rent may have changed since the resident paid: the first payment always fits
+        paid, charge, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
+        if charge:
+            total = float(charge["amount"])
+        else:  # the rent may have changed since the resident paid: the first payment always fits
             rent = float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0)
             total = max(rent, amount)
         if paid + amount > total + 0.005:
             raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so confirming ₹{amount:,.0f} more would overpay it. "
                                 "Reject this payment if it is a duplicate.")
-        patch = {"status": "SUCCESS", "bank_reference": bank_reference, "notes": notes, "paid_at": now_iso()}
+        patch = {"status": "SUCCESS", "bank_reference": bank_reference, "notes": notes, "paid_at": now_iso(),
+                 **({"charge_id": charge["id"]} if charge else {})}
         record(round(paid + amount, 2))
         txn.update(ref, patch)
         return {**p, **patch}, True
@@ -174,30 +262,80 @@ def reject_payment(payment_id: str, notes: Optional[str]) -> dict:
     return run_transaction(body)
 
 
-def collect_on_bill(bill: dict, resident: dict, *, amount: float, method: str, bank_reference: Optional[str]) -> tuple[dict, float]:
-    """Owner records money received directly. Returns (payment, what is still due)."""
-    charge_id = bill["id"] if bill["id"].startswith("chg_") else None
+def collect_on_bill(bill: dict, resident: dict, *, amount: float, method: str, bank_reference: Optional[str],
+                    notes: Optional[str] = None, key: Optional[str] = None) -> tuple[dict, float]:
+    """Owner records money received directly. Returns (payment, what is still due). The same request sent
+    twice (double tap, or a retry after a lost reply) records one payment and returns it both times."""
     ref = db().collection("payments").document(new_id())
+    who = db().collection("residents").document(resident["id"])
     amount = round(amount, 2)
+    if amount <= 0:
+        raise BadRequestError("Enter the amount received.")
 
     def body(txn):
-        paid, total, record = _read_bill(txn, resident_id=resident["id"], month=bill["billing_month"], charge_id=charge_id)
-        remaining = round((float(bill["amount"]) if total is None else total) - paid, 2)
+        paid, charge, record = _read_bill(txn, resident_id=resident["id"], month=bill["billing_month"],
+                                          charge_id=bill["id"] if bill["id"].startswith("chg_") else None)
+        charge_id = charge["id"] if charge else None
+        if not charge and (who.get(transaction=txn).to_dict() or {}).get("status") not in LIVE_STATUSES:
+            raise BadRequestError("This resident has moved out.")
+        remaining = round(float((charge or bill)["amount"]) - paid, 2)
+        q = db().collection("payments").where("resident_id", "==", resident["id"]).where("billing_month", "==", bill["billing_month"])
+        recorded = [p for p in map(_with_id, q.stream(transaction=txn))
+                    if p["status"] == "SUCCESS" and _same_bill(p, charge_id, bill["billing_month"])]
+        for p in recorded:
+            if is_repeat(p, key, amount=amount, method=method, bank_reference=bank_reference):
+                return p, max(0.0, remaining)
+        if charge and charge.get("closed_at_checkout"):
+            raise BadRequestError("This bill was settled when the resident moved out.")
         if remaining <= 0:
             raise BadRequestError("This bill is already fully paid.")
         if amount > remaining + 0.005:
-            raise BadRequestError(f"That's more than what's due (₹{remaining:,.0f}).")
+            raise BadRequestError(f"That's more than what's due ({_inr(remaining)}).")
+        if bank_reference and any(p.get("bank_reference") == bank_reference for p in recorded):
+            raise ConflictError(f"Reference '{bank_reference}' is already recorded on this bill.")
         doc = payment_doc(
             company_id=resident["company_id"], property_id=bill["property_id"], resident_id=resident["id"],
-            resident_name=resident.get("full_name"), room_number=resident.get("room_number"), amount=amount,
+            resident_name=resident.get("full_name"), room_number=resident.get("room_number") or bill.get("room_number"), amount=amount,
             method=method, status="SUCCESS", billing_month=bill["billing_month"], paid_at=now_iso(),
-            bank_reference=bank_reference, **({"charge_id": charge_id} if charge_id else {}),
+            bank_reference=bank_reference, notes=notes, repeat_key=key, invoice_number=bill["invoice_number"],
+            **({"charge_id": charge_id} if charge_id else {}),
         )
         record(round(paid + amount, 2))
         txn.set(ref, doc)
         return {**doc, "id": ref.id}, round(remaining - amount, 2)
 
     return run_transaction(body)
+
+
+def _inr(amount: float) -> str:
+    return f"₹{amount:,.2f}".removesuffix(".00")
+
+
+def plan_checkout_bills(txn, resident: dict) -> tuple[float, Callable[[float], list[tuple]]]:
+    """For a move-out: (unpaid bills in total, close(still_owed) -> writes). The deposit settles those bills,
+    so they are closed, and whatever it did not cover becomes one bill the owner can still collect."""
+    month, rid = this_month(), resident["id"]
+    charges = [_charge_out(_with_id(s)) for s in
+               db().collection("charges").where("resident_id", "==", rid).stream(transaction=txn)]
+    payments = [_with_id(s) for s in
+                db().collection("payments").where("resident_id", "==", rid).stream(transaction=txn)]
+    claimed = [p for p in payments if p["status"] == "PENDING_VERIFICATION" and p.get("alerted")]
+    if claimed:
+        raise ConflictError(f"{_inr(sum(float(p['amount']) for p in claimed))} paid by UPI is waiting for you to check. "
+                            "Confirm or reject it in Payments first, then check them out.")
+    open_charges = [c for c in charges if c["status"] != "PAID"]
+    rent = rent_invoice(resident, payments, month)
+
+    def close(still_owed: float) -> list[tuple]:
+        writes = [("update", db().collection("charges").document(c["id"]), {"closed_at_checkout": today_iso()}) for c in open_charges]
+        if still_owed > 0:
+            ref = db().collection("charges").document(f"chg_moveout_{rid}")
+            writes.append(("set", ref, _charge_doc(
+                resident, invoice_number=f"BILL-{month.replace('-', '')}-{rid[:6].upper()}", invoice_type=MOVE_OUT_BALANCE,
+                amount=still_owed, due_date=today_iso(), billing_month=month, notes="Left after the deposit was settled at move-out")))
+        return writes
+
+    return amount_due(open_charges + ([rent] if rent else [])), close
 
 
 def _lock_resident_pending(txn, resident_id: str) -> tuple:
@@ -239,7 +377,7 @@ def open_upi_payment(resident: dict, bill: dict) -> dict:
         doc = payment_doc(
             company_id=resident["company_id"], property_id=resident["property_id"], resident_id=resident["id"],
             resident_name=resident.get("full_name"), room_number=resident.get("room_number"), amount=remaining,
-            billing_month=month, txn_ref=f"TXN{ref.id.replace('-', '')[:12].upper()}",
+            billing_month=month, invoice_number=bill["invoice_number"], txn_ref=f"TXN{ref.id.replace('-', '')[:12].upper()}",
             **({"charge_id": charge_id} if charge_id else {}),
         )
         txn.set(ref, doc)
@@ -285,16 +423,20 @@ def claim_payment_alert(payment_id: str) -> bool:
     return run_transaction(body)
 
 
-def property_invoices(property_id: str) -> list[dict]:
-    """Owner's billing list for one PG: everyone's rent this month plus any bills raised."""
+def property_invoices(property_id: str, residents: Optional[list[dict]] = None) -> list[dict]:
+    """Owner's billing list for one PG: everyone's rent this month plus earlier unpaid rent and any bills raised.
+    `residents`: the home's current residents, if the caller has already read them."""
+    carry_unpaid_rent(property_id)
     payments = list_payments_for_month(property_id, this_month())
-    out = [inv for r in residents_for_report(property_id, LIVE_STATUSES) if (inv := rent_invoice(r, payments))]
+    current = residents_for_report(property_id, LIVE_STATUSES) if residents is None else residents
+    out = [inv for r in current if (inv := rent_invoice(r, payments))]
     out += list_charges(property_id=property_id)
     return sorted(out, key=lambda i: (i["due_date"], i["invoice_number"]), reverse=True)
 
 
 def resident_open_bills(resident: dict, payments: list[dict]) -> list[dict]:
-    """What a resident can pay right now: this month's rent and any unpaid bills."""
+    """What a resident can pay right now: this month's rent and any unpaid bills, earlier rent included."""
+    carry_unpaid_rent(resident["property_id"])
     out = [inv] if (inv := rent_invoice(resident, payments)) else []
     out += [c for c in list_charges(resident_id=resident["id"]) if c["status"] != "PAID"]
     return out
@@ -308,6 +450,9 @@ def resolve_bill(bill_id: str) -> Optional[dict]:
     resident = get_resident(resident_id) if resident_id and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month) else None
     if not resident:
         return None
+    stored = (db().collection("rent_ledger").document(bill_id).get().to_dict() or {}).get("charge_id")
+    if stored:  # opened before the month ended; it is a stored bill now
+        return get_charge(stored)
     return rent_invoice(resident, list_rent_payments(resident_id, month), month)
 
 
@@ -495,42 +640,69 @@ def _shift(month: str, by: int) -> str:
 
 
 def finance_report(company_id: str, property_id: Optional[str], month: str, months: int) -> dict:
-    props = [p for p in list_properties(company_id) if not property_id or p["id"] == property_id]
-    payments, residents, beds = [], [], 0
+    """Definitions follow finance_service.month_summary. A home that was switched off keeps its history here."""
+    props = [_with_id(d) for d in db().collection("properties").where("company_id", "==", company_id).stream()]
+    payments, residents, charges, deposits, beds = [], [], [], [], 0
     for p in props:
-        payments += list_payments(p["id"])
+        if property_id and p["id"] != property_id:
+            continue
+        carry_unpaid_rent(p["id"])
+        payments += list_payments(p["id"], status="SUCCESS")
         residents += residents_for_report(p["id"])
-        beds += sum(1 for _ in db().collection("beds").where("property_id", "==", p["id"]).stream())
-    charges = [c for p in props for c in list_charges(property_id=p["id"])]
+        charges += list_charges(property_id=p["id"])
+        deposits += [s.to_dict() for s in stream_all(db().collection("deposit_ledger").where("property_id", "==", p["id"]))]
+        beds += len(list_beds_by_property(p["id"])) if p.get("is_active", True) else 0
     current = this_month()
+    residents = [r for r in residents if r.get("status") in LIVE_STATUSES + ("CHECKED_OUT", "MOVED_OUT")]
+    joined_on = {r["id"]: to_local(r.get("check_in_date") or r.get("created_at"))[:10] for r in residents}
+    left_on = {r["id"]: to_local(r.get("actual_check_out_date"))[:10] for r in residents if r["status"] not in LIVE_STATUSES}
+    carried = {(c["resident_id"], c["billing_month"]): float(c["amount"]) for c in charges if c.get("carried")}
+    balances = {c["id"] for c in charges if c["invoice_type"] == MOVE_OUT_BALANCE}  # already billed once, as the bills they replace
+    rent_paid: dict[tuple, float] = {}
+    for x in payments:
+        if not x.get("charge_id"):
+            k = (x.get("resident_id"), x.get("billing_month"))
+            rent_paid[k] = round(rent_paid.get(k, 0) + float(x["amount"]), 2)
+
+    def rent_billed(r: dict, m: str) -> float:
+        left = left_on.get(r["id"])
+        if joined_on[r["id"]][:7] > m or (left is not None and left[:7] < m):
+            return 0.0
+        if (r["id"], m) in carried:
+            return carried[r["id"], m]
+        if CARRY_RENT_FROM <= m < current and (left or "")[:7] != m:
+            return rent_paid.get((r["id"], m), 0.0)  # the month ended with nothing owed
+        return float(r.get("monthly_rent") or 0)
 
     def summary(m: str) -> dict:
-        paid = [x for x in payments if x.get("status") == "SUCCESS" and (x.get("paid_at") or x.get("created_at") or "")[:7] == m]
+        paid = [x for x in payments if to_local(x.get("paid_at") or x.get("created_at"))[:7] == m]
         collected = round(sum(float(x["amount"]) for x in paid), 2)
         by_mode: dict[str, float] = {}
         for x in paid:
             mode = x.get("method") or "OTHER"
             by_mode[mode] = round(by_mode.get(mode, 0) + float(x["amount"]), 2)
-        end = f"{_shift(m, 1)}-01"
-        lived = [r for r in residents if r.get("status") in LIVE_STATUSES + ("CHECKED_OUT", "MOVED_OUT")
-                 and (r.get("check_in_date") or r.get("created_at") or "")[:10] < end
-                 and not ((r.get("actual_check_out_date") or "") and r["actual_check_out_date"][:10] < f"{m}-01")]
-        joined = sum(1 for r in residents if (r.get("check_in_date") or r.get("created_at") or "")[:7] == m
-                     and r.get("status") not in ("PENDING_APPROVAL", "REJECTED"))
-        left = sum(1 for r in residents if (r.get("actual_check_out_date") or "")[:7] == m)
-        billed = sum(float(r.get("monthly_rent") or 0) for r in lived) + sum(float(c["amount"]) for c in charges if c["billing_month"] == m)
-        billed_paid = sum(float(x["amount"]) for x in payments if x.get("status") == "SUCCESS" and x.get("billing_month") == m)
-        unpaid = max(0.0, billed - billed_paid) if m <= current else 0.0
-        n = len(lived)
+        as_of = min(f"{m}-31", today_iso())  # month end, or today for the current month
+        n = sum(1 for r in residents if joined_on[r["id"]] <= as_of and (r["id"] not in left_on or left_on[r["id"]] > as_of))
+        joined = sum(1 for d in joined_on.values() if d[:7] == m)
+        left = sum(1 for d in left_on.values() if d[:7] == m)
+        billed = round(sum(rent_billed(r, m) for r in residents) + sum(
+            float(c["amount"]) for c in charges if c["billing_month"] == m and not c.get("carried") and c["id"] not in balances), 2)
+        billed_paid = round(sum(float(x["amount"]) for x in payments
+                                if x.get("billing_month") == m and x.get("charge_id") not in balances), 2)
+        unpaid = amount_due([c for c in charges if c["billing_month"] <= m]) if m <= current else 0.0
+        if m == current or m < CARRY_RENT_FROM:  # this month's rent is not a stored bill yet; older months never were
+            unpaid += sum(max(0.0, rent_billed(r, m) - rent_paid.get((r["id"], m), 0.0)) for r in residents if r["id"] not in left_on)
+        moved = {t: round(sum(float(e["amount"]) for e in deposits if e["type"] == t and to_local(e["created_at"])[:7] == m), 2)
+                 for t in ("DEPOSIT_RECEIVED", "DEPOSIT_REFUNDED")}
         return {
             "month": m, "is_current": m == current, "collected": collected, "collected_by_mode": by_mode,
             "payment_count": len(paid), "spent": 0.0, "spent_by_category": {}, "profit": collected,
-            "margin_percent": 100.0 if collected else None, "billed": round(billed, 2), "billed_paid": round(billed_paid, 2),
+            "margin_percent": 100.0 if collected else None, "billed": billed, "billed_paid": billed_paid,
             "collection_rate_percent": round(min(billed_paid, billed) / billed * 100, 1) if billed else None,
             "unpaid_now": round(unpaid, 2), "residents": n, "joined": joined, "left": left, "net_growth": joined - left,
             "beds": beds, "occupancy_percent": round(min(n, beds) / beds * 100, 1) if beds else None,
             "revenue_per_resident": round(collected / n, 2) if n else None,
-            "deposits_received": 0.0, "deposits_refunded": 0.0,
+            "deposits_received": moved["DEPOSIT_RECEIVED"], "deposits_refunded": moved["DEPOSIT_REFUNDED"],
         }
 
     cur, prev = summary(month), summary(_shift(month, -1))

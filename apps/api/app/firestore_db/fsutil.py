@@ -4,16 +4,51 @@ Queries here only use equality filters plus document-id order. Firestore serves 
 automatic single-field indexes, so nothing in this backend needs a composite index deployed.
 """
 import random
+import threading
 import time
 import uuid
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterator, Optional, TypeVar
+from zoneinfo import ZoneInfo
 
+from app.core.config import settings
 from app.core.exceptions import ConflictError
 from app.firestore_db.client import db
 
 T = TypeVar("T")
 PAGE = 500
 MAX_TRIES = 12
+_retry_turn = threading.Lock()
+
+
+def now_local() -> datetime:
+    """The PG's wall clock. Due dates, "this month" and move-in/out days are decided by it, not by UTC."""
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(settings.PG_TIMEZONE))
+
+
+def today_iso() -> str:
+    return now_local().date().isoformat()
+
+
+def this_month() -> str:
+    return today_iso()[:7]
+
+
+def to_local(value: Optional[str]) -> str:
+    """A stored timestamp as "YYYY-MM-DDTHH:MM:SS" at the PG. Plain dates are returned as they are."""
+    if not value or len(value) <= 10:
+        return value or ""
+    try:
+        at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value[:19]
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(settings.PG_TIMEZONE)).isoformat()[:19]
+
+
+def month_start_utc(month: str) -> str:
+    """When a month begins at the PG, in the form timestamps are stored in."""
+    return datetime.fromisoformat(f"{month}-01").replace(tzinfo=ZoneInfo(settings.PG_TIMEZONE)).astimezone(timezone.utc).isoformat()
 
 
 def run_transaction(body: Callable[..., T]) -> T:
@@ -21,18 +56,34 @@ def run_transaction(body: Callable[..., T]) -> T:
     side effects outside the transaction, because it is run again when another request got in first.
 
     The client library retries without waiting (and not at all when a read is the part that lost), which
-    makes requests that arrive together keep colliding. The random pause lets them through one by one."""
+    makes requests that arrive together keep colliding: each holds a read lock the others need released, so
+    a burst could use up every try. Retries therefore take turns within this server; the random pause does
+    the same job between servers."""
     from google.api_core.exceptions import Aborted
     from google.cloud import firestore
 
     for attempt in range(MAX_TRIES):
         try:
-            return firestore.transactional(body)(db().transaction(max_attempts=1))
+            with _retry_turn if attempt else nullcontext():
+                return firestore.transactional(body)(db().transaction(max_attempts=1))
         except (Aborted, ValueError) as exc:
             if not isinstance(exc, Aborted) and not isinstance(exc.__cause__, Aborted):
                 raise
         time.sleep(random.uniform(0, min(1.5, 0.05 * 2**attempt)))
     raise ConflictError("Someone else is changing this right now. Please try again.")
+
+
+REPEAT_SECONDS = 20
+
+
+def is_repeat(doc: dict, key: Optional[str], **same) -> bool:
+    """Is `doc` the result of this very request, sent twice (double tap, or a retry after the reply was lost)?
+    Newer apps send a key per form. Older ones do not: for those, an identical entry seconds ago is the repeat."""
+    if any(doc.get(k) != v for k, v in same.items()):
+        return False
+    if key:
+        return doc.get("repeat_key") == key
+    return (doc.get("created_at") or "") > (datetime.now(timezone.utc) - timedelta(seconds=REPEAT_SECONDS)).isoformat()
 
 
 def stream_all(query) -> Iterator:

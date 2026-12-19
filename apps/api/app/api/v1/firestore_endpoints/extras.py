@@ -14,11 +14,13 @@ from app.core.exceptions import BadRequestError, NotFoundError, PermissionDenied
 from app.core.rate_limit import rate_limit
 from app.firestore_db import ops, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.fsutil import now_local, to_local
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
 
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 ID_PATTERN = r"^[A-Za-z0-9-]{1,64}$"  # `after` cursors: the last id of the page before
+MONTH_PATTERN = r"^20\d{2}-(0[1-9]|1[0-2])$"
 invoices_router = APIRouter()
 leads_router = APIRouter()
 public_router = APIRouter()
@@ -39,11 +41,12 @@ def _own_property(property_id: str, current_user: FSUser) -> dict:
 class BillCreate(BaseModel):
     property_id: str
     resident_id: str
-    invoice_type: str = "RENT"
-    amount: float = Field(gt=0, allow_inf_nan=False)
+    invoice_type: str = Field(default="RENT", max_length=50)
+    amount: float = Field(ge=0.01, le=99_999_999, allow_inf_nan=False)
     due_date: date
-    billing_month: Optional[str] = None
-    notes: Optional[str] = None
+    billing_month: Optional[str] = Field(default=None, pattern=MONTH_PATTERN)
+    notes: Optional[str] = Field(default=None, max_length=1000)
+    idempotency_key: Optional[str] = Field(default=None, max_length=100)  # see payments.RepeatKey
 
 
 @invoices_router.get("", status_code=status.HTTP_200_OK)
@@ -61,12 +64,12 @@ def create_invoice(payload: BillCreate, current_user: FSUser = Depends(require_f
         raise NotFoundError("Resident not found in this PG.")
     kind = (payload.invoice_type or "RENT").strip().upper()
     month = payload.billing_month or payload.due_date.isoformat()[:7]
-    if kind == "RENT" and month == ops.this_month():
-        raise BadRequestError("This month's rent is already billed automatically from their monthly rent. "
+    if kind == "RENT" and month >= ops.this_month():
+        raise BadRequestError("Rent is billed automatically every month from their monthly rent. "
                               "Pick another type (e.g. Electricity) for an extra charge.")
     bill = ops.create_charge(company_id=current_user.company_id, resident=resident, invoice_type=kind,
                              amount=payload.amount, due_date=payload.due_date.isoformat(), billing_month=month,
-                             notes=(payload.notes or "").strip() or None)
+                             notes=(payload.notes or "").strip() or None, repeat_key=payload.idempotency_key, once=True)
     return APIResponse(success=True, message="Bill created.", data=bill)
 
 
@@ -74,7 +77,7 @@ def create_invoice(payload: BillCreate, current_user: FSUser = Depends(require_f
 # finance
 # ---------------------------------------------------------------------------
 
-def finance(month: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), property_id: Optional[str] = Query(None),
+def finance(month: Optional[str] = Query(None, pattern=MONTH_PATTERN), property_id: Optional[str] = Query(None),
             months: int = Query(6, ge=3, le=12), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     if property_id:
         _own_property(property_id, current_user)
@@ -306,9 +309,9 @@ def receipt_pdf(receipt_id: str, current_user: FSUser = Depends(get_current_fs_u
     pdf = build_receipt_pdf(
         receipt_number=number, amount=float(p["amount"]), payment_mode=p.get("method") or "OTHER",
         payment_number=receipt_id[:8].upper(),
-        invoice_number=f"INV-{(p.get('billing_month') or '').replace('-', '')}-{(p.get('resident_id') or '')[:6].upper()}",
+        invoice_number=p.get("invoice_number") or f"INV-{(p.get('billing_month') or '').replace('-', '')}-{(p.get('resident_id') or '')[:6].upper()}",
         resident_name=p.get("resident_name") or "Resident", property_name=prop.get("name") or "PG",
-        issued_at=(p.get("paid_at") or p.get("created_at") or "")[:19].replace("T", " ") + " UTC",
+        issued_at=f"{to_local(p.get('paid_at') or p.get('created_at')).replace('T', ' ')} {now_local().tzname()}",
         transaction_ref=p.get("bank_reference"), billing_month=p.get("billing_month"),
     )
     return Response(content=pdf, media_type="application/pdf",
@@ -338,7 +341,7 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
             ok = p.get("status") == "SUCCESS"
             rows.append([p["id"][:8].upper(), prop.get("name", ""), p.get("resident_name") or "", p.get("room_number") or "",
                          f"{float(p['amount']):.2f}", p.get("method") or "", p.get("status") or "", p.get("billing_month") or "",
-                         (p.get("paid_at") or "")[:19].replace("T", " "), f"RCPT-{p['id'][:8].upper()}" if ok else "",
+                         to_local(p.get("paid_at")).replace("T", " "), f"RCPT-{p['id'][:8].upper()}" if ok else "",
                          p.get("bank_reference") or ""])
     return _csv(rows, "payments_report.csv")
 
