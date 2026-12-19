@@ -32,7 +32,7 @@ class WhatsAppCloudProvider(WhatsAppProvider):
                                "components": [{"type": "body", "parameters": [
                                    {"type": "text", "text": value} for value in parameters
                                ]}]}},
-            timeout=15,
+            timeout=(5, 10),  # connect, read
         )
         response.raise_for_status()
         return response.json()["messages"][0]["id"]

@@ -540,7 +540,7 @@ class TestUpiRentPaymentFlow:
         # 1. Invalid signature rejected
         bad_hook = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988"},
+            json={"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988", "status": "SUCCESS", "amount": 12000.00},
             headers={"X-Bank-Signature": "wrong-secret"},
         )
         assert bad_hook.status_code == 401
@@ -548,7 +548,7 @@ class TestUpiRentPaymentFlow:
         # 2. Valid bank webhook settles payment
         good_hook = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988"},
+            json={"transaction_ref": txn_ref, "bank_reference": "HDFCUTR9988", "status": "SUCCESS", "amount": 12000.00},
             headers={"X-Bank-Signature": secret},
         )
         assert good_hook.status_code == 200
@@ -596,7 +596,7 @@ class TestUpiRentPaymentFlow:
         assert no_sig_res.status_code == 401
 
         # 3. Valid HMAC-SHA256 signature of body succeeds
-        payload_dict = {"transaction_ref": txn_ref, "bank_reference": "ICICI987654321", "event_id": f"evt_{txn_ref}"}
+        payload_dict = {"transaction_ref": txn_ref, "bank_reference": "ICICI987654321", "event_id": f"evt_{txn_ref}", "status": "SUCCESS", "amount": "12000.00"}
         payload_bytes = json.dumps(payload_dict).encode("utf-8")
         calc_hmac = hmac.new(secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
 
@@ -677,7 +677,7 @@ class TestUpiRentPaymentFlow:
         # 1. Amount mismatch (expected 12000.00, received 500.00) rejected with 422
         bad_amt_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_1", "amount": 500.00},
+            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_1", "amount": 500.00, "status": "SUCCESS"},
             headers={"X-Bank-Signature": secret},
         )
         assert bad_amt_res.status_code == 422
@@ -687,7 +687,7 @@ class TestUpiRentPaymentFlow:
         # 2. Currency mismatch (expected INR, received USD) rejected with 422
         bad_curr_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_2", "amount": 12000.00, "currency": "USD"},
+            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_2", "amount": 12000.00, "currency": "USD", "status": "SUCCESS"},
             headers={"X-Bank-Signature": secret},
         )
         assert bad_curr_res.status_code == 422
@@ -697,7 +697,7 @@ class TestUpiRentPaymentFlow:
         # 3. Matching amount and currency succeeds
         good_res = client.post(
             "/api/v1/payments/upi/webhook/bank",
-            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_3", "amount": 12000.00, "currency": "INR"},
+            json={"transaction_ref": txn_ref, "bank_reference": "UTR_AMT_3", "amount": 12000.00, "currency": "INR", "status": "SUCCESS"},
             headers={"X-Bank-Signature": secret},
         )
         assert good_res.status_code == 200

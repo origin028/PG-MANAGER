@@ -4,24 +4,24 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 import sqlalchemy as sa
 
 from app.dependencies import (
+    accessible_property_ids,
     get_current_active_resident,
     get_current_user,
     get_db,
     require_roles,
     verify_property_access,
 )
-from app.models.user import User, UserPropertyAccess
+from app.models.user import User
 from app.models.invoice import Invoice
 from app.models.property import Property
 from app.models.receipt import Receipt
 from app.models.resident import Resident
 from app.models.payment import Payment
-from app.models.webhook_event import ProcessedWebhookEvent
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.integrations.payment_gateway import RazorpayGateway, MockPaymentGateway, get_payment_gateway
@@ -53,6 +53,8 @@ from app.schemas.payment import (
     PaymentDetailRead,
     PaymentHistoryItemRead,
 )
+from app.services.payment_bank_webhook import process_bank_notification
+from app.services.receipt_delivery_service import schedule_receipt_delivery
 from app.services.settlement_service import WebhookSettlementService
 from app.services.payment_link_service import PaymentLinkService
 from app.services.upi_payment_service import (
@@ -67,6 +69,11 @@ from app.services.upi_payment_service import (
 )
 
 router = APIRouter()
+
+
+async def get_raw_body(request: Request) -> bytes:
+    """Reads the exact request bytes, so webhook handlers can be plain ``def`` (run off the event loop)."""
+    return await request.body()
 
 
 @router.post("/links", response_model=APIResponse[PaymentLinkRead], status_code=status.HTTP_201_CREATED)
@@ -170,8 +177,9 @@ def send_payment_link_whatsapp(
 
 
 @router.post("/webhook/razorpay", status_code=status.HTTP_200_OK)
-async def handle_razorpay_webhook(
-    request: Request,
+def handle_razorpay_webhook(
+    background_tasks: BackgroundTasks,
+    raw_body: bytes = Depends(get_raw_body),
     x_razorpay_signature: Optional[str] = Header(None, alias="X-Razorpay-Signature"),
     db: Session = Depends(get_db),
 ):
@@ -190,9 +198,7 @@ async def handle_razorpay_webhook(
             detail="Missing required X-Razorpay-Signature header.",
         )
 
-    # Read raw body bytes for exact HMAC SHA256 signature verification
-    raw_body = await request.body()
-
+    # Exact raw body bytes are needed for HMAC SHA256 signature verification
     if not gateway.verify_webhook_signature(
         raw_body, x_razorpay_signature, secret
     ):
@@ -247,15 +253,8 @@ async def handle_razorpay_webhook(
                 detail=msg,
             )
 
-        # Trigger immediate inline delivery attempt for the new receipt if WhatsApp is configured;
-        # otherwise receipt remains PENDING in outbox for the delivery worker.
-        if receipt and settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN:
-            try:
-                from app.services.receipt_delivery_service import ReceiptDeliveryService
-                delivery_service = ReceiptDeliveryService(db)
-                delivery_service.deliver_receipt(receipt.id)
-            except Exception:
-                pass  # Delivery failures never roll back settled payments
+        # Deliver after the response is sent; until it succeeds the receipt stays PENDING in the outbox.
+        schedule_receipt_delivery(background_tasks, db, receipt)
 
         return {"status": "ok", "message": msg}
 
@@ -665,24 +664,9 @@ def get_payment_history(
         if property_id:
             verify_property_access(property_id, current_user, db)
             stmt = stmt.where(Payment.property_id == property_id)
-        elif current_user.role.name == "SUPER_ADMIN":
-            stmt = stmt.join(Property, Payment.property_id == Property.id).where(
-                Property.company_id == current_user.company_id
-            )
         else:
-            assigned_ids = list(
-                db.scalars(
-                    sa.select(UserPropertyAccess.property_id).where(
-                        UserPropertyAccess.user_id == current_user.id
-                    )
-                ).all()
-            )
-            if assigned_ids:
-                stmt = stmt.where(Payment.property_id.in_(assigned_ids))
-            else:
-                stmt = stmt.join(Property, Payment.property_id == Property.id).where(
-                    Property.company_id == current_user.company_id
-                )
+            # Assignments alone are not trusted: this also keeps to the caller's own company.
+            stmt = stmt.where(Payment.property_id.in_(accessible_property_ids(current_user, db)))
 
     if status_filter and status_filter.strip().upper() != "ALL":
         stmt = stmt.where(Payment.status == status_filter.strip().upper())
@@ -965,6 +949,7 @@ def verify_upi_payment_attempt(
 def admin_settle_upi_payment(
     payment_id: uuid.UUID,
     payload: UpiAdminSettleRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
     db: Session = Depends(get_db),
 ):
@@ -986,14 +971,7 @@ def admin_settle_upi_payment(
         notes=payload.notes,
     )
 
-    # Trigger immediate inline delivery attempt for the new receipt if WhatsApp is configured
-    if receipt and settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN:
-        try:
-            from app.services.receipt_delivery_service import ReceiptDeliveryService
-            delivery_service = ReceiptDeliveryService(db)
-            delivery_service.deliver_receipt(str(receipt.id))
-        except Exception:
-            pass  # Delivery failures never roll back settled payments
+    schedule_receipt_delivery(background_tasks, db, receipt)
 
     msg = "Payment verified and invoice settled." if newly_settled else "Payment already settled (idempotent)."
     return APIResponse(
@@ -1007,6 +985,7 @@ def admin_settle_upi_payment(
 def admin_reconcile_upi_payment(
     payment_id: uuid.UUID,
     payload: UpiAdminReconcileRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
     db: Session = Depends(get_db),
 ):
@@ -1044,13 +1023,7 @@ def admin_reconcile_upi_payment(
         admin_user=current_user,
         notes=payload.notes,
     )
-    if receipt and settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN:
-        try:
-            from app.services.receipt_delivery_service import ReceiptDeliveryService
-            delivery_service = ReceiptDeliveryService(db)
-            delivery_service.deliver_receipt(str(receipt.id))
-        except Exception:
-            pass
+    schedule_receipt_delivery(background_tasks, db, receipt)
 
     msg = "Payment verified and invoice settled." if newly_settled else "Payment already settled (idempotent)."
     return APIResponse(
@@ -1061,14 +1034,19 @@ def admin_reconcile_upi_payment(
 
 
 @router.post("/upi/webhook/bank", status_code=status.HTTP_200_OK)
-async def bank_direct_upi_webhook(
+def bank_direct_upi_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
+    raw_body: bytes = Depends(get_raw_body),
     db: Session = Depends(get_db),
 ):
     """
     Direct bank webhook for automated UPI collection notifications.
     Validates X-Bank-Signature with constant-time HMAC verification against UPI_BANK_WEBHOOK_SECRET,
     enforces replay/duplicate prevention via ProcessedWebhookEvent, and atomically settles the payment.
+
+    Required to settle: ``transaction_ref``, ``bank_reference`` (or utr/rrn), ``status`` stating success and
+    ``amount`` in rupees equal to the requested amount. Anything else is recorded for manual review.
     """
     if not settings.UPI_BANK_WEBHOOK_SECRET:
         raise HTTPException(
@@ -1082,8 +1060,6 @@ async def bank_direct_upi_webhook(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing X-Bank-Signature header.",
         )
-
-    raw_body = await request.body()
 
     # Calculate HMAC-SHA256 digest of raw request payload
     expected_hmac = hmac.new(
@@ -1107,83 +1083,16 @@ async def bank_direct_upi_webhook(
     except Exception:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.")
 
-    txn_ref = payload.get("transaction_ref") or payload.get("tr")
-    bank_utr = payload.get("bank_reference") or payload.get("utr") or payload.get("rrn") or f"BANK-{txn_ref}"
-    event_id = payload.get("event_id") or f"upi_bank_{txn_ref}_{bank_utr}"
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.")
 
-    if not txn_ref:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Missing transaction_ref.")
+    result = process_bank_notification(db, payload, raw_body)
+    schedule_receipt_delivery(background_tasks, db, result.receipt)
 
-    # Replay protection: check ProcessedWebhookEvent table
-    existing_event = db.scalar(
-        sa.select(ProcessedWebhookEvent).where(
-            ProcessedWebhookEvent.provider == "UPI_BANK",
-            ProcessedWebhookEvent.event_id == event_id,
-        )
-    )
-    if existing_event:
-        return {"status": "ok", "message": "Webhook already processed (idempotent duplicate)."}
-
-    payment = db.scalar(sa.select(Payment).where(Payment.gateway_order_id == txn_ref))
-    if not payment:
-        raise NotFoundError("Payment with transaction ref not found.")
-
-    # Validate amount and currency if present in bank webhook payload
-    payload_amount = payload.get("amount") or payload.get("am")
-    if payload_amount is not None:
-        try:
-            paid_amount = Decimal(str(payload_amount))
-            if paid_amount != Decimal(str(payment.amount)):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=f"Amount mismatch: received {paid_amount}, expected {payment.amount}.",
-                )
-        except (ValueError, TypeError, ArithmeticError):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Invalid amount format in bank webhook payload.",
-            )
-
-    currency = payload.get("currency") or payload.get("cu")
-    if currency and str(currency).upper() != "INR":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"Unsupported currency '{currency}'. Only INR is accepted.",
-        )
-
-    service = UpiPaymentService(db)
-    payment, receipt, newly_settled = service.settle_trusted_payment(
-        payment_id=payment.id,
-        bank_reference=bank_utr,
-        event_id=event_id,
-    )
-
-    # Record event in ProcessedWebhookEvent
-    db.add(
-        ProcessedWebhookEvent(
-            provider="UPI_BANK",
-            event_id=event_id,
-            event_type="UPI_CREDIT_NOTIFICATION",
-            status="PROCESSED",
-        )
-    )
-    db.commit()
-
-    # Trigger immediate inline delivery attempt for the new receipt if WhatsApp is configured
-    if receipt and settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN:
-        try:
-            from app.services.receipt_delivery_service import ReceiptDeliveryService
-            delivery_service = ReceiptDeliveryService(db)
-            delivery_service.deliver_receipt(str(receipt.id))
-        except Exception:
-            pass  # Delivery failures never roll back settled payments
-
-    return {
-        "status": "ok",
-        "message": "UPI payment settled via direct bank webhook." if newly_settled else "Payment already settled.",
-        "payment_number": payment.payment_number,
-    }
-
+    body = {"status": "recorded_for_review" if result.for_review else "ok", "message": result.message}
+    if result.payment:
+        body["payment_number"] = result.payment.payment_number
+    return body
 
 
 @router.post("/manual", response_model=APIResponse[ManualPaymentRead], status_code=status.HTTP_201_CREATED)

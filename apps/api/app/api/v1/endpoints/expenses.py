@@ -13,7 +13,7 @@ from app.models.property import Property
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.expense import ExpenseCreate, ExpenseListResponse, ExpenseRead, ExpenseUpdate
-from app.services.audit_service import record_audit_log
+from app.services.audit_service import describe_changes, record_audit_log
 
 router = APIRouter()
 
@@ -213,6 +213,7 @@ def update_expense(
         )
         return APIResponse(success=True, message="No changes requested.", data=read_data)
 
+    before = {field: getattr(expense, field) for field in update_data}
     if "category" in update_data and update_data["category"]:
         expense.category = update_data["category"].upper()
     if "title" in update_data and update_data["title"]:
@@ -237,7 +238,7 @@ def update_expense(
         user_role=current_user.role.name if current_user.role else None,
         property_id=expense.property_id,
         resource_id=str(expense.id),
-        details={"updated_fields": list(update_data.keys())},
+        details={"updated_fields": list(update_data.keys()), "changes": describe_changes(before, expense)},
     )
 
     db.commit()

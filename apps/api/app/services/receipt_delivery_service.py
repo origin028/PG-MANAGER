@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from fastapi import BackgroundTasks
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 from app.integrations.whatsapp import WhatsAppCloudProvider
@@ -208,3 +209,23 @@ class ReceiptDeliveryService:
             if success:
                 sent_count += 1
         return sent_count
+
+
+def schedule_receipt_delivery(background_tasks: BackgroundTasks, db: Session, receipt: Optional[Receipt]) -> None:
+    """Attempts WhatsApp delivery once the HTTP response has been sent.
+
+    The receipt row is the outbox: if the process stops or the send fails, it stays PENDING and
+    ``scripts/run_receipt_delivery_worker.py`` delivers it later.
+    """
+    if receipt and settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN:
+        # The request's own session is closing by then, so the task opens a new one.
+        background_tasks.add_task(_deliver_in_new_session, sessionmaker(bind=db.get_bind()), receipt.id)
+
+
+def _deliver_in_new_session(session_factory: sessionmaker, receipt_id: uuid.UUID) -> None:
+    with session_factory() as db:
+        try:
+            ReceiptDeliveryService(db).deliver_receipt(receipt_id)
+        except Exception:
+            # Delivery problems never affect the settled payment.
+            logger.exception("Receipt %s could not be delivered; it stays in the outbox.", receipt_id)

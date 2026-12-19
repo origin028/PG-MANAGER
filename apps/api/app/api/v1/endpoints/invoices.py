@@ -29,8 +29,9 @@ from app.schemas.invoice import (
     ResidentInvoiceDetail,
     ResidentInvoiceItem,
 )
-from app.services.audit_service import record_audit_log
+from app.services.audit_service import describe_changes, record_audit_log
 from app.services.notification_service import NotificationService
+from app.services.payment_state import check_invoice_status_change, lock_invoice
 
 router = APIRouter()
 
@@ -234,17 +235,19 @@ def list_invoices(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Lists monthly invoices for a property with resident and room metadata."""
-    verify_property_access(property_id, current_user, db)
+    """Lists monthly invoices for a property with resident and room metadata. Residents get only their own."""
+    query = sa.select(Invoice).where(Invoice.property_id == property_id)
+    if current_user.role.name == "RESIDENT":
+        resident = get_current_active_resident(current_user, db)
+        if resident.property_id != property_id:
+            raise PermissionDeniedError("Access denied. Residents can only view their own invoices.")
+        query = query.where(Invoice.resident_id == resident.id)
+    else:
+        verify_property_access(property_id, current_user, db)
     prop = db.get(Property, property_id)
     prop_name = prop.name if prop else None
 
-    invoices = (
-        db.query(Invoice)
-        .filter(Invoice.property_id == property_id)
-        .order_by(Invoice.due_date.desc(), Invoice.created_at.desc())
-        .all()
-    )
+    invoices = db.scalars(query.order_by(Invoice.due_date.desc(), Invoice.created_at.desc())).all()
 
     summaries = []
     for inv in invoices:
@@ -365,12 +368,17 @@ def update_invoice(
             data=InvoiceRead.model_validate(invoice),
         )
 
+    # Settlements take this lock too, so the checks below see the final payment state.
+    invoice = lock_invoice(db, invoice_id)
+    if not invoice:
+        raise NotFoundError("Invoice not found.")
+    before = {field: getattr(invoice, field) for field in update_data}
+
     if "status" in update_data and update_data["status"]:
         new_status = update_data["status"].upper()
         if new_status not in ("PENDING", "OVERDUE", "CANCELLED"):
             raise BadRequestError("Status can only be set to PENDING, OVERDUE or CANCELLED. Record a payment to mark a bill paid.")
-        if new_status == "CANCELLED" and float(invoice.paid_amount) > 0:
-            raise ConflictError("Cannot cancel an invoice with recorded payments.")
+        check_invoice_status_change(db, invoice, new_status)
         invoice.status = new_status
 
     if "due_date" in update_data and update_data["due_date"]:
@@ -388,7 +396,7 @@ def update_invoice(
         user_role=current_user.role.name if current_user.role else None,
         property_id=invoice.property_id,
         resource_id=str(invoice.id),
-        details={"updated_fields": list(update_data.keys())},
+        details={"updated_fields": list(update_data.keys()), "changes": describe_changes(before, invoice)},
     )
 
     db.commit()
