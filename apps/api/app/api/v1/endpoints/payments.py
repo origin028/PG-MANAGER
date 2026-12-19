@@ -21,8 +21,9 @@ from app.models.user import User
 from app.models.invoice import Invoice
 from app.models.property import Property
 from app.models.receipt import Receipt
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.payment import Payment
+from app.core.clock import day_start, today, tz
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.integrations.payment_gateway import RazorpayGateway, MockPaymentGateway, get_payment_gateway
@@ -60,6 +61,7 @@ from app.schemas.payment import (
 )
 from app.services.payment_bank_webhook import process_bank_notification
 from app.services.receipt_delivery_service import schedule_receipt_delivery
+from app.services.payment_reservation_service import RESERVE_FOR, check_not_reserved, reuse_payment_request
 from app.services.settlement_service import WebhookSettlementService
 from app.services.payment_link_service import PaymentLinkService
 from app.services.upi_payment_service import (
@@ -191,7 +193,13 @@ def handle_razorpay_webhook(
     db: Session = Depends(get_db),
 ):
     """Secure webhook endpoint for incoming Razorpay payment notifications."""
-    gateway = get_payment_gateway()
+    try:
+        gateway = get_payment_gateway()
+    except ValueError as exc:  # no keys in production
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay webhook processing is not configured.",
+        ) from exc
     secret = settings.RAZORPAY_WEBHOOK_SECRET or ("mock_webhook_secret" if isinstance(gateway, MockPaymentGateway) else "")
     if not secret:
         raise HTTPException(
@@ -224,22 +232,29 @@ def handle_razorpay_webhook(
             detail="Invalid JSON payload.",
         )
 
+    def inside(value: Any, *path: str) -> Dict[str, Any]:
+        """The object at ``path``, or an empty one when any part of it is missing or not an object."""
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.")
     event_id = payload.get("event_id") or payload.get("id")
     event_type = payload.get("event")
-    event_payload = payload.get("payload", {})
+    payment_entity = inside(payload, "payload", "payment", "entity")
 
     settlement_service = WebhookSettlementService(db)
 
     # Handle payment.captured (successful payment)
     if event_type == "payment.captured":
-        payment_entity = event_payload.get("payment", {}).get("entity", {})
         order_id = payment_entity.get("order_id")
         provider_payment_id = payment_entity.get("id")
         amount = payment_entity.get("amount")  # in paise
-        currency = payment_entity.get("currency", "INR")
+        currency = payment_entity.get("currency") or "INR"
         method = payment_entity.get("method")
 
-        if not order_id or not provider_payment_id or amount is None:
+        if not order_id or not provider_payment_id or not isinstance(amount, int):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Incomplete payment entity in webhook payload.",
@@ -255,6 +270,7 @@ def handle_razorpay_webhook(
             raw_event=payload,
         )
         if not success:
+            settlement_service.report_unapplied(order_id, provider_payment_id, amount, currency, msg)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=msg,
@@ -266,7 +282,6 @@ def handle_razorpay_webhook(
         return {"status": "ok", "message": msg}
 
     elif event_type == "payment.failed":
-        payment_entity = event_payload.get("payment", {}).get("entity", {})
         order_id = payment_entity.get("order_id")
         provider_payment_id = payment_entity.get("id")
         error_desc = payment_entity.get("error_description")
@@ -296,7 +311,7 @@ def create_payment_request(payload: PaymentRequestCreate, current_user: User = D
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Residents can only pay their own invoices.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)
@@ -309,8 +324,8 @@ def create_payment_request(payload: PaymentRequestCreate, current_user: User = D
 
     existing = db.scalar(sa.select(Payment).where(Payment.invoice_id == invoice.id, Payment.idempotency_key == payload.idempotency_key))
     if existing:
-        if Decimal(str(existing.amount)) != payload.amount:
-            raise ConflictError("Idempotency key was already used with a different amount.")
+        reuse_payment_request(db, invoice, existing, payload.amount, datetime.now(timezone.utc))
+        db.commit()
         return APIResponse(
             success=True,
             message="Payment request already exists.",
@@ -330,10 +345,7 @@ def create_payment_request(payload: PaymentRequestCreate, current_user: User = D
         )
 
     now = datetime.now(timezone.utc)
-    reserved = db.scalar(sa.select(sa.func.coalesce(sa.func.sum(Payment.amount), 0)).where(Payment.invoice_id == invoice.id, Payment.status == "PENDING", Payment.reservation_expires_at > now))
-    outstanding = Decimal(str(invoice.amount)) - Decimal(str(invoice.paid_amount)) - Decimal(str(reserved))
-    if payload.amount > outstanding:
-        raise ConflictError("Requested amount exceeds the invoice outstanding balance.")
+    check_not_reserved(db, invoice, payload.amount, now)
     try:
         gateway = RazorpayGateway(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
     except ValueError as exc:
@@ -342,7 +354,7 @@ def create_payment_request(payload: PaymentRequestCreate, current_user: User = D
         else:
             raise HTTPException(status_code=503, detail="Online payment gateway is not configured.") from exc
     payment = Payment(property_id=invoice.property_id, invoice_id=invoice.id, resident_id=resident.id,
-                      payment_number=f"PAY-{uuid.uuid4().hex[:20].upper()}", amount=payload.amount, payment_mode="UPI", status="PENDING", idempotency_key=payload.idempotency_key, reservation_expires_at=now + timedelta(minutes=15))
+                      payment_number=f"PAY-{uuid.uuid4().hex[:20].upper()}", amount=payload.amount, payment_mode="UPI", status="PENDING", idempotency_key=payload.idempotency_key, reservation_expires_at=now + RESERVE_FOR)
     try:
         order = gateway.create_order(int(payload.amount * 100), "INR", payment.payment_number, {"invoice_id": str(invoice.id), "payment_number": payment.payment_number})
     except Exception as exc:
@@ -384,7 +396,7 @@ def get_payment_status(
         resident = db.get(Resident, payment.resident_id)
         if not resident or resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(payment.property_id, current_user, db)
@@ -436,7 +448,7 @@ def verify_payment_checkout(
         resident = db.get(Resident, payment.resident_id)
         if not resident or resident.user_id != current_user.id:
             raise PermissionDeniedError("Access denied.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(payment.property_id, current_user, db)
@@ -686,7 +698,7 @@ def get_payment_history(
         resident = db.scalar(sa.select(Resident).where(Resident.user_id == current_user.id))
         if not resident:
             raise PermissionDeniedError("Resident profile not found for this account.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
         stmt = stmt.where(Payment.resident_id == resident.id)
     else:
@@ -1081,8 +1093,7 @@ def get_admin_payment_stats(
             sa.select(Payment).where(Payment.property_id == property_id)
         ).all()
     )
-    now = datetime.now(timezone.utc)
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start = day_start(today().replace(day=1))
 
     total_payments = len(payments)
     successful_payments = sum(1 for p in payments if (p.status or "").upper() in ("PAID", "SUCCESS"))
@@ -1304,6 +1315,31 @@ def bank_direct_upi_webhook(
     return body
 
 
+# How long an identical entry on the same bill counts as a double tap rather than more money.
+DOUBLE_TAP = timedelta(seconds=60)
+
+
+def _check_received_once(db: Session, invoice: Invoice, amount: Decimal, mode: str, reference: Optional[str]) -> Optional[str]:
+    """Refuses money recorded twice on a *locked* invoice. Returns the reference to store.
+
+    The stored reference has to be unique, but one cheque or transfer can pay several bills, so from
+    the second bill on it gets a number ("UTR123 #2")."""
+    same_bill = sa.select(Payment.id).where(Payment.invoice_id == invoice.id, Payment.status.in_(("PAID", "SUCCESS")))
+    if db.scalar(same_bill.where(
+        Payment.amount == amount, Payment.payment_mode == mode, Payment.reservation_expires_at.is_(None),
+        Payment.created_at > datetime.now(timezone.utc) - DOUBLE_TAP,
+    ).limit(1)):
+        raise ConflictError("The same payment was saved on this bill a moment ago. If you were really paid twice, add it again in a minute.")
+    reference = (reference or "").strip()
+    if not reference:
+        return None
+    family = sa.or_(Payment.gateway_payment_id == reference, Payment.gateway_payment_id.startswith(f"{reference} #", autoescape=True))
+    if sum(c.isdigit() for c in reference) >= 6 and db.scalar(same_bill.where(family).limit(1)):
+        raise ConflictError(f"Reference '{reference}' is already recorded on this bill.")
+    used = db.scalar(sa.select(sa.func.count(Payment.id)).where(family)) or 0
+    return f"{reference[:140]} #{used + 1}" if used else reference
+
+
 @router.post("/manual", response_model=APIResponse[ManualPaymentRead], status_code=status.HTTP_201_CREATED)
 def record_manual_payment(
     payload: ManualPaymentCreate,
@@ -1323,6 +1359,7 @@ def record_manual_payment(
     outstanding = Decimal(str(invoice.amount)) - Decimal(str(invoice.paid_amount))
     if payload.amount > outstanding:
         raise ConflictError(f"Payment amount INR {payload.amount} exceeds remaining invoice balance INR {outstanding}.")
+    reference = _check_received_once(db, invoice, payload.amount, payload.payment_mode.upper(), payload.reference_number)
 
     now = datetime.now(timezone.utc)
     payment_number = f"PAY-MAN-{uuid.uuid4().hex[:14].upper()}"
@@ -1333,9 +1370,10 @@ def record_manual_payment(
         payment_number=payment_number,
         amount=payload.amount,
         payment_mode=payload.payment_mode.upper(),
-        gateway_payment_id=payload.reference_number or f"REF-{uuid.uuid4().hex[:12].upper()}",
+        gateway_payment_id=reference or f"REF-{uuid.uuid4().hex[:12].upper()}",
         status="PAID",
         paid_at=now,
+        notes=payload.notes,
     )
     db.add(payment)
     db.flush()
@@ -1477,7 +1515,7 @@ def process_demo_payment(
     if current_user.role.name == "RESIDENT":
         if resident.user_id != current_user.id:
             raise PermissionDeniedError("Residents can only pay their own invoices.")
-        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status != "ACTIVE":
+        if getattr(current_user, "approval_status", "APPROVED") != "APPROVED" or resident.status not in LIVING_STATUSES:
             raise PermissionDeniedError("Resident account is pending admin approval or inactive.")
     else:
         verify_property_access(invoice.property_id, current_user, db)
@@ -1648,8 +1686,12 @@ def collect_rent(
         raise BadRequestError("Collection amount must be greater than zero.")
     if payload.collect_amount > outstanding:
         raise ConflictError(f"Collection amount INR {payload.collect_amount} exceeds outstanding balance INR {outstanding}.")
+    reference = _check_received_once(
+        db, invoice, payload.collect_amount, payload.payment_mode.upper(), payload.transaction_reference)
 
     now = payload.collection_date or datetime.now(timezone.utc)
+    if not now.tzinfo:  # typed in by the owner, so it is the time at the PG
+        now = now.replace(tzinfo=tz())
     payment_number = f"PAY-COL-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
 
     payment = Payment(
@@ -1659,10 +1701,11 @@ def collect_rent(
         payment_number=payment_number,
         amount=payload.collect_amount,
         payment_mode=payload.payment_mode.upper(),
-        gateway_order_id=payload.transaction_reference or f"OFFLINE-{uuid.uuid4().hex[:8]}",
-        gateway_payment_id=payload.transaction_reference or f"OFFLINE-{uuid.uuid4().hex[:8]}",
+        gateway_order_id=reference or f"OFFLINE-{uuid.uuid4().hex[:8]}",
+        gateway_payment_id=reference or f"OFFLINE-{uuid.uuid4().hex[:8]}",
         status="SUCCESS",
         paid_at=now,
+        notes=payload.notes,
     )
     db.add(payment)
     db.flush()

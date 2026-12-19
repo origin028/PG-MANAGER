@@ -10,7 +10,7 @@ from app.models.notice import Notice
 from app.models.property import Property
 from app.models.resident import Resident
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.notice import NoticeCreate, NoticeRead, NoticeUpdate
 from app.services.audit_service import record_audit_log
 from app.services.notification_service import NotificationService
@@ -178,7 +178,7 @@ def update_notice(
 
     verify_property_access(notice.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Notice)
     if not update_data:
         read_data = NoticeRead(
             id=notice.id,

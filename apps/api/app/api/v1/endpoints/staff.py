@@ -9,7 +9,7 @@ from app.dependencies import accessible_property_ids, get_current_user, get_db, 
 from app.models.property import Property
 from app.models.staff import Staff
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.staff import StaffCreate, StaffRead, StaffUpdate
 from app.services.audit_service import record_audit_log
 
@@ -183,7 +183,7 @@ def update_staff(
 
     verify_record_access(staff.company_id, staff.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Staff)
     if not update_data:
         read_data = StaffRead(
             id=staff.id,

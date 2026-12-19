@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.services.file_service import FileService
 from app.services.deposit_service import DepositService, compute_exit_settlement
+from app.core.clock import today
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
 from app.core.security import get_password_hash
 from pydantic import BaseModel, Field
@@ -22,12 +23,14 @@ from app.dependencies import accessible_property_ids, get_current_user, get_db, 
 from app.models.bed import Bed
 from app.models.invoice import Invoice
 from app.models.property import Property
-from app.models.resident import Resident
+from app.models.payment import Payment
+from app.models.receipt import Receipt
+from app.models.resident import LIVING_STATUSES as LIVING, Resident
 from app.models.role import Role
 from app.models.room import Room
 from app.models.user import User
 from app.repositories.resident_repository import ResidentRepository
-from app.schemas.common import APIResponse, PaginatedData
+from app.schemas.common import APIResponse, PaginatedData, sent_changes
 from app.schemas.resident import (
     AdminResidentOnboardRequest,
     KYCActionRequest,
@@ -130,7 +133,6 @@ def _build_resident_detail(resident: Resident, db: Session) -> ResidentDetailRea
     ]
     return detail
 
-LIVING = ("ACTIVE", "NOTICE_PERIOD")
 
 router = APIRouter()
 
@@ -264,7 +266,7 @@ def onboard_resident(
         city=payload.city,
         state=payload.state,
         pincode=payload.pincode,
-        check_in_date=payload.check_in_date or date.today(),
+        check_in_date=payload.check_in_date or today(),
         monthly_rent=rent_val,
         status="ACTIVE",
         kyc_status="PENDING",
@@ -628,6 +630,8 @@ def approve_resident_registration(
         )
         resident.room_id = bed.room_id
         resident.bed_id = bed.id
+        if payload.monthly_rent is None and not resident.monthly_rent:
+            resident.monthly_rent = bed.monthly_rent or 0  # same as a resident the owner adds
     elif payload.room_id:
         resident.room_id = usable_room(db, payload.room_id, resident.property_id).id
 
@@ -849,6 +853,30 @@ def reject_resident_registration(
     )
 
 
+def _pay_bills_from_deposit(db: Session, bills: List[Invoice], covered: Decimal) -> None:
+    """Records the part of the deposit kept for unpaid bills as payments on those bills, oldest first.
+
+    Without this they would stay unpaid in full and the owner would collect the same money twice."""
+    now = datetime.now(timezone.utc)
+    for bill in bills:
+        amount = min(covered, Decimal(str(bill.amount)) - Decimal(str(bill.paid_amount)))
+        if amount <= 0:
+            continue
+        covered -= amount
+        payment = Payment(
+            property_id=bill.property_id, invoice_id=bill.id, resident_id=bill.resident_id,
+            payment_number=f"PAY-DEP-{uuid.uuid4().hex[:14].upper()}", amount=amount, payment_mode="DEPOSIT",
+            status="PAID", paid_at=now, notes="Taken from the security deposit on move-out",
+        )
+        db.add(payment)
+        db.flush()
+        db.add(Receipt(
+            payment_id=payment.id, invoice_id=bill.id, amount=amount, issued_at=now,
+            receipt_number=f"RCT-DEP-{uuid.uuid4().hex[:14].upper()}",
+        ))
+        bill.paid_amount = Decimal(str(bill.paid_amount)) + amount
+        bill.status = "PAID" if bill.paid_amount >= Decimal(str(bill.amount)) else "PARTIALLY_PAID"
+
 
 @router.post(
     "/{resident_id}/checkout",
@@ -866,9 +894,6 @@ def checkout_resident(
     Reconciles outstanding invoices against security deposit, releases allocated bed,
     and transitions resident status to CHECKED_OUT.
     """
-    from datetime import date
-    from app.services.audit_service import record_audit_log
-
     resident = db.scalar(
         sa.select(Resident).where(Resident.id == resident_id).with_for_update().execution_options(populate_existing=True)
     )
@@ -879,6 +904,8 @@ def checkout_resident(
 
     if resident.status == "CHECKED_OUT":
         raise BadRequestError("Resident has already been checked out.")
+    if resident.status not in LIVING:
+        raise BadRequestError("Only a current resident can be checked out.")
 
     # 1. Sum unpaid invoice balances
     unpaid_invoices = db.scalars(
@@ -886,6 +913,9 @@ def checkout_resident(
             Invoice.resident_id == resident.id,
             Invoice.status.in_(OPEN),
         )
+        .order_by(Invoice.due_date, Invoice.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).all()
     unpaid_dues = sum((Decimal(str(inv.amount)) - Decimal(str(inv.paid_amount)) for inv in unpaid_invoices), Decimal("0.00"))
     damage_charges = payload.damage_charges or Decimal("0.00")
@@ -901,6 +931,7 @@ def checkout_resident(
             f"refundable deposit. Please collect outstanding dues or enable force_checkout=true."
         )
     settlement = deposit_service.settle_exit(resident, current_user.company_id, unpaid_dues, damage_charges, current_user.id)
+    _pay_bills_from_deposit(db, unpaid_invoices, min(settlement.deducted_from_deposit, unpaid_dues))
     deposit = settlement.deposit_held
     total_deductions = settlement.deductions
     refund_amount = settlement.refund
@@ -918,7 +949,7 @@ def checkout_resident(
         resident.bed_id = None
 
     # 3. Transition resident and user state
-    checkout_dt = payload.check_out_date or payload.expected_check_out_date or date.today()
+    checkout_dt = payload.check_out_date or payload.expected_check_out_date or today()
     resident.status = "CHECKED_OUT"
     resident.expected_check_out_date = checkout_dt
     resident.actual_check_out_date = checkout_dt
@@ -1067,6 +1098,18 @@ def get_resident_detail(
     )
 
 
+def _move_back_in(db: Session, resident: Resident, login: Optional[User]) -> None:
+    """Undoes a move-out, so the person can sign in again and counts as living here."""
+    from app.services import portal_service
+
+    if login and login.phone.startswith("released-"):
+        raise ConflictError("This person has been added again since they moved out. Use their newer record.")
+    if login:
+        login.is_active = True
+    resident.actual_check_out_date = resident.expected_check_out_date = None
+    portal_service.start_deadline(db, resident)
+
+
 @router.patch("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK, summary="Update Resident Details")
 def update_resident_details(
     resident_id: uuid.UUID,
@@ -1082,7 +1125,7 @@ def update_resident_details(
         raise NotFoundError("Resident record not found.")
     verify_property_access(resident.property_id, current_user, db)
 
-    update_dict = payload.model_dump(exclude_unset=True)
+    update_dict = sent_changes(payload, Resident)
     changed_fields = sorted(update_dict)
     old_status = resident.status
 
@@ -1096,6 +1139,8 @@ def update_resident_details(
             raise BadRequestError("Use check-out to move a resident out, so their dues and deposit are settled.")
         if new_status not in LIVING or resident.status not in (*LIVING, "CHECKED_OUT"):
             raise BadRequestError(f"A resident cannot be changed from '{resident.status}' to '{new_status}' here.")
+        if resident.status == "CHECKED_OUT":
+            _move_back_in(db, resident, _login_account(resident, current_user, db))
         resident.status = new_status
 
     # Reallocation logic

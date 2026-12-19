@@ -10,7 +10,7 @@ from app.dependencies import get_current_user, get_db, require_roles, verify_pro
 from app.models.food_menu import FoodMenu
 from app.models.property import Property
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.food_menu import FoodMenuCreate, FoodMenuRead, FoodMenuUpdate
 from app.services.audit_service import record_audit_log
 
@@ -217,7 +217,7 @@ def update_food_menu_item(
 
     verify_property_access(item.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, FoodMenu)
     if not update_data:
         read_data = FoodMenuRead(
             id=item.id,

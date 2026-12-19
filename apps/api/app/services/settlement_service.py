@@ -5,12 +5,15 @@ from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.receipt import Receipt
 from app.models.webhook_event import ProcessedWebhookEvent
+from app.services.alert_service import notify_home
+from app.services.audit_service import record_audit_log
 from app.services.payment_state import FINAL_STATUSES, lock_invoice_and_payment, lock_payment, transition_payment
 
 logger = logging.getLogger(__name__)
@@ -191,6 +194,30 @@ class WebhookSettlementService:
         self.db.refresh(invoice)
 
         return True, "Payment and invoice settled successfully.", receipt
+
+    def report_unapplied(self, order_id: str, provider_payment_id: str, amount_paise: int, currency: str, reason: str) -> None:
+        """Razorpay took the resident's money but it could not be put on the bill, for example because the bill was
+        paid in cash meanwhile. Tells the owner once, however often Razorpay repeats the message."""
+        self.db.rollback()
+        payment = self.db.scalar(sa.select(Payment).where(Payment.gateway_order_id == order_id))
+        review_id = f"review_{provider_payment_id}"[:150]
+        if not payment or self.is_event_processed(review_id):
+            return
+        details = {"order_id": order_id[:150], "gateway_payment_id": provider_payment_id[:150],
+                   "amount": amount_paise / 100, "currency": currency[:10], "reason": reason[:500]}
+        property_id, number = payment.property_id, payment.payment_number
+        self.record_processed_event("RAZORPAY", review_id, "payment.captured", status="REVIEW")
+        try:
+            record_audit_log(
+                db=self.db, action="RAZORPAY_PAYMENT_REVIEW", resource_type="payment", user_email="razorpay@webhook",
+                user_role="SYSTEM", property_id=property_id, resource_id=str(payment.id), details=details, commit=False)
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()  # the same message was recorded by a parallel delivery
+            return
+        notify_home(self.db, property_id, "PAYMENT_REVIEW", "An online payment needs your attention",
+                    f"Razorpay received {currency} {amount_paise / 100:,.2f} for {number}, but it was not added to the bill: {reason} "
+                    "Refund it from Razorpay, or add it to another bill.", "/owner/money")
 
     def handle_payment_failed(
         self,

@@ -49,7 +49,7 @@ class RazorpayGateway(PaymentGatewayInterface):
         if not signature or not secret:
             return False
         expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     def verify_payment_signature(self, order_id: str, payment_id: str, signature: str) -> bool:
         """Verifies the checkout callback signature documented by Razorpay."""
@@ -57,7 +57,7 @@ class RazorpayGateway(PaymentGatewayInterface):
             return False
         message = f"{order_id}|{payment_id}".encode("utf-8")
         expected = hmac.new(self.key_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
 
 class MockPaymentGateway(PaymentGatewayInterface):
@@ -90,7 +90,7 @@ class MockPaymentGateway(PaymentGatewayInterface):
         if signature.startswith("demo_sig") or signature == "valid_mock_signature":
             return True
         expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     def verify_payment_signature(self, order_id: str, payment_id: str, signature: str) -> bool:
         """Accepts deterministic demo signatures or valid HMAC."""
@@ -107,7 +107,7 @@ class MockPaymentGateway(PaymentGatewayInterface):
         # Also verify standard HMAC if provided
         message = f"{order_id}|{payment_id}".encode("utf-8")
         expected = hmac.new(self.key_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     def generate_demo_signature(self, order_id: str, payment_id: str) -> str:
         """Helper to generate a valid signature for a demo payment."""

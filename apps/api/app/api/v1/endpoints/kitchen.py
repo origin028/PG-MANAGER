@@ -11,7 +11,7 @@ from app.core.exceptions import NotFoundError
 from app.db.session import get_db
 from app.dependencies import accessible_property_ids, require_roles
 from app.models.meal_serving import MealServing
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.services.meal_service import MEALS, current_meal, scan, tz
@@ -65,7 +65,7 @@ def kitchen_today(property_id: uuid.UUID, current_user: User = Depends(require_r
     counts = dict(db.execute(
         sa.select(MealServing.meal_type, sa.func.count()).where(MealServing.property_id == property_id, MealServing.meal_date == day)
         .group_by(MealServing.meal_type)).all())
-    residents = db.scalar(sa.select(sa.func.count(Resident.id)).where(Resident.property_id == property_id, Resident.status == "ACTIVE")) or 0
+    residents = db.scalar(sa.select(sa.func.count(Resident.id)).where(Resident.property_id == property_id, Resident.status.in_(LIVING_STATUSES))) or 0
     recent = db.execute(
         sa.select(MealServing, Resident).join(Resident, Resident.id == MealServing.resident_id)
         .where(MealServing.property_id == property_id, MealServing.meal_date == day)

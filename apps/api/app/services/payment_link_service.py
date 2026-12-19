@@ -2,7 +2,7 @@ import hashlib
 import logging
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional, Tuple
 
@@ -20,6 +20,7 @@ from app.models.property import Property
 from app.models.resident import Resident
 from app.models.room import Room
 from app.models.user import User
+from app.services.payment_reservation_service import RESERVE_FOR, check_not_reserved, reuse_payment_request
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,7 @@ class PaymentLinkService:
         now = datetime.now(timezone.utc)
 
         if existing_payment:
-            if Decimal(str(existing_payment.amount)) != amount:
-                raise ConflictError("Idempotency key was already used with a different amount.")
+            reuse_payment_request(self.db, invoice, existing_payment, amount, now)
             payment = existing_payment
 
             # Check if an active unrevoked payment link already exists for this payment
@@ -105,20 +105,7 @@ class PaymentLinkService:
                 return existing_link, raw_token, link_url
         else:
             # 3. Balance verification
-            reserved = self.db.scalar(
-                sa.select(sa.func.coalesce(sa.func.sum(Payment.amount), 0)).where(
-                    Payment.invoice_id == invoice.id,
-                    Payment.status == "PENDING",
-                    Payment.reservation_expires_at > now,
-                )
-            )
-            outstanding = (
-                Decimal(str(invoice.amount))
-                - Decimal(str(invoice.paid_amount))
-                - Decimal(str(reserved))
-            )
-            if amount > outstanding:
-                raise ConflictError("Requested amount exceeds the invoice outstanding balance.")
+            check_not_reserved(self.db, invoice, amount, now)
 
             # 4. Gateway order creation
             if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
@@ -135,7 +122,7 @@ class PaymentLinkService:
                 payment_mode="UPI",
                 status="PENDING",
                 idempotency_key=idempotency_key,
-                reservation_expires_at=now + timedelta(minutes=15),
+                reservation_expires_at=now + RESERVE_FOR,
             )
             try:
                 order = gateway.create_order(
@@ -155,7 +142,7 @@ class PaymentLinkService:
         # 5. Generate secure payment link token
         raw_token = secrets.token_urlsafe(32)
         token_digest = hash_token(raw_token)
-        expires_at = payment.reservation_expires_at or (now + timedelta(minutes=15))
+        expires_at = payment.reservation_expires_at or (now + RESERVE_FOR)
 
         payment_link = PaymentLink(
             payment_id=payment.id,
@@ -209,7 +196,8 @@ class PaymentLinkService:
             raise ConflictError("Payment link has expired.")
 
         payment = self.db.get(Payment, link.payment_id)
-        if not payment or payment.status != "PENDING":
+        # After a failed try the same Razorpay order can be paid again until the link runs out.
+        if not payment or payment.status not in ("PENDING", "FAILED"):
             if payment and payment.status in ("SUCCESS", "PAID"):
                 raise ConflictError("Invoice payment has already been completed.")
             raise ConflictError("Payment is no longer pending.")

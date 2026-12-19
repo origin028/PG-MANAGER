@@ -16,7 +16,7 @@ from app.models.resident import Resident
 from app.models.role import Role
 from app.models.room import Room
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.lead import LeadConvertRequest, LeadConvertResponse, LeadCreate, LeadRead, LeadUpdate
 from app.services.audit_service import record_audit_log
 from app.services.bed_allocation_service import claim_bed, usable_room
@@ -193,7 +193,7 @@ def update_lead(
 
     verify_property_access(lead.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Lead)
     if not update_data:
         read_data = LeadRead(
             id=lead.id,

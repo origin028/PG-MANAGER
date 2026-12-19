@@ -18,7 +18,7 @@ from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.property import Property
 from app.models.receipt import Receipt
-from app.models.resident import Resident
+from app.models.resident import LIVING_STATUSES, Resident
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.common import APIResponse
@@ -88,7 +88,7 @@ def get_dashboard_summary(
         res_query = res_query.where(Resident.property_id.in_(sa.select(Property.id).where(*prop_filter)))
     total_residents = db.scalar(res_query) or 0
 
-    active_res_query = res_query.where(Resident.status == "ACTIVE")
+    active_res_query = res_query.where(Resident.status.in_(LIVING_STATUSES))
     active_residents = db.scalar(active_res_query) or 0
 
     # Financials

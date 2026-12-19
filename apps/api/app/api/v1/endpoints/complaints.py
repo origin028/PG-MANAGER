@@ -12,7 +12,7 @@ from app.models.property import Property
 from app.models.resident import Resident
 from app.models.staff import Staff
 from app.models.user import User
-from app.schemas.common import APIResponse
+from app.schemas.common import APIResponse, sent_changes
 from app.schemas.complaint import (
     ComplaintAssignRequest,
     ComplaintCreate,
@@ -176,7 +176,7 @@ def update_complaint(
 
     verify_property_access(complaint.property_id, current_user, db)
 
-    update_data = payload.model_dump(exclude_unset=True)
+    update_data = sent_changes(payload, Complaint)
     if not update_data:
         return APIResponse(success=True, message="No changes requested.", data=_enrich_complaint(complaint, db))
 
