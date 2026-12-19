@@ -5,7 +5,7 @@ import { MealPhoto } from "@/components/meal-photo";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
 import { todayKey } from "@/lib/dates";
-import { appendFile, pickImage } from "@/lib/upload";
+import { appendFile, pickImage, SNAPSHOT } from "@/lib/upload";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -37,7 +37,7 @@ function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: stri
     if (!item) return;
     setError(null);
     try {
-      const p = await pickImage("library");
+      const p = await pickImage("library", false, SNAPSHOT);
       if (!p) return;
       setBusy(true);
       const form = new FormData();

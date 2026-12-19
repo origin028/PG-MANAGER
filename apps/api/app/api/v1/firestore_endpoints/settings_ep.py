@@ -1,11 +1,13 @@
 """DATA_BACKEND=firestore: the owner's Settings screen -- company profile (name/email/phone/GSTIN/
 KYC deadline). Subscription plan and license-key sections in that screen are informational only
 and need no backend call."""
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.exceptions import BadRequestError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -15,12 +17,14 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
 class CompanyUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    address: Optional[str] = None
-    tax_id: Optional[str] = None
-    kyc_deadline_days: Optional[int] = None
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    email: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    address: Optional[str] = Field(default=None, max_length=500)
+    tax_id: Optional[str] = Field(default=None, max_length=50)
+    kyc_deadline_days: Optional[int] = Field(default=None, ge=1, le=60)
 
 
 def _company_out(c: dict) -> dict:
@@ -39,8 +43,12 @@ def get_company_settings(current_user: FSUser = Depends(require_fs_roles(*OWNER_
 
 @router.patch("/company", status_code=status.HTTP_200_OK)
 def update_company_settings(payload: CompanyUpdateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    patch = payload.model_dump(exclude_none=True)
-    if "email" in patch and patch["email"]:
-        patch["email"] = patch["email"].strip().lower()
-    c = repo.update_company(current_user.company_id, patch)
+    # The screen sends every field back; an emptied contact detail arrives as null and is cleared.
+    patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k not in ("name", "kyc_deadline_days")}
+    if patch.get("email"):
+        patch["email"] = patch["email"].lower()
+        if not re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", patch["email"]) \
+                and patch["email"] != (repo.get_company(current_user.company_id) or {}).get("email"):
+            raise BadRequestError("Enter a valid email address. Alerts about sign-ups are sent to it.")
+    c = repo.update_company(current_user.company_id, patch) if patch else repo.get_company(current_user.company_id)
     return APIResponse(success=True, message="Company updated.", data=_company_out(c))

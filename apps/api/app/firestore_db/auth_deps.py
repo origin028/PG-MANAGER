@@ -39,7 +39,10 @@ def _to_fs_user(doc: dict) -> FSUser:
 
 def refuse_unless_current_resident(user_doc: dict) -> Optional[dict]:
     """For a RESIDENT login, returns the resident record, refusing anyone who hasn't moved in or has
-    moved out. Used at sign-in, refresh and on every request. Other roles pass through (None)."""
+    moved out. Used at sign-in, refresh and on every request. Kitchen logins are refused while the
+    kitchen is switched off; other roles pass through (None)."""
+    if user_doc.get("role_name") == "KITCHEN" and not repo.company_kitchen_on(user_doc["company_id"]):
+        raise PermissionDeniedError("The kitchen module is switched off. The owner can turn it on in the app.")
     if user_doc.get("role_name") != "RESIDENT":
         return None
     resident = repo.get_resident_by_user_id(user_doc["id"])

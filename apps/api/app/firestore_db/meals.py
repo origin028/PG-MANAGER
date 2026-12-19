@@ -1,5 +1,6 @@
 """Meal passes for DATA_BACKEND=firestore: the same rotating signed QR and the same checks as
 services/meal_service.py, which cannot be imported here because it needs SQLAlchemy."""
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo
 import jwt
 
 from app.core.config import settings
+from app.core.exceptions import BadRequestError
 from app.firestore_db import repo
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import run_transaction
@@ -31,12 +33,32 @@ class MealWindow:
 
 
 def _parse(t: Optional[str]) -> Optional[time]:
-    for fmt in ("%I:%M %p", "%H:%M", "%I %p"):
-        try:
-            return datetime.strptime((t or "").strip().upper(), fmt).time()
-        except ValueError:
-            continue
-    return None
+    """"07:30 AM", "7.30am", "7 pm", "13:30" or "13:30:00"; None for anything else."""
+    m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?(?::\d{2})?\s*([AP])?(?:\.?M\.?)?", (t or "").strip().upper())
+    if not m or not (m[2] or m[3]):
+        return None
+    hour = int(m[1])
+    if m[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if m[3] == "P" else 0)
+    return time(hour, int(m[2] or 0)) if hour < 24 and int(m[2] or 0) < 60 else None
+
+
+def tidy_times(meal: str, start: Optional[str], end: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """The times a person typed, as "07:30 AM". Raises BadRequestError for ones that cannot be read or would
+    leave the meal never being served, which used to be ignored or close the meal without a word."""
+    out = []
+    for label, text in (("From", start), ("To", end)):
+        t = _parse(text)
+        if t is None and (text or "").strip():
+            raise BadRequestError(f"Write the '{label}' time like 07:30 AM.")
+        out.append(t)
+    usual = DEFAULT_WINDOWS.get(meal)
+    opens, closes = out[0] or (usual and usual[0]), out[1] or (usual and usual[1])
+    if opens and closes and closes != time(0) and closes <= opens:
+        raise BadRequestError(f"{meal.capitalize()} would end at {closes:%I:%M %p}, before it starts at {opens:%I:%M %p}. Check both times.")
+    return tuple(t.strftime("%I:%M %p") if t else None for t in out)
 
 
 def current_meal(property_id: str, now: Optional[datetime] = None) -> tuple[Optional[MealWindow], Optional[MealWindow]]:
@@ -50,8 +72,9 @@ def current_meal(property_id: str, now: Optional[datetime] = None) -> tuple[Opti
         item = today.get(meal) or {}
         start = _parse(item.get("start_time")) or DEFAULT_WINDOWS[meal][0]
         end = _parse(item.get("end_time")) or DEFAULT_WINDOWS[meal][1]
+        last_day = now.date() + timedelta(days=1) if end <= start else now.date()  # "to 12:00 AM" runs up to midnight
         windows.append(MealWindow(meal, datetime.combine(now.date(), start, now.tzinfo) - grace,
-                                  datetime.combine(now.date(), end, now.tzinfo) + grace))
+                                  datetime.combine(last_day, end, now.tzinfo) + grace))
     current = next((w for w in windows if w.start <= now <= w.end), None)
     upcoming = next((w for w in windows if w.start > now), None)
     if current is None and settings.MEAL_DEMO_OPEN and not settings.is_production:

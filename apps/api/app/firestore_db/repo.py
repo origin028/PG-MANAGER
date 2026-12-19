@@ -44,6 +44,11 @@ def _with_id(snap) -> dict:
     return d
 
 
+def _is_doc_id(raw: Optional[str]) -> bool:
+    """Whether a value sent by a client can be one of our ids; Firestore raises on things like "" and "a/b"."""
+    return bool(re.fullmatch(r"(?!__)[\w-]{1,128}", raw or ""))
+
+
 def run_txn(fn: Callable) -> Any:
     """Runs fn(txn) as one Firestore transaction (all reads must come before the writes)."""
     return run_transaction(fn)
@@ -109,7 +114,7 @@ def _index_refs(identifier: str) -> list:
 
 def _claim_is_stale(txn, claim: dict) -> bool:
     """True when the account behind an index entry is gone, or is a resident who no longer lives
-    anywhere, so the person (or the number's next owner) can be registered again."""
+    anywhere or a switched-off kitchen login, so the person (or the number's next owner) can be registered again."""
     if claim.get("kitchen_staff_id"):
         return not db().collection("kitchen_staff").document(claim["kitchen_staff_id"]).get(transaction=txn).exists
     if not claim.get("user_id"):
@@ -117,7 +122,10 @@ def _claim_is_stale(txn, claim: dict) -> bool:
     snap = db().collection("users").document(claim["user_id"]).get(transaction=txn)
     if not snap.exists:
         return True
-    if (snap.to_dict() or {}).get("role_name") != "RESIDENT":
+    user = snap.to_dict() or {}
+    if user.get("role_name") == "KITCHEN":  # switched off by the owner
+        return user.get("is_active") is False
+    if user.get("role_name") != "RESIDENT":
         return False
     homes = db().collection("residents").where("user_id", "==", claim["user_id"]).stream(transaction=txn)
     return not any((h.to_dict() or {}).get("status") in (*LIVE_STATUSES, "PENDING_APPROVAL") for h in homes)
@@ -287,8 +295,10 @@ def set_user_password(user_id: str, password: str) -> None:
 
 def get_user_by_email(email: str) -> Optional[dict]:
     """By any sign-in identifier: login_index is keyed by email, phone and username alike."""
-    user_id = (find_login(email) or {}).get("user_id")
-    return get_user(user_id) if user_id else None
+    claim = find_login(email) or {}
+    if claim.get("kitchen_staff_id"):
+        return get_kitchen_staff(claim["kitchen_staff_id"])
+    return get_user(claim["user_id"]) if claim.get("user_id") else None
 
 
 # --- sessions -------------------------------------------------------------
@@ -544,7 +554,9 @@ def list_properties(company_id: str) -> list[dict]:
 
 
 def get_property(property_id: str) -> Optional[dict]:
-    snap = db().collection("properties").document(_doc_key(property_id)).get()
+    if not _is_doc_id(property_id):
+        return None
+    snap = db().collection("properties").document(property_id).get()
     return _with_id(snap) if snap.exists else None
 
 
@@ -648,7 +660,9 @@ def list_beds_by_property(property_id: str) -> list[dict]:
 
 
 def get_bed(bed_id: str) -> Optional[dict]:
-    snap = db().collection("beds").document(_doc_key(bed_id)).get()
+    if not _is_doc_id(bed_id):
+        return None
+    snap = db().collection("beds").document(bed_id).get()
     return _with_id(snap) if snap.exists else None
 
 
@@ -1061,20 +1075,6 @@ def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Option
     return get_resident(resident_id) or {}
 
 
-def request_exit(resident_id: str) -> bool:
-    """The resident gives notice. False if they already had."""
-    def body(txn):
-        ref, r = _resident_in_txn(txn, resident_id)
-        if r.get("status") not in LIVE_STATUSES:
-            raise BadRequestError("Only a current resident can give notice.")
-        if r["status"] == "NOTICE_PERIOD":
-            return False
-        txn.update(ref, {"status": "NOTICE_PERIOD", "updated_at": now_iso()})
-        return True
-
-    return run_transaction(body)
-
-
 def reject_resident(resident_id: str, reason: str, *, actor: Optional[dict] = None) -> dict:
     """Turns a sign-up down. They may sign up again."""
     def run(txn):
@@ -1432,44 +1432,112 @@ def homes_overview(company_id: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def get_kitchen_settings(property_id: str) -> dict:
+    """A home that was never switched on or off by itself (e.g. added later) follows its company."""
     snap = db().collection("kitchen_settings").document(property_id).get()
-    return snap.to_dict() if snap.exists else {"enabled": False}
+    if snap.exists:
+        return snap.to_dict()
+    prop = get_property(property_id)
+    return {"enabled": bool(prop) and company_kitchen_on(prop["company_id"])}
 
 
 def set_kitchen_settings(property_id: str, enabled: bool) -> None:
     db().collection("kitchen_settings").document(property_id).set({"enabled": enabled})
 
 
+def _kitchen_on_in(property_ids: list[str]) -> bool:
+    refs = [db().collection("kitchen_settings").document(pid) for pid in property_ids]
+    return any((s.to_dict() or {}).get("enabled") for s in db().get_all(refs)) if refs else False
+
+
+def company_kitchen_on(company_id: str) -> bool:
+    """On if the kitchen is on in any home. Companies last switched before `kitchen_enabled` was kept
+    on the company are worked out from their homes."""
+    flag = (get_company(company_id) or {}).get("kitchen_enabled")
+    return bool(flag) if flag is not None else _kitchen_on_in([p["id"] for p in list_properties(company_id)])
+
+
+def switch_kitchen(company_id: str, enabled: bool, property_id: Optional[str] = None) -> bool:
+    """Switches one home, or the whole company, and returns whether the kitchen is now on anywhere."""
+    homes = [p["id"] for p in list_properties(company_id)]
+    for pid in [property_id] if property_id else homes:
+        set_kitchen_settings(pid, enabled)
+    anywhere = enabled or bool(property_id and _kitchen_on_in(homes))
+    update_company(company_id, {"kitchen_enabled": anywhere})
+    return anywhere
+
+
+# A kitchen login is an ordinary `users` document with role KITCHEN, so sign-in, sessions and lockouts
+# work as for everyone else. Logins made before that sit in `kitchen_staff` and are moved over, under
+# the same id, the first time they are listed, changed or used.
+
+def _adopt_kitchen_staff(staff_id: str) -> None:
+    old = db().collection("kitchen_staff").document(staff_id)
+
+    def run(txn):
+        snap = old.get(transaction=txn)
+        if not snap.exists:
+            return
+        d = snap.to_dict()
+        mine, owner = {"kitchen_staff_id": staff_id}, {"user_id": staff_id}
+        user = _user_doc(company_id=d.get("company_id"), role_name="KITCHEN", full_name=d.get("name") or "Kitchen",
+                         password=secrets.token_urlsafe(16), phone=normalize_phone(d.get("phone")) or d.get("phone"),
+                         username=d.get("username"), is_active=d.get("is_active", True))
+        user["password_hash"] = d.get("password_hash") or user["password_hash"]
+        ops: list[tuple] = []
+        for ident in filter(None, (user["username"], user["phone"])):
+            refs = _index_refs(ident)
+            held = [(ref, ref.get(transaction=txn)) for ref in refs]
+            # A number or name that has gone to someone else meanwhile stays theirs.
+            if all(not s.exists or s.to_dict() == mine or _claim_is_stale(txn, s.to_dict() or {}) for _, s in held):
+                ops += [("set", refs[0], owner)] + [("delete", ref) for ref, s in held[1:] if s.exists]
+        _apply(txn, ops + [("set", db().collection("users").document(staff_id), user), ("delete", old)])
+
+    run_txn(run)
+
+
 def list_kitchen_staff(company_id: str) -> list[dict]:
-    q = db().collection("kitchen_staff").where("company_id", "==", company_id)
-    return [_with_id(d) for d in q.stream()]
+    for old in db().collection("kitchen_staff").where("company_id", "==", company_id).stream():
+        _adopt_kitchen_staff(old.id)
+    q = db().collection("users").where("company_id", "==", company_id).where("role_name", "==", "KITCHEN")
+    return sorted((_with_id(d) for d in q.stream()), key=lambda u: (u.get("created_at") or "", u["id"]))
 
 
 def create_kitchen_staff(*, company_id: str, full_name: str, username: str, phone: str, password: str) -> dict:
-    sid = new_id()
-    doc = {"company_id": company_id, "name": full_name.strip(), "username": username.strip().lower(),
-           "phone": phone.strip(), "password_hash": get_password_hash(password), "is_active": True}
-    # Same claim rules as every other sign-in name, so it can never take over another account's.
-    claim_login_identifiers({"kitchen_staff_id": sid}, [doc["username"]],
-                            also=[("set", db().collection("kitchen_staff").document(sid), doc)])
-    return {**doc, "id": sid}
+    """They sign in with the username or the mobile number, so both must be free."""
+    number = normalize_phone(phone)
+    if not number:
+        raise BadRequestError("Enter a valid 10-digit mobile number.")
+    if (normalize_phone(username) if re.fullmatch(r"[\d.-]+", username) else number) != number:
+        raise BadRequestError("A username cannot be someone else's mobile number. Use a name, or their own number.")
+    ensure_password_allowed({"role_name": "KITCHEN", "username": username, "phone": number}, password)
+    return create_user(company_id=company_id, role_name="KITCHEN", full_name=full_name, password=password,
+                       phone=number, username=username)
 
 
 def get_kitchen_staff(staff_id: str) -> Optional[dict]:
-    snap = db().collection("kitchen_staff").document(staff_id).get()
-    return _with_id(snap) if snap.exists else None
+    _adopt_kitchen_staff(staff_id)
+    user = get_user(staff_id)
+    return user if user and user.get("role_name") == "KITCHEN" else None
 
 
 def update_kitchen_staff(staff_id: str, *, is_active: Optional[bool] = None, password: Optional[str] = None) -> dict:
-    from google.cloud.firestore import DELETE_FIELD
-
-    patch: dict = {"password": DELETE_FIELD}  # resets used to leave the plain password here; remove any that remain
+    """A new password or a switch-off signs them out everywhere. While switched off, their username and
+    number may go to someone else, so switching on again takes them back or is refused."""
+    user = get_kitchen_staff(staff_id) or {}
+    patch: dict = {}
+    if password:
+        ensure_password_allowed(user, password)
+        patch |= {"password_hash": get_password_hash(password), "password_changed_at": now_iso()}
     if is_active is not None:
         patch["is_active"] = is_active
+    if password or is_active is False:
+        patch |= _revoke_patch()
+    if patch:
+        claims = [user.get("username"), user.get("phone")] if is_active else []
+        claim_login_identifiers({"user_id": staff_id}, claims, also=[("update", db().collection("users").document(staff_id), patch)])
     if password:
-        patch["password_hash"] = get_password_hash(password)
-    db().collection("kitchen_staff").document(staff_id).update(patch)
-    return get_kitchen_staff(staff_id)
+        clear_attempts(f"login:{staff_id}")
+    return get_user(staff_id) or {}
 
 
 def meal_day_ref(property_id: str, day: str):
@@ -1507,6 +1575,9 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         "assigned_staff_id": None, "assigned_staff_name": None, "resolution_notes": None,
         "photo_path": photo_path, "created_at": now_iso(),
     }
+    doc["updated_at"] = doc["created_at"]
+    from app.firestore_db.complaint_photos import plan_attach
+
     lock = db().collection("resident_limits").document(resident_id)  # written each time, so overlapping sends are counted
 
     def body(txn):
@@ -1515,6 +1586,9 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         waiting = sum(1 for st in OPEN_COMPLAINTS for _ in mine.where("status", "==", st).limit(MAX_OPEN_COMPLAINTS).stream(transaction=txn))
         if waiting >= MAX_OPEN_COMPLAINTS:
             raise TooManyRequestsError(f"You already have {waiting} open complaints. Your PG needs to resolve some before you can add more.")
+        claim = plan_attach(txn, photo_path, resident_id, cid) if photo_path else None
+        if claim:
+            txn.update(*claim)
         txn.set(lock, {"updated_at": now_iso()}, merge=True)
         txn.set(db().collection("complaints").document(cid), doc)
 
@@ -1522,31 +1596,56 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
     return {**doc, "id": cid}
 
 
+def _complaint(d: dict) -> dict:
+    """Complaints from before `updated_at` was kept last changed when resolved, else when raised."""
+    return {**d, "updated_at": d.get("updated_at") or d.get("resolved_at") or d.get("created_at")}
+
+
 def list_complaints(company_id: str, limit: int = 100, after: Optional[str] = None) -> list[dict]:
-    return newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)
+    return [_complaint(c) for c in newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)]
+
+
+def list_open_complaints(company_id: str) -> list[dict]:
+    """All of them, newest first, however many there are."""
+    mine = db().collection("complaints").where("company_id", "==", company_id)
+    out = [_complaint(_with_id(d)) for st in OPEN_COMPLAINTS for d in stream_all(mine.where("status", "==", st))]
+    return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)
+
+
+def list_done_complaints(company_id: str, limit: int) -> list[dict]:
+    mine = db().collection("complaints").where("company_id", "==", company_id)
+    out = [_complaint(c) for st in ("RESOLVED", "CLOSED") for c in newest(mine.where("status", "==", st), limit)]
+    return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)[:limit]
 
 
 def list_complaints_for_resident(resident_id: str) -> list[dict]:
     q = db().collection("complaints").where("resident_id", "==", resident_id)
-    out = [_with_id(d) for d in q.stream()]
+    out = [_complaint(_with_id(d)) for d in q.stream()]
     out.sort(key=lambda c: c.get("created_at") or "", reverse=True)
     return out
 
 
 def get_complaint(complaint_id: str) -> Optional[dict]:
     snap = db().collection("complaints").document(complaint_id).get()
-    return _with_id(snap) if snap.exists else None
+    return _complaint(_with_id(snap)) if snap.exists else None
 
 
 def assign_complaint(complaint_id: str, *, staff_id: str, staff_name: str) -> dict:
     ref = db().collection("complaints").document(complaint_id)
-    ref.update({"assigned_staff_id": staff_id, "assigned_staff_name": staff_name, "status": "ASSIGNED"})
+
+    def body(txn):
+        if (ref.get(transaction=txn).to_dict() or {}).get("status") not in OPEN_COMPLAINTS:
+            raise ConflictError("This complaint is already resolved.")
+        txn.update(ref, {"assigned_staff_id": staff_id, "assigned_staff_name": staff_name, "status": "ASSIGNED", "updated_at": now_iso()})
+
+    run_transaction(body)
     return _with_id(ref.get())
 
 
 def resolve_complaint(complaint_id: str, *, resolution_notes: str, status: str = "RESOLVED") -> dict:
     ref = db().collection("complaints").document(complaint_id)
-    ref.update({"status": status, "resolution_notes": resolution_notes, "resolved_at": now_iso()})
+    now = now_iso()
+    ref.update({"status": status, "resolution_notes": resolution_notes, "resolved_at": now, "updated_at": now})
     return _with_id(ref.get())
 
 
@@ -1571,6 +1670,8 @@ def list_staff(company_id: str) -> list[dict]:
 
 
 def get_staff(staff_id: str) -> Optional[dict]:
+    if not _is_doc_id(staff_id):
+        return None
     snap = db().collection("staff").document(staff_id).get()
     return _with_id(snap) if snap.exists else None
 
@@ -1588,10 +1689,11 @@ def deactivate_staff(staff_id: str) -> None:
 # announcements
 # ---------------------------------------------------------------------------
 
-def create_announcement(*, company_id: str, title: str, content: str, property_id: Optional[str] = None) -> dict:
+def create_announcement(*, company_id: str, title: str, content: str, property_id: Optional[str] = None,
+                        is_active: bool = True) -> dict:
     aid = new_id()
     doc = {"company_id": company_id, "property_id": property_id, "title": title, "content": content,
-           "is_active": True, "created_at": now_iso(), "updated_at": now_iso()}
+           "is_active": is_active, "created_at": now_iso(), "updated_at": now_iso()}
     db().collection("announcements").document(aid).set(doc)
     doc["id"] = aid
     return doc
@@ -1634,20 +1736,43 @@ def delete_announcement(announcement_id: str) -> None:
 # food menus
 # ---------------------------------------------------------------------------
 
+def _menu_slot(m: dict) -> tuple[str, str]:
+    return str(m.get("day_of_week")).strip().upper(), str(m.get("meal_type")).strip().upper()
+
+
+def _save_menu_slot(property_id: str, slot: tuple[str, str], ref, write: Callable) -> None:
+    """Runs write(txn) unless another entry already holds that day and meal."""
+    lock = db().collection("food_menu_locks").document(property_id)  # written each time, so overlapping saves are seen
+
+    def body(txn):
+        lock.get(transaction=txn)
+        q = db().collection("food_menus").where("property_id", "==", property_id)
+        if any(d.id != ref.id and _menu_slot(d.to_dict() or {}) == slot for d in q.stream(transaction=txn)):
+            raise ConflictError(f"There is already a {slot[1].lower()} for {slot[0].capitalize()}. Refresh and edit that one.")
+        txn.set(lock, {"updated_at": now_iso()})
+        write(txn)
+
+    run_transaction(body)
+
+
 def create_food_menu(*, property_id: str, day_of_week: str, meal_type: str, dishes: list[str],
-                      start_time: Optional[str] = None, end_time: Optional[str] = None) -> dict:
+                      start_time: Optional[str] = None, end_time: Optional[str] = None, is_active: bool = True) -> dict:
+    """Raises ConflictError if that day already has that meal."""
     mid = new_id()
     doc = {"property_id": property_id, "day_of_week": day_of_week, "meal_type": meal_type,
-           "dishes": dishes, "start_time": start_time, "end_time": end_time, "is_active": True,
+           "dishes": dishes, "start_time": start_time, "end_time": end_time, "is_active": is_active,
            "has_image": False, "created_at": now_iso(), "updated_at": now_iso()}
-    db().collection("food_menus").document(mid).set(doc)
+    ref = db().collection("food_menus").document(mid)
+    _save_menu_slot(property_id, _menu_slot(doc), ref, lambda txn: txn.set(ref, doc))
     doc["id"] = mid
     return doc
 
 
 def list_food_menu(property_id: str) -> list[dict]:
+    """One entry per day and meal. Where duplicates were saved in the past, the one changed last counts."""
     q = db().collection("food_menus").where("property_id", "==", property_id)
-    return [_with_id(d) for d in q.stream()]
+    items = sorted((_with_id(d) for d in q.stream()), key=lambda m: (m.get("updated_at") or "", m["id"]))
+    return list({_menu_slot(m): m for m in items}.values())
 
 
 def get_food_menu_item(menu_id: str) -> Optional[dict]:
@@ -1657,11 +1782,17 @@ def get_food_menu_item(menu_id: str) -> Optional[dict]:
 
 def update_food_menu_item(menu_id: str, patch: dict) -> dict:
     patch = {**patch, "updated_at": now_iso()}
-    db().collection("food_menus").document(menu_id).update(patch)
+    ref = db().collection("food_menus").document(menu_id)
+    if "day_of_week" in patch or "meal_type" in patch:
+        merged = {**(get_food_menu_item(menu_id) or {}), **patch}
+        _save_menu_slot(merged["property_id"], _menu_slot(merged), ref, lambda txn: txn.update(ref, patch))
+    else:
+        ref.update(patch)
     return get_food_menu_item(menu_id)
 
 
 def delete_food_menu_item(menu_id: str) -> None:
+    db().collection("meal_photos").document(menu_id).delete()
     db().collection("food_menus").document(menu_id).delete()
 
 

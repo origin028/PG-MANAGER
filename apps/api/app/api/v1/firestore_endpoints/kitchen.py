@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError, PermissionDeniedError
+from app.core.rate_limit import clear_failures
 from app.firestore_db import meals, repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -36,7 +37,12 @@ class ScanIn(BaseModel):
 
 
 def _staff_out(d: dict) -> dict:
-    return {"id": d["id"], "name": d["name"], "username": d["username"], "phone": d["phone"], "is_active": d["is_active"]}
+    return {"id": d["id"], "name": d.get("full_name"), "username": d.get("username"), "phone": d.get("phone"),
+            "is_active": d.get("is_active", True)}
+
+
+def _actor(u: FSUser) -> dict:
+    return {"id": u.id, "name": u.full_name}
 
 
 def _own_pid(property_id: str, current_user: FSUser) -> str:
@@ -58,8 +64,8 @@ def _scanner_homes(current_user: FSUser) -> set[str]:
 def get_kitchen_settings(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Without property_id (the owner's Kitchen screen) this is company-wide, like the Postgres
     path: on if the kitchen is on in any of the owner's PGs."""
-    pids = [_own_pid(property_id, current_user)] if property_id else [p["id"] for p in repo.list_properties(current_user.company_id)]
-    enabled = any(repo.get_kitchen_settings(pid).get("enabled", False) for pid in pids)
+    enabled = bool(repo.get_kitchen_settings(_own_pid(property_id, current_user)).get("enabled")) if property_id \
+        else repo.company_kitchen_on(current_user.company_id)
     staff = repo.list_kitchen_staff(current_user.company_id)
     return APIResponse(success=True, message="Kitchen settings.",
                         data={"enabled": enabled, "staff": [_staff_out(d) for d in staff]})
@@ -67,16 +73,18 @@ def get_kitchen_settings(property_id: Optional[str] = Query(None), current_user:
 
 @router.put("/settings", status_code=status.HTTP_200_OK)
 def set_kitchen_settings(payload: KitchenToggle, property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    pids = [_own_pid(property_id, current_user)] if property_id else [p["id"] for p in repo.list_properties(current_user.company_id)]
-    for pid in pids:
-        repo.set_kitchen_settings(pid, payload.enabled)
-    return APIResponse(success=True, message="Kitchen settings updated.", data={})
+    repo.switch_kitchen(current_user.company_id, payload.enabled, _own_pid(property_id, current_user) if property_id else None)
+    repo.write_audit("KITCHEN_MODULE_ENABLED" if payload.enabled else "KITCHEN_MODULE_DISABLED", company_id=current_user.company_id,
+                     resource_id=property_id or current_user.company_id, actor=_actor(current_user))
+    return APIResponse(success=True, message="Kitchen turned on." if payload.enabled else "Kitchen turned off.",
+                       data={"enabled": payload.enabled})
 
 
 @router.post("/staff", status_code=status.HTTP_201_CREATED)
 def create_kitchen_staff(payload: StaffCreate, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     d = repo.create_kitchen_staff(company_id=current_user.company_id, full_name=payload.full_name,
                                    username=payload.username, phone=payload.phone, password=payload.password)
+    repo.write_audit("KITCHEN_LOGIN_CREATED", company_id=current_user.company_id, resource_id=d["id"], actor=_actor(current_user))
     return APIResponse(success=True, message="Kitchen login created.", data=_staff_out(d))
 
 
@@ -86,6 +94,11 @@ def update_kitchen_staff(staff_id: str, payload: StaffUpdate, current_user: FSUs
     if not staff or staff.get("company_id") != current_user.company_id:
         raise NotFoundError("Kitchen staff not found.")
     d = repo.update_kitchen_staff(staff_id, is_active=payload.is_active, password=payload.password)
+    if payload.password:
+        for name in filter(None, (d.get("username"), d.get("phone"))):  # wrong guesses before the reset no longer count
+            clear_failures(f"login:{repo.normalize_identifier(name)}")
+    repo.write_audit("KITCHEN_LOGIN_CHANGED", company_id=current_user.company_id, resource_id=staff_id, actor=_actor(current_user),
+                     details={"password_reset": bool(payload.password), "is_active": payload.is_active})
     return APIResponse(success=True, message="Kitchen login updated.", data=_staff_out(d))
 
 

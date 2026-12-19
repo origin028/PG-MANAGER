@@ -75,9 +75,12 @@ def purge_held_photos() -> None:
 
 
 async def cleanup_loop() -> None:
+    from app.firestore_db.complaint_photos import purge_unused
+
     while True:
-        try:
-            await asyncio.to_thread(purge_held_photos)
-        except Exception:
-            logger.exception("Clearing unfinished sign-ups failed; it will run again later.")
+        for purge in (purge_held_photos, purge_unused):
+            try:
+                await asyncio.to_thread(purge)
+            except Exception:
+                logger.exception("Clearing unfinished sign-ups or unused photos failed; it will run again later.")
         await asyncio.sleep(15 * 60)

@@ -4,13 +4,13 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import kyc, meals, ops, repo
+from app.firestore_db import complaint_photos, kyc, meals, ops, repo
 from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
@@ -144,7 +144,7 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
     c = repo.create_complaint(
         company_id=prop["company_id"] if prop else current_user.company_id, property_id=r["property_id"],
         resident_id=r["id"], resident_name=r.get("full_name", ""), room_number=r.get("room_number", ""),
-        category=payload.category, title=payload.title, description=payload.description, photo_path=payload.photo_path,
+        category=payload.category, title=payload.title, description=payload.description, photo_path=payload.photo_path or None,
     )
     ops.notify_owners(c["company_id"], title=f"New complaint: {payload.title}",
                       body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) reported: {payload.title}.",
@@ -153,12 +153,10 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
 
 
 @router.post("/complaints/upload-photo", status_code=status.HTTP_200_OK)
-async def upload_complaint_photo(current_user: FSUser = Depends(require_active_resident)):
-    """No object storage is configured in this deployment (same disclosed gap as food-menu
-    images) -- accepts the upload so the complaint flow doesn't 404, but the photo itself isn't
-    persisted anywhere yet; only an empty path is returned."""
-    _my_resident(current_user)
-    return APIResponse(success=True, message="Received.", data={"photo_path": ""})
+def upload_complaint_photo(photo: UploadFile = File(...), current_user: FSUser = Depends(require_active_resident)):
+    """Returns the `photo_path` to send with the complaint; unused ones are deleted after a day."""
+    photo_id = complaint_photos.save(_my_resident(current_user), photo.file.read(repo.MAX_KYC_DOC_BYTES * 8))
+    return APIResponse(success=True, message="Photo uploaded.", data={"photo_path": photo_id, "filename": photo.filename})
 
 
 @router.get("/profile", status_code=status.HTTP_200_OK)
@@ -189,10 +187,11 @@ def get_my_deposit(current_user: FSUser = Depends(require_active_resident)):
 @router.post("/exit-request", status_code=status.HTTP_200_OK)
 def request_exit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    if repo.request_exit(r["id"]):
-        ops.notify_owners(r["company_id"], title=f"{r.get('full_name')} wants to move out",
-                          body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) requested to move out via the app. They're now on notice.",
-                          kind="RESIDENT_EXIT_REQUESTED", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT:{r['id']}")
+    _, new = ops.request_exit(r["id"])
+    if new:
+        ops.notify_owners(r["company_id"], title=f"Moving out: {r.get('full_name')}",
+                          body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) wants to move out. Agree a date and their deposit.",
+                          kind="EXIT_REQUEST", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT_REQUEST:{r['id']}")
     return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
 
 
@@ -266,7 +265,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
 def get_property_contacts(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"]) or {}
-    staff = [s for s in repo.list_staff(current_user.company_id) if s.get("property_id") == r["property_id"]]
+    staff = [s for s in repo.list_staff(current_user.company_id) if s.get("is_active", True) and s.get("property_id") in (None, "", r["property_id"])]
 
     def _contact(s: dict) -> dict:
         role = (s.get("role") or "").upper()

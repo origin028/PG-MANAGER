@@ -110,15 +110,16 @@ def test_scan_checks_company_home_and_status(kitchen, client):
 def test_kitchen_routes_are_bound_to_company_and_home(w, client):
     other = World(client)
     assert other.call("GET", f"/kitchen/today?property_id={w.pid}").status_code == 404
+    w.repo.switch_kitchen(w.cid, True)
     second = w.repo.create_property(company_id=w.cid, name="Second", code="SECOND")
     assert w.call("GET", f"/kitchen/today?property_id={w.pid}", w.login("KITCHEN", [second["id"]])).status_code == 404
     name = f"cook.{uuid.uuid4().hex[:8]}"
-    body = {"full_name": "Cook", "username": name, "phone": "9876543210", "password": "secret1"}
+    body = {"full_name": "Cook", "username": name, "phone": f"9{uuid.uuid4().int % 10**9:09d}", "password": "secret1"}
     staff = w.call("POST", "/kitchen/staff", json=body).json()["data"]
     assert other.call("PATCH", f"/kitchen/staff/{staff['id']}", json={"is_active": False}).status_code == 404
     assert other.call("POST", "/kitchen/staff", json=body).status_code == 409  # cannot take over the sign-in name
     assert w.call("PATCH", f"/kitchen/staff/{staff['id']}", json={"password": "secret2"}).status_code == 200
-    stored = _db().collection("kitchen_staff").document(staff["id"]).get().to_dict()
+    stored = _db().collection("users").document(staff["id"]).get().to_dict()
     assert "password" not in stored and "secret2" not in str(stored)
     for path, payload in (("/announcements", {"title": "T", "content": "C"}), ("/staff", {"name": "Ram", "phone": "9"})):
         assert other.call("POST", path, json={**payload, "property_id": w.pid}).status_code == 404

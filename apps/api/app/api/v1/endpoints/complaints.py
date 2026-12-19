@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, Query, Response, status
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from app.models.complaint import Complaint
 from app.models.property import Property
 from app.models.resident import Resident
 from app.models.staff import Staff
+from app.models.stored_upload import StoredUpload
 from app.models.user import User
 from app.schemas.common import APIResponse
 from app.schemas.complaint import (
@@ -21,9 +22,12 @@ from app.schemas.complaint import (
     ComplaintUpdate,
 )
 from app.services.audit_service import record_audit_log
+from app.services.file_service import FileService
 from app.services.notification_service import NotificationService
+from app.services.upload_service import COMPLAINT_PHOTO
 
 router = APIRouter()
+OPEN_STATUSES = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
 
 
 def _enrich_complaints(complaints: List[Complaint], db: Session) -> List[ComplaintRead]:
@@ -99,6 +103,7 @@ def list_complaints(
     status: Optional[str] = Query(None, description="Status filter (PENDING, ASSIGNED, IN_PROGRESS, RESOLVED, CLOSED)"),
     category: Optional[str] = Query(None, description="Category filter"),
     priority: Optional[str] = Query(None, description="Priority filter"),
+    state: Optional[Literal["open", "done"]] = Query(None, description="open: every unresolved complaint, ignoring limit; done: the rest"),
     limit: int = Query(500, ge=1, le=500, description="Most complaints to return, newest first"),
     offset: int = Query(0, ge=0, description="How many to skip, for reading older pages"),
     current_user: User = Depends(get_current_user),
@@ -119,13 +124,18 @@ def list_complaints(
 
     if status:
         query = query.where(Complaint.status == status.strip().upper())
+    if state:
+        is_open = sa.func.upper(Complaint.status).in_(OPEN_STATUSES)
+        query = query.where(is_open if state == "open" else ~is_open)
     if category:
         query = query.where(Complaint.category == category.strip().upper())
     if priority:
         query = query.where(Complaint.priority == priority.strip().upper())
 
     total = db.scalar(sa.select(sa.func.count()).select_from(query.subquery())) or 0
-    query = query.order_by(Complaint.created_at.desc(), Complaint.id.desc()).limit(limit).offset(offset)
+    query = query.order_by(Complaint.created_at.desc(), Complaint.id.desc())
+    if state != "open":
+        query = query.limit(limit).offset(offset)
     items = _enrich_complaints(db.scalars(query).all(), db)
     response.headers["X-Total-Count"] = str(total)
 
@@ -160,6 +170,27 @@ def get_complaint(
         message="Complaint details retrieved successfully.",
         data=read_data,
     )
+
+
+@router.get("/{complaint_id}/photo", status_code=status.HTTP_200_OK, summary="Complaint Photo")
+def get_complaint_photo(complaint_id: uuid.UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Only for the resident who sent it and those who manage that home."""
+    complaint = db.get(Complaint, complaint_id)
+    sender = db.get(Resident, complaint.resident_id) if complaint else None
+    if not complaint or not complaint.photo_path or not sender:
+        raise NotFoundError("No photo for this complaint.")
+    if current_user.role.name == "RESIDENT":
+        if sender.user_id != current_user.id:
+            raise PermissionDeniedError("Access denied.")
+    else:
+        verify_property_access(complaint.property_id, current_user, db)
+    # Complaints saved before uploads were recorded could name any stored file, so only the sender's own photo counts.
+    if not db.scalar(sa.select(StoredUpload.id).where(
+            StoredUpload.storage_key == complaint.photo_path, StoredUpload.owner_user_id == sender.user_id,
+            StoredUpload.purpose == COMPLAINT_PHOTO, StoredUpload.deleted_at.is_(None))):
+        raise NotFoundError("No photo for this complaint.")
+    content, mime = FileService.load(complaint.photo_path)
+    return Response(content=content, media_type=mime, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 @router.patch("/{complaint_id}", response_model=APIResponse[ComplaintRead], status_code=status.HTTP_200_OK)

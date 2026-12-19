@@ -339,14 +339,15 @@ def test_notice_reaches_the_owner_and_cannot_undo_a_check_out(w):
     r = w.resident()
     assert ok(w.call("POST", "/resident/exit-request", headers=r.headers))["status"] == "NOTICE_PERIOD"
     ok(w.call("POST", "/resident/exit-request", headers=r.headers))  # a second tap
-    alerts = [n for n in ok(w.call("GET", "/notifications")) if "move out" in n["title"]]
+    alerts = [n for n in ok(w.call("GET", "/notifications")) if n["title"].startswith("Moving out")]
     assert len(alerts) == 1 and alerts[0]["link"] == f"/manage/resident/{r.id}"
     assert [x["id"] for x in ok(w.call("GET", f"/residents?status=NOTICE_PERIOD&property_id={w.pid}"))["items"]] == [r.id]
     ok(w.call("POST", f"/residents/{r.id}/checkout", json={"force_checkout": True}))
     from app.core.exceptions import PGException
+    from app.firestore_db import ops
 
     with pytest.raises(PGException):  # a request that was already past the sign-in check
-        w.repo.request_exit(r.id)
+        ops.request_exit(r.id)
     assert w.repo.get_resident(r.id)["status"] == "CHECKED_OUT"
 
 

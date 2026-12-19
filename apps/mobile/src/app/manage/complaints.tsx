@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { Wrench } from "phosphor-react-native";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, pretty, statusTone, Choice } from "@/components/ui";
+import { ComplaintPhoto } from "@/components/complaint-photo";
 import { Header, SmallButton } from "@/components/kit";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
@@ -13,13 +14,14 @@ import { useData } from "@/lib/use-data";
 const QUICK_REPLIES = ["Done", "Need some time"];
 
 type StaffM = { id: string; name: string; role: string; is_active: boolean };
-type Complaint = { assigned_staff_name?: string; id: string; title: string; description?: string; category: string; status: string; priority?: string; created_at: string; resident_name?: string; room_number?: string };
+type Complaint = { photo_path?: string | null; assigned_staff_name?: string; id: string; title: string; description?: string; category: string; status: string; priority?: string; created_at: string; resident_name?: string; room_number?: string };
 const OPEN = ["OPEN", "IN_PROGRESS", "ASSIGNED", "PENDING"];
 
 export default function Issues() {
-  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>("/complaints?page_size=100");
-  useFocusEffect(useCallback(() => { reload(); }, [reload]));
   const [tab, setTab] = useState<"open" | "done">("open");
+  // state=open is every open complaint, never a page of them. Older servers ignore it, so the list is filtered here too.
+  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>(`/complaints?state=${tab}&page_size=100`);
+  useFocusEffect(useCallback(() => { reload(); }, [reload]));
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,6 +60,7 @@ export default function Issues() {
                 <Badge label={pretty(c.status)} tone={statusTone(c.status)} />
               </View>
               {c.description && c.description !== c.title ? <Body>{c.description}</Body> : null}
+              {c.photo_path ? <ComplaintPhoto complaintId={c.id} auto={tab === "open"} /> : null}
               <Body muted>{[pretty(c.category), c.resident_name, c.room_number ? `Room ${c.room_number}` : null, fmtDate(c.created_at)].filter(Boolean).join(", ")}</Body>
               {c.assigned_staff_name ? <Body>Assigned to {c.assigned_staff_name}</Body> : null}
               {tab === "open" && assigning === c.id ? (
