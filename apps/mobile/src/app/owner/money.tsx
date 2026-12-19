@@ -55,7 +55,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   if (picked && !q) {
     return (
       <Pressable onPress={() => onChange("")} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4) }}>
-        <Text style={[type.body, { color: color.ink }]}>{picked.full_name}{picked.room_number ? `, room ${picked.room_number}` : ""}</Text>
+        <Text style={[type.body, { color: color.ink, flex: 1, marginRight: space(2) }]} numberOfLines={1}>{picked.full_name}{picked.room_number ? `, room ${picked.room_number}` : ""}</Text>
         <Text style={[type.small, { color: color.ink3, fontWeight: "600" }]}>Change</Text>
       </Pressable>
     );
