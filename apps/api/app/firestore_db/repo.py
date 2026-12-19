@@ -1298,15 +1298,9 @@ def create_kitchen_staff(*, company_id: str, full_name: str, username: str, phon
     sid = new_id()
     doc = {"company_id": company_id, "name": full_name.strip(), "username": username.strip().lower(),
            "phone": phone.strip(), "password_hash": get_password_hash(password), "is_active": True}
-    login = db().collection("login_index").document(doc["username"])
-
-    def body(txn):
-        if login.get(transaction=txn).exists:  # never take over the sign-in name of another account
-            raise ConflictError("That username is already in use.")
-        txn.set(login, {"kitchen_staff_id": sid})
-        txn.set(db().collection("kitchen_staff").document(sid), doc)
-
-    run_transaction(body)
+    # Same claim rules as every other sign-in name, so it can never take over another account's.
+    claim_login_identifiers({"kitchen_staff_id": sid}, [doc["username"]],
+                            also=[("set", db().collection("kitchen_staff").document(sid), doc)])
     return {**doc, "id": sid}
 
 

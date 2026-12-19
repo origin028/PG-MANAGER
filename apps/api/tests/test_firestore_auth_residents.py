@@ -561,3 +561,13 @@ def test_registration_rejects_markup_unknown_homes_and_registered_numbers(api, r
     code = next(re.search(r"code is (\d{6})", m[2]).group(1) for m in mails if m[0] == "new@example.com")
     res = api.post("/api/v1/auth/resident/register/otp/verify", json={"phone": "9876500044", "otp": code})
     assert res.status_code == 409
+
+
+def test_old_kyc_files_are_never_served_as_web_pages(api, repo, home, owner):
+    rid = add_resident(api, owner, home)
+    repo.save_kyc_document(rid, "aadhaar_front", "text/html", b"<script>alert(1)</script>")
+    res = api.get(f"/api/v1/residents/{rid}/kyc-document/aadhaar_front", headers=owner)
+    assert res.headers["content-type"] == "application/octet-stream"
+    assert res.headers["x-content-type-options"] == "nosniff"
+    repo.save_kyc_document(rid, "aadhaar_back", "text/html", b"\x89PNG\r\n\x1a\nrest")
+    assert api.get(f"/api/v1/residents/{rid}/kyc-document/aadhaar_back", headers=owner).headers["content-type"] == "image/png"

@@ -16,6 +16,7 @@ from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse, PaginatedData
 from app.schemas.resident import AdminResidentOnboardRequest, ResidentDetailRead, ResidentSummary
 from app.schemas.resident_registration import ResidentApprovalActionRequest, ResidentRejectionActionRequest
+from app.services.file_service import sniff_mime
 
 router = APIRouter()
 OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
@@ -204,7 +205,12 @@ def get_resident_kyc_document(resident_id: str, doc_type: str, current_user: FSU
     doc = repo.get_kyc_document(resident_id, normalized)
     if not doc:
         raise NotFoundError(f"KYC document '{doc_type}' is not on record for this resident.")
-    return Response(content=base64.b64decode(doc["data_b64"]), media_type=doc.get("content_type") or "image/jpeg")
+    content = base64.b64decode(doc["data_b64"])
+    # Older uploads were stored with whatever type the sender claimed, so go by the bytes themselves.
+    kind = sniff_mime(content)
+    safe = kind in ("image/jpeg", "image/png", "application/pdf")
+    return Response(content=content, media_type=kind if safe else "application/octet-stream",
+                    headers={"X-Content-Type-Options": "nosniff", **({} if safe else {"Content-Disposition": "attachment"})})
 
 
 @router.post("/{resident_id}/access", status_code=status.HTTP_200_OK)

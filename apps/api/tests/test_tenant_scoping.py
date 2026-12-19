@@ -286,3 +286,16 @@ def test_patch_cannot_bypass_the_deactivation_rules(w):
     r = w.client.patch(url, headers=w.h["admin"], json={"is_active": False})
     assert r.status_code == 200 and r.json()["data"]["is_active"] is False
     assert w.client.patch(url, headers=w.h["admin"], json={"is_active": True}).json()["data"]["is_active"] is True
+
+
+def test_owner_still_sees_every_home_after_adding_one(w):
+    _, owner = w.user("PROPERTY_MANAGER", w.a, 71)  # no assignment rows: runs the whole company
+    body = {"name": "New Home", "code": "NEWH", "address_line1": "x", "city": "Pune", "state": "MH", "pincode": "411001"}
+    res = w.client.post(f"{API}/properties", headers=owner, json=body)
+    assert res.status_code in (200, 201), res.text
+    for home in (w.p1, w.p2, res.json()["data"]["id"]):
+        assert w.client.get(f"{API}/properties/{home}", headers=owner).status_code == 200
+    # A manager of one home gains the new one and nothing else.
+    res = w.client.post(f"{API}/properties", headers=w.h["pm1"], json={**body, "code": "NEWH2"})
+    assert w.client.get(f"{API}/properties/{res.json()['data']['id']}", headers=w.h["pm1"]).status_code == 200
+    assert w.client.get(f"{API}/properties/{w.p2}", headers=w.h["pm1"]).status_code == 403

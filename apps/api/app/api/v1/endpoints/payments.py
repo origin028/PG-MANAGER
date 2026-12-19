@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -67,6 +68,8 @@ from app.services.upi_payment_service import (
     compute_reconciliation_status,
     parse_upi_client_metadata,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -487,13 +490,14 @@ def verify_payment_checkout(
             rzp_payment = rzp_client.payment.fetch(payload.razorpay_payment_id)
             if (
                 rzp_payment.get("order_id") == payload.razorpay_order_id
-                and rzp_payment.get("status") in ("captured", "authorized")
+                and rzp_payment.get("status") == "captured"
                 and rzp_payment.get("amount") == amount_paise
             ):
                 is_captured = True
         except Exception:
-            # In test environments or when offline/mocked, valid HMAC-SHA256 signature confirms authenticity
-            is_captured = True
+            # The signature proves who paid, not that the money was captured. Leave the payment pending:
+            # the webhook, or the app calling this again, settles it once Razorpay confirms.
+            logger.warning("Razorpay capture check failed for payment %s; left pending", payment.id, exc_info=True)
 
     if is_captured:
         settlement_service = WebhookSettlementService(db)

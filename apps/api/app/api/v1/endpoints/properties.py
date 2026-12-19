@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 import sqlalchemy as sa
 
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
-from app.dependencies import get_current_user, get_db, require_roles, verify_property_access
+from app.dependencies import assigned_property_ids, get_current_user, get_db, require_roles, verify_property_access
 from app.models.property import Property
 from app.models.resident import Resident
 from app.models.user import User, UserPropertyAccess
@@ -72,13 +72,10 @@ def create_property(
     db.add(prop)
     db.flush()
 
-    # Automatically grant creator access to the property
-    creator_access = UserPropertyAccess(
-        user_id=current_user.id,
-        property_id=prop.id,
-        access_level="MANAGE",
-    )
-    db.add(creator_access)
+    # A manager of only some homes needs a row for the new one. Someone with no rows already sees the
+    # whole company: a first row would narrow them to this home and hide all the others.
+    if assigned_property_ids(current_user, db):
+        db.add(UserPropertyAccess(user_id=current_user.id, property_id=prop.id, access_level="MANAGE"))
     db.commit()
     db.refresh(prop)
 

@@ -86,6 +86,12 @@ export async function freshAccess(): Promise<string | null> {
   return (await store.get())?.access ?? null;
 }
 
+/** Changing a password ends every older session. Servers that reply with new tokens expect this device to use them. */
+export async function keepSession(d: { access_token?: string; refresh_token?: string } | null | undefined) {
+  const t = await store.get();
+  if (t && d?.access_token && d.refresh_token) await store.set({ ...t, access: d.access_token, refresh: d.refresh_token });
+}
+
 /** Set by the app shell: called when the server says this resident's app access is off. */
 export const onPortalOff: { current: null | (() => void) } = { current: null };
 

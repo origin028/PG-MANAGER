@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
 import { Header, confirmAction, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Screen } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, keepSession } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
 import { color, radius, space, type } from "@/lib/theme";
@@ -26,7 +26,7 @@ export default function Settings() {
     try { await fn(); setNotice(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const saveCompany = () => c && run(() => api("/settings/company", { method: "PATCH", json: { ...c, phone: c.phone ? digits(c.phone) : null } }), "Company details saved.");
-  const savePw = () => run(async () => { await api("/auth/change-password", { method: "POST", json: pw }); setPw({ current_password: "", new_password: "" }); }, "Password changed.");
+  const savePw = () => run(async () => { await keepSession(await api("/auth/change-password", { method: "POST", json: pw })); setPw({ current_password: "", new_password: "" }); }, "Password changed.");
 
   return (
     <Screen>
