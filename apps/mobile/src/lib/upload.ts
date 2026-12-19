@@ -12,7 +12,9 @@ export type Picked = { uri: string; name: string; type: string };
 // and that's exactly the detail that needs to stay legible (an earlier, more aggressive
 // 1280px/0.6 pass was unreadably blurry).
 const MAX_WIDTH = 1600;
-const JPEG_QUALITY = 0.85;
+// Busy photos still come out above the server's limit at 0.85, so step down until one fits.
+const JPEG_QUALITIES = [0.85, 0.7, 0.55, 0.4];
+const MAX_BYTES = 700_000;
 
 /** Opens the camera (or library) and returns a resized, compressed JPEG ready for upload. */
 export async function pickImage(source: "camera" | "library", front = false): Promise<Picked | null> {
@@ -25,8 +27,12 @@ export async function pickImage(source: "camera" | "library", front = false): Pr
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
   const rendered = await ImageManipulator.manipulate(a.uri).resize({ width: MAX_WIDTH }).renderAsync();
-  const resized = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
-  return { uri: resized.uri, name: a.fileName ?? "photo.jpg", type: "image/jpeg" };
+  let resized = null;
+  for (const compress of JPEG_QUALITIES) {
+    resized = await rendered.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
+    if (((resized.base64?.length ?? 0) * 3) / 4 <= MAX_BYTES) break;
+  }
+  return { uri: resized!.uri, name: a.fileName ?? "photo.jpg", type: "image/jpeg" };
 }
 
 /** Appends a picked file to FormData on native (uri object) and web (Blob). */
