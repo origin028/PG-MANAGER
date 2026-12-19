@@ -14,8 +14,11 @@ export type Picked = { uri: string; name: string; type: string };
 const MAX_WIDTH = 1600;
 const JPEG_QUALITY = 0.85;
 
+/** For photos with no small print to read: well under the server's 700KB cap however detailed the scene. */
+export const SNAPSHOT = { width: 1200, quality: 0.7 };
+
 /** Opens the camera (or library) and returns a resized, compressed JPEG ready for upload. */
-export async function pickImage(source: "camera" | "library", front = false): Promise<Picked | null> {
+export async function pickImage(source: "camera" | "library", front = false, size = { width: MAX_WIDTH, quality: JPEG_QUALITY }): Promise<Picked | null> {
   const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.7, allowsEditing: false, cameraType: front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back };
   if (source === "camera" && Platform.OS !== "web") {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -24,8 +27,8 @@ export async function pickImage(source: "camera" | "library", front = false): Pr
   const res = source === "camera" && Platform.OS !== "web" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
   if (res.canceled || !res.assets?.[0]) return null;
   const a = res.assets[0];
-  const rendered = await ImageManipulator.manipulate(a.uri).resize({ width: MAX_WIDTH }).renderAsync();
-  const resized = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
+  const rendered = await ImageManipulator.manipulate(a.uri).resize({ width: size.width }).renderAsync();
+  const resized = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: size.quality });
   return { uri: resized.uri, name: a.fileName ?? "photo.jpg", type: "image/jpeg" };
 }
 

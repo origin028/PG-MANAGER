@@ -290,3 +290,84 @@ def test_meal_pass_without_a_meal_names_the_next_one(w, monkeypatch):
     monkeypatch.setattr(meals, "current_meal", lambda pid, now=None, real=meals.current_meal: real(pid, utc(11, 30)))
     p = data(w.call("GET", "/resident/meal-pass", w.resident().headers))
     assert p["enabled"] and p["meal"] is None and p["next"]["meal"] == "DINNER"
+
+
+# --- complaint photos and the long list ---------------------------------------------------------
+
+def upload(w, r, content=JPG):
+    return w.call("POST", "/resident/complaints/upload-photo", r.headers, files={"photo": ("a.png", content, "text/html")})
+
+
+def photo_of(w, cid, headers=None):
+    return w.call("GET", f"/complaints/{cid}/photo", headers)
+
+
+def test_complaint_photo_reaches_the_owner_and_nobody_else(w, client):
+    r, neighbour, other = w.resident(), w.resident(), World(client)
+    path = data(upload(w, r))["photo_path"]
+    cid = complain(w, r, photo_path=path)
+    for mine in (data(w.call("GET", "/resident/complaints", r.headers)), data(w.call("GET", "/complaints", params={"state": "open"}))):
+        assert mine[0]["photo_path"] == path
+    for who in (r.headers, w.owner, w.login("PROPERTY_MANAGER")):
+        got = photo_of(w, cid, who)
+        assert (got.status_code, got.content, got.headers["content-type"], got.headers["x-content-type-options"]) == (200, JPG, "image/jpeg", "nosniff")
+    w.repo.switch_kitchen(w.cid, True)
+    for who in (neighbour.headers, other.owner, w.login("KITCHEN"), w.login("STAFF"), other.resident().headers):
+        assert photo_of(w, cid, who).status_code == 404
+    assert w.client.get(f"/api/v1/complaints/{cid}/photo").status_code == 401
+    assert photo_of(w, complain(w, r, photo_path="")).status_code == 404
+    # Attached once, by its sender only.
+    loose = data(upload(w, r))["photo_path"]
+    for who, bad in ((r, path), (neighbour, loose), (r, "a/b"), (r, "nope")):
+        assert w.call("POST", "/resident/complaints", who.headers, json={"title": "t", "description": "d", "photo_path": bad}).status_code == 400, bad
+    assert len(data(w.call("GET", "/resident/complaints", r.headers))) == 2
+    both = at_once(2, lambda i: w.call("POST", "/resident/complaints", r.headers, json={"title": "t", "description": "d", "photo_path": loose}).status_code)
+    assert sorted(both) == [201, 400]
+
+
+def _photos(w, r):
+    return list(w.repo.db().collection("complaint_photos").where("resident_id", "==", r.id).stream())
+
+
+def test_complaint_photo_limits(w, monkeypatch):
+    from app.firestore_db import complaint_photos
+
+    r = w.resident()
+    for bad in (b"<script>", b"%PDF-1.4", b"", JPG + b"0" * 740_000):
+        assert upload(w, r, bad).status_code == 400
+    assert w.call("POST", "/resident/complaints/upload-photo", w.owner, files={"photo": ("a.jpg", JPG)}).status_code == 403
+    assert sum(x.status_code == 200 for x in at_once(3, lambda i: upload(w, r))) == len(_photos(w, r)) <= 3
+    assert [upload(w, r).status_code for _ in range(11)][-1] == 429 and len(_photos(w, r)) <= 10
+    assert upload(w, w.resident()).status_code == 200
+    monkeypatch.setattr(complaint_photos, "KEPT", 1)
+    fresh = w.resident()
+    assert [upload(w, fresh).status_code for _ in range(2)] == [200, 429]
+
+
+def test_unused_complaint_photos_are_deleted(w):
+    from app.firestore_db import complaint_photos
+
+    r = w.resident()
+    used, unused, recent = (data(upload(w, r))["photo_path"] for _ in range(3))
+    cid = complain(w, r, photo_path=used)
+    complaint_photos.photo_ref(unused).update({"unattached_since": "2020-01-01"})
+    complaint_photos.purge_unused()
+    assert [complaint_photos.photo_ref(p).get().exists for p in (used, unused, recent)] == [True, False, True]
+    assert photo_of(w, cid).status_code == 200
+    assert w.call("POST", "/resident/complaints", r.headers, json={"title": "t", "description": "d", "photo_path": unused}).status_code == 400
+
+
+def test_open_complaints_are_never_cut_off(w):
+    from app.firestore_db.fsutil import newest_first_id
+
+    batch = w.repo.db().batch()
+    for i in range(260):
+        status = "ASSIGNED" if i == 0 else "OPEN" if i == 1 or i > 250 else "RESOLVED"
+        batch.set(w.repo.db().collection("complaints").document(newest_first_id()), {
+            "company_id": w.cid, "property_id": w.pid, "title": str(i), "status": status, "created_at": f"2026-01-01T00:00:00.{i:06d}"})
+    batch.commit()
+    get = lambda **q: [int(c["title"]) for c in data(w.call("GET", "/complaints", params=q))]  # noqa: E731
+    assert get(state="open", page_size=5) == [*range(259, 250, -1), 1, 0]
+    assert get(state="done", page_size=100) == list(range(250, 150, -1))
+    assert len(get(page_size=100)) == 100
+    assert w.call("GET", "/complaints", params={"state": "x"}).status_code == 422

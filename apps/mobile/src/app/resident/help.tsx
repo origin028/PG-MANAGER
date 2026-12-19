@@ -2,13 +2,14 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { CheckCircle, Clock, Plus, Wrench } from "phosphor-react-native";
+import { ComplaintPhoto } from "@/components/complaint-photo";
 import { IconTile, Reveal } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Title, pretty, statusTone } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
-type Complaint = { id: string; title: string; category: string; status: string; created_at: string; resolution_notes?: string };
+type Complaint = { id: string; title: string; category: string; status: string; created_at: string; resolution_notes?: string; photo_path?: string | null };
 
 export default function Help() {
   const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>("/resident/complaints");
@@ -30,6 +31,7 @@ export default function Help() {
                 <Badge label={pretty(c.status)} tone={statusTone(c.status)} />
               </View>
               <Body muted>{pretty(c.category)}, {fmtDate(c.created_at)}</Body>
+              {c.photo_path ? <ComplaintPhoto complaintId={c.id} auto={!["RESOLVED", "CLOSED"].includes(c.status)} /> : null}
               {c.resolution_notes ? <Body>{c.resolution_notes}</Body> : null}
             </Card>
             </Reveal>

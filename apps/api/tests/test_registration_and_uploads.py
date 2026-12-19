@@ -394,3 +394,36 @@ def test_cleanup_and_email_cap_on_postgres(migrated_test_database, uploads, monk
             db.execute(sa.delete(PendingResidentRegistration))
             db.execute(sa.delete(StoredUpload))
             db.commit()
+
+
+def test_complaint_photo_is_served_to_the_sender_and_the_owner_only(client, ctx, uploads, monkeypatch):
+    inbox = Inbox(monkeypatch)
+    quick_add(client, ctx["tokens"], ctx["ids"])
+    headers = auth(resident_token(client, inbox))
+    key = client.post("/api/v1/resident/complaints/upload-photo", headers=headers, files={"photo": ("a.jpg", JPEG, "image/jpeg")}).json()["data"]["photo_path"]
+    made = client.post("/api/v1/resident/complaints", headers=headers, json={"title": "Tap", "description": "Leaks", "photo_path": key})
+    url = f"/api/v1/complaints/{made.json()['data']['id']}/photo"
+    for who in (headers, auth(ctx["tokens"]["admin"])):
+        got = client.get(url, headers=who)
+        assert got.status_code == 200 and got.content == JPEG and got.headers["content-type"] == "image/jpeg"
+    assert client.get(url, headers=auth(ctx["tokens"]["res1"])).status_code == 403
+    assert client.get(url).status_code == 401
+    with ctx["db"]() as db:  # an old complaint naming a file that is not its sender's complaint photo
+        db.scalar(sa.select(StoredUpload).where(StoredUpload.storage_key == key)).purpose = "KYC"
+        db.commit()
+    assert client.get(url, headers=auth(ctx["tokens"]["admin"])).status_code == 404
+
+
+def test_open_complaints_ignore_the_page_size(client, ctx):
+    owner = auth(ctx["tokens"]["admin"])
+    with ctx["db"]() as db:
+        resident = db.scalar(sa.select(Resident))
+        db.add_all(Complaint(property_id=resident.property_id, resident_id=resident.id, category="OTHER", title=str(i), description="d",
+                             status=s) for i, s in enumerate(("PENDING", "OPEN", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CLOSED", "RESOLVED")))
+        db.commit()
+
+    def got(**q):
+        return sorted(c["status"] for c in client.get("/api/v1/complaints", headers=owner, params=q).json()["data"])
+
+    assert got(state="open", limit=1) == ["ASSIGNED", "IN_PROGRESS", "OPEN", "PENDING"]
+    assert got(state="done") == ["CLOSED", "RESOLVED", "RESOLVED"] and len(got(state="done", limit=1)) == 1 and len(got()) == 7

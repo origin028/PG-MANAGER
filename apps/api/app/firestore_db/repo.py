@@ -1447,6 +1447,8 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         "photo_path": photo_path, "created_at": now_iso(),
     }
     doc["updated_at"] = doc["created_at"]
+    from app.firestore_db.complaint_photos import plan_attach
+
     lock = db().collection("resident_limits").document(resident_id)  # written each time, so overlapping sends are counted
 
     def body(txn):
@@ -1455,6 +1457,9 @@ def create_complaint(*, company_id: str, property_id: str, resident_id: str, res
         waiting = sum(1 for st in OPEN_COMPLAINTS for _ in mine.where("status", "==", st).limit(MAX_OPEN_COMPLAINTS).stream(transaction=txn))
         if waiting >= MAX_OPEN_COMPLAINTS:
             raise TooManyRequestsError(f"You already have {waiting} open complaints. Your PG needs to resolve some before you can add more.")
+        claim = plan_attach(txn, photo_path, resident_id, cid) if photo_path else None
+        if claim:
+            txn.update(*claim)
         txn.set(lock, {"updated_at": now_iso()}, merge=True)
         txn.set(db().collection("complaints").document(cid), doc)
 
@@ -1469,6 +1474,19 @@ def _complaint(d: dict) -> dict:
 
 def list_complaints(company_id: str, limit: int = 100, after: Optional[str] = None) -> list[dict]:
     return [_complaint(c) for c in newest(db().collection("complaints").where("company_id", "==", company_id), limit, after)]
+
+
+def list_open_complaints(company_id: str) -> list[dict]:
+    """All of them, newest first, however many there are."""
+    mine = db().collection("complaints").where("company_id", "==", company_id)
+    out = [_complaint(_with_id(d)) for st in OPEN_COMPLAINTS for d in stream_all(mine.where("status", "==", st))]
+    return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)
+
+
+def list_done_complaints(company_id: str, limit: int) -> list[dict]:
+    mine = db().collection("complaints").where("company_id", "==", company_id)
+    out = [_complaint(c) for st in ("RESOLVED", "CLOSED") for c in newest(mine.where("status", "==", st), limit)]
+    return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)[:limit]
 
 
 def list_complaints_for_resident(resident_id: str) -> list[dict]:
