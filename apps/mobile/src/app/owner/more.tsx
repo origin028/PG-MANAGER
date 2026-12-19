@@ -12,7 +12,7 @@ export default function More() {
   const ICON = { size: 22, color: color.accent, weight: "regular" as const };
   const groups: { title: string; items: { icon: React.ReactNode; title: string; sub: string; href: string }[] }[] = [
     { title: "Finance & Reports", items: [
-      { icon: <ChartBar {...ICON} />, title: "Finance", sub: "P&L, expense breakdown, monthly trends", href: "/manage/finance" },
+      { icon: <ChartBar {...ICON} />, title: "Finance", sub: "Collections, occupancy, monthly trends", href: "/manage/finance" },
       { icon: <ChartLineUp {...ICON} />, title: "Reports", sub: "Occupancy, collections, exports", href: "/manage/reports" },
     ] },
     { title: "Your PGs", items: [

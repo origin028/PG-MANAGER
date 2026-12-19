@@ -42,9 +42,12 @@ export default function Reports() {
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Collected" value={rupees(fin.data.gross_collections)} /><Divider />
               {Object.entries(fin.data.collections_by_mode ?? {}).map(([m, v]) => <Row key={m} label={`Paid by ${m === "UPI" ? "UPI" : m.charAt(0) + m.slice(1).toLowerCase().replace("_", " ")}`} value={rupees(v)} />)}
-              <Row label="Spent" value={rupees(fin.data.total_expenses)} /><Divider />
-              <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
+              {fin.data.total_expenses > 0 ? <>
+                <Row label="Spent" value={rupees(fin.data.total_expenses)} /><Divider />
+                <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
+              </> : null}
               <Row label="Rent pending" value={rupees(fin.data.pending_rent)} />
+              {fin.data.total_expenses > 0 ? null : <Body muted style={{ fontSize: 13, paddingVertical: space(2) }}>Expenses aren&apos;t tracked here, so profit isn&apos;t shown.</Body>}
             </Card>
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No financial data yet" body="Recorded payments and expenses appear in this summary." />}
           <H2>Export to Excel</H2>

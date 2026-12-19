@@ -84,7 +84,10 @@ export default function Finance() {
   const c = data?.current, ch = data?.change ?? {};
   const vs = data ? label(data.previous.month, true) : "last month";
   const trend = data?.trend ?? [];
-  const m = METRICS.find((x) => x.key === metric) ?? METRICS[0];
+  // With no expense recorded, "profit" would just repeat what was collected, so leave it out.
+  const spending = !!c && (c.spent > 0 || trend.some((t) => t.spent > 0));
+  const metrics = METRICS.filter((x) => spending || !["profit", "spent", "margin_percent"].includes(x.key));
+  const m = metrics.find((x) => x.key === metric) ?? metrics[0];
   const picked = hover ?? focus;
   const focusMonth = picked && trend.some((t) => t.month === picked) ? picked : c?.month ?? month;
   const fi = trend.findIndex((t) => t.month === focusMonth);
@@ -133,7 +136,7 @@ export default function Finance() {
           <Card style={{ gap: space(4), padding: wide ? space(6) : space(4) }}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space(2) }} style={{ marginHorizontal: wide ? 0 : -space(4) }}>
               {!wide ? <View style={{ width: space(2) }} /> : null}
-              {METRICS.map((x) => <Chip key={x.key} on={metric === x.key} onPress={() => setMetric(x.key)}>{x.title}</Chip>)}
+              {metrics.map((x) => <Chip key={x.key} on={m.key === x.key} onPress={() => setMetric(x.key)}>{x.title}</Chip>)}
               {!wide ? <View style={{ width: space(2) }} /> : null}
             </ScrollView>
             <View style={{ gap: 2 }}>
@@ -166,9 +169,9 @@ export default function Finance() {
             <Card style={{ flex: 1, minWidth: wide ? 0 : "47%", alignItems: "center", paddingVertical: space(5) }}>
               <Ring value={c.occupancy_percent} progress={ringsIn} label="Beds filled" sub={`${c.residents} of ${c.beds} beds`} />
             </Card>
-            <Card style={{ flex: 1, minWidth: wide ? 0 : "100%", alignItems: "center", paddingVertical: space(5) }}>
+            {spending ? <Card style={{ flex: 1, minWidth: wide ? 0 : "100%", alignItems: "center", paddingVertical: space(5) }}>
               <Ring value={c.margin_percent} progress={ringsIn} label={c.profit < 0 ? "Loss margin" : "Profit margin"} sub={`${rupees(c.profit)} ${c.profit < 0 ? "loss" : "profit"}`} />
-            </Card>
+            </Card> : null}
           </View>
 
           {/* 3. Where money came from / went */}
@@ -179,7 +182,7 @@ export default function Finance() {
             </Card>
             <Card style={{ flex: 1, gap: space(3) }}>
               <Text style={[type.h2, { color: color.ink, fontSize: 18 }]}>Where money went</Text>
-              <Donut parts={c.spent_by_category} prev={data.previous.spent_by_category} progress={ringsIn} vs={vs} empty="No expenses this month yet." />
+              <Donut parts={c.spent_by_category} prev={data.previous.spent_by_category} progress={ringsIn} vs={vs} empty={spending ? "No expenses this month yet." : "Expenses aren't tracked here, so profit isn't shown."} />
             </Card>
           </View>
 
@@ -222,9 +225,11 @@ export default function Finance() {
           <H2>{label(c.month)} vs {label(data.previous.month, true)}</H2>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(3) }}>
             <Kpi width={w} title="Collected" value={rupees(c.collected)} d={ch.collected} vs={vs} hint={`${c.payment_count} payments`} />
-            <Kpi width={w} title="Spent" value={rupees(c.spent)} d={ch.spent} upIsGood={false} vs={vs} />
-            <Kpi width={w} title="Profit" value={rupees(c.profit)} d={ch.profit} vs={vs} />
-            <Kpi width={w} title="Profit margin" value={pct(c.margin_percent)} d={ch.margin_percent} unit="points" vs={vs} />
+            {spending ? <>
+              <Kpi width={w} title="Spent" value={rupees(c.spent)} d={ch.spent} upIsGood={false} vs={vs} />
+              <Kpi width={w} title="Profit" value={rupees(c.profit)} d={ch.profit} vs={vs} />
+              <Kpi width={w} title="Profit margin" value={pct(c.margin_percent)} d={ch.margin_percent} unit="points" vs={vs} />
+            </> : null}
             <Kpi width={w} title="Rent collection rate" value={pct(c.collection_rate_percent)} d={ch.collection_rate_percent} unit="points" vs={vs} hint={`${rupees(c.billed_paid)} of ${rupees(c.billed)} billed`} />
             <Kpi width={w} title="Still unpaid" value={rupees(c.unpaid_now)} d={ch.unpaid_now} upIsGood={false} vs={vs} hint="Bills up to this month" />
             <Kpi width={w} title="Residents" value={String(c.residents)} d={ch.residents} unit="count" vs={vs} hint={c.is_current ? "Living here today" : "At month end"} />
