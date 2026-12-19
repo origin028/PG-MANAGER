@@ -51,6 +51,13 @@ class PropertyUpdateRequest(BaseModel):
     total_floors: Optional[int] = None
 
 
+def _home_name(raw: str) -> str:
+    name = " ".join(raw.split())
+    if not name:
+        raise BadRequestError("Enter a name for the home.")
+    return name
+
+
 def _own_property(property_id: str, current_user: FSUser) -> dict:
     prop = repo.get_property(property_id)
     if not prop or prop.get("company_id") != current_user.company_id:
@@ -73,6 +80,7 @@ def list_properties(current_user: FSUser = Depends(get_current_fs_user)):
 
 @properties_router.post("", status_code=status.HTTP_201_CREATED)
 def create_property(payload: PropertyCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    payload.name = _home_name(payload.name)
     code = payload.code.strip().upper()
     if not code:
         cleaned_name = re.sub(r"[^A-Za-z0-9]", "", payload.name).upper()[:6] or "PROP"
@@ -97,9 +105,16 @@ def get_property(property_id: str, current_user: FSUser = Depends(get_current_fs
 @properties_router.patch("/{property_id}", status_code=status.HTTP_200_OK)
 def update_property(property_id: str, payload: PropertyUpdateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_property(property_id, current_user)
-    patch = payload.model_dump(exclude_none=True)
+    # A contact sent as null is being cleared; null anywhere else means "leave it".
+    patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k in ("contact_phone", "contact_email")}
+    if "name" in patch:
+        patch["name"] = _home_name(patch["name"])
     if "code" in patch:
         patch["code"] = patch["code"].strip().upper()
+        if not patch["code"]:
+            del patch["code"]
+    if not patch:
+        raise BadRequestError("Nothing to change.")
     prop = repo.update_property(property_id, patch)
     return APIResponse(success=True, message="Property updated.", data=prop)
 

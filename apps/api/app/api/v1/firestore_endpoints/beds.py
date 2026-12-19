@@ -1,7 +1,7 @@
 """DATA_BACKEND=firestore: available-beds lookup used by the Approve screen's "Assign a bed" step."""
 from fastapi import APIRouter, Depends, Query, status
 
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
 from app.schemas.common import APIResponse
@@ -45,7 +45,5 @@ def delete_bed(bed_id: str, current_user: FSUser = Depends(require_fs_roles(*OWN
     prop = repo.get_property(bed["property_id"])
     if not prop or prop.get("company_id") != current_user.company_id:
         raise NotFoundError("Bed not found.")
-    if bed.get("status") == "OCCUPIED":
-        raise BadRequestError("This bed is occupied. Move the resident out before removing it.")
     repo.delete_bed(bed_id)
     return APIResponse(success=True, message="Bed removed.", data={})

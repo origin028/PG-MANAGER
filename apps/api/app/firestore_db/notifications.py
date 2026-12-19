@@ -91,6 +91,28 @@ def send_registration_received_email(resident: dict) -> None:
         logger.error(f"[notifications] registration-received email failed for resident {resident.get('id')}: {exc}")
 
 
+def send_signup_rejected_email(resident: dict, reason: str) -> None:
+    """The owner turned a sign-up down; the app promises them the reason is sent."""
+    email = resident.get("email")
+    if not email:
+        return
+    pg_name = _pg_name(resident)
+    again = "If you think this is a mistake, contact the PG, or sign up again in the app with the corrected details."
+    try:
+        html = branded_email_html(
+            heading="About your request to join",
+            lines=[f"Hi {resident.get('full_name', 'there')}, {pg_name} could not approve your request to join.",
+                   f"<b>Reason:</b> {reason}", again],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            email, f"Your request to join {pg_name}",
+            f"{pg_name} could not approve your request to join. Reason: {reason}. {again}", body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] sign-up rejected email failed for resident {resident.get('id')}: {exc}")
+
+
 def notify_admin_new_signup(resident: dict) -> None:
     """A prospective resident just self-registered and is waiting for approval."""
     from app.firestore_db import ops

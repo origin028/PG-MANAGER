@@ -293,6 +293,8 @@ async def request_resident_registration_otp(request: Request):
         raise BadRequestError("Enter your full name, and keep each answer under 255 characters.")
     if any(c in v for v in data.values() for c in "<>"):
         raise BadRequestError("Please remove the < and > characters.")
+    if data.get("date_of_birth"):
+        kyc.check_birth_date(data["date_of_birth"])
     photos = await kyc.read_photos(form)
     await run_in_threadpool(_joinable_property, data.get("property_id", ""))
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)

@@ -1,18 +1,20 @@
 """DATA_BACKEND=firestore: onboard -> pending-approvals -> approve/reject, the exact path the
 owner app's "Onboard a new resident" card and the Approve screen use. KYC document upload/verify
 and self-service OTP registration are out of scope for the demo path (see CHANGES_SUMMARY follow-up)."""
-from datetime import datetime, timezone
+import math
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from google.cloud.firestore import DELETE_FIELD
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import ops, repo
 from app.firestore_db.auth_deps import FSUser, require_fs_roles
-from app.firestore_db.notifications import send_resident_welcome_email
+from app.firestore_db.notifications import send_resident_welcome_email, send_signup_rejected_email
 from app.schemas.common import APIResponse, PaginatedData
 from app.schemas.resident import AdminResidentOnboardRequest, ResidentDetailRead, ResidentSummary
 from app.schemas.resident_registration import ResidentApprovalActionRequest, ResidentRejectionActionRequest
@@ -65,7 +67,22 @@ def _detail(doc: dict) -> ResidentDetailRead:
         composed = ", ".join(p for p in parts if p)
         if composed:
             merged["permanent_address"] = composed
+    for field in ("date_of_birth", "check_in_date"):  # earlier versions stored whatever was typed
+        try:
+            merged[field] = date.fromisoformat(merged[field][:10]) if merged.get(field) else None
+        except ValueError:
+            merged[field] = None
     return ResidentDetailRead(**merged)
+
+
+def _rent(asked: Optional[float], bed_id: Optional[str]) -> float:
+    """The rent to start with: what was asked for, or the bed's own."""
+    if asked is None and bed_id:
+        asked = (repo.get_bed(bed_id) or {}).get("monthly_rent")
+    rent = float(asked or 0)
+    if not (math.isfinite(rent) and 0 <= rent <= 99_999_999):
+        raise BadRequestError("Enter a valid monthly rent.")
+    return rent
 
 
 def _summary(doc: dict) -> ResidentSummary:
@@ -101,7 +118,7 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
         property_name=prop["name"] if prop else "", full_name=payload.full_name, phone=payload.phone,
         email=payload.email,
         extra={
-            "monthly_rent": payload.monthly_rent, "security_deposit": payload.security_deposit,
+            "monthly_rent": _rent(payload.monthly_rent, str(payload.bed_id) if payload.bed_id else None), "security_deposit": payload.security_deposit,
             "check_in_date": payload.check_in_date.isoformat() if payload.check_in_date else None,
             "date_of_birth": payload.date_of_birth.isoformat() if payload.date_of_birth else None,
             "gender": payload.gender, "occupation": payload.occupation,
@@ -115,12 +132,16 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
 
 @router.get("", response_model=APIResponse[PaginatedData[ResidentSummary]], status_code=status.HTTP_200_OK)
 def list_residents(property_id: str = Query(...), status_filter: Optional[str] = Query(None, alias="status"),
-                    page_size: int = Query(100, alias="page_size"), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+                    page: Optional[int] = Query(None, ge=1), page_size: int = Query(100, ge=1, le=500), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_property(property_id, current_user)
-    items = repo.list_residents(property_id, status=status_filter, limit=page_size)
-    summaries = [_summary(d) for d in items]
+    everyone = repo.list_residents(property_id, status=status_filter)
+    # The app asks for one page of 100 and shows only that, so without a page number it gets the whole home.
+    size = page_size if page else max(len(everyone), page_size)
+    start = ((page or 1) - 1) * size
+    summaries = [_summary(d) for d in everyone[start:start + size]]
     return APIResponse(success=True, message=f"{len(summaries)} residents.",
-                        data=PaginatedData(items=summaries, total=len(summaries), page=1, page_size=page_size, total_pages=1))
+                        data=PaginatedData(items=summaries, total=len(everyone), page=page or 1, page_size=size,
+                                           total_pages=max(1, math.ceil(len(everyone) / size))))
 
 
 @router.get("/pending-approvals", status_code=status.HTTP_200_OK)
@@ -165,7 +186,8 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
     doc = repo.approve_resident(
         resident_id, room_id=str(payload.room_id) if payload.room_id else None,
         bed_id=str(payload.bed_id) if payload.bed_id else None,
-        monthly_rent=float(payload.monthly_rent or 0), rent_due_day=int(payload.rent_due_day or 5),
+        monthly_rent=_rent(payload.monthly_rent, str(payload.bed_id) if payload.bed_id else None),
+        rent_due_day=int(payload.rent_due_day or 5), check_in_date=payload.check_in_date.isoformat() if payload.check_in_date else None,
     )
     doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident approved.", data=_detail(doc))
@@ -175,7 +197,11 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
 def reject_resident_registration(resident_id: str, payload: ResidentRejectionActionRequest,
                                   current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_resident(resident_id, current_user)
-    doc = repo.reject_resident(resident_id, payload.reason)
+    reason = payload.reason.strip()
+    if len(reason) < 2:
+        raise BadRequestError("Give a reason. It is sent to the applicant.")
+    doc = repo.reject_resident(resident_id, reason, actor=_actor(current_user))
+    send_signup_rejected_email(doc, reason)
     return APIResponse(success=True, message="Resident rejected.", data=_detail(doc))
 
 
@@ -274,7 +300,7 @@ def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_use
     doc = repo.update_resident(resident_id, {
         "kyc_status": "REJECTED",
         "kyc_notes": (payload.notes or "").strip() or "KYC rejected by administrator.",
-        "verified_at": None,
+        "verified_at": DELETE_FIELD,
     })
     return APIResponse(success=True, message="KYC rejected.", data=_detail(doc))
 

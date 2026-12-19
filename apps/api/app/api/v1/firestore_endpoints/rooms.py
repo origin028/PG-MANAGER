@@ -18,12 +18,19 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 class RoomCreateRequest(BaseModel):
     property_id: str
     room_number: str = Field(min_length=1)
-    floor_number: int = 0
+    floor_number: int = Field(default=0, ge=0)
     room_type: str = "DOUBLE_SHARING"
-    base_monthly_rent: float = Field(gt=0)
-    deposit_amount: float = 0
+    base_monthly_rent: float = Field(gt=0, le=99_999_999, allow_inf_nan=False)
+    deposit_amount: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
     auto_create_beds: bool = True
     bed_count: int = Field(default=2, ge=1, le=8)
+
+
+def _room_number(raw: str) -> str:
+    number = " ".join(raw.split())
+    if not 1 <= len(number) <= 50:
+        raise BadRequestError("Enter a room number of up to 50 characters.")
+    return number
 
 
 def _own_property(property_id: str, current_user: FSUser) -> dict:
@@ -42,7 +49,8 @@ def _own_room(room_id: str, current_user: FSUser) -> dict:
 
 
 def _room_out(room: dict, beds: list[dict], residents: Optional[list[dict]] = None) -> dict:
-    occupied = sum(1 for b in beds if b.get("status") != "AVAILABLE")
+    taken = {r.get("bed_id") for r in residents or []}
+    occupied = sum(1 for b in beds if b.get("status") != "AVAILABLE" or b["id"] in taken)
     out = {
         "id": room["id"], "property_id": room.get("property_id"), "room_number": room["room_number"], "floor_number": room.get("floor", 0),
         "room_type": room.get("room_type", "DOUBLE_SHARING"), "base_rent": room.get("base_rent", 0),
@@ -56,7 +64,7 @@ def _room_out(room: dict, beds: list[dict], residents: Optional[list[dict]] = No
             "monthly_rent": b.get("monthly_rent"), "is_active": b.get("is_active", True),
             "resident_id": by_bed[b["id"]]["id"] if b["id"] in by_bed else None,
             "resident_name": by_bed[b["id"]].get("full_name") if b["id"] in by_bed else None,
-        } for b in sorted(beds, key=lambda b: str(b.get("bed_number") or ""))]
+        } for b in beds]
     return out
 
 
@@ -64,12 +72,12 @@ def _room_out(room: dict, beds: list[dict], residents: Optional[list[dict]] = No
 def create_room(payload: RoomCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_property(payload.property_id, current_user)
     room = {
-        "id": repo.new_id(), "property_id": payload.property_id, "room_number": payload.room_number.strip(), "floor": payload.floor_number,
+        "id": repo.new_id(), "property_id": payload.property_id, "room_number": _room_number(payload.room_number), "floor": payload.floor_number,
         "room_type": payload.room_type, "total_beds": payload.bed_count, "base_rent": payload.base_monthly_rent,
         "deposit_amount": payload.deposit_amount, "is_active": True,
     }
-    beds = repo.provision_beds(current_user.company_id, room, payload.bed_count if payload.auto_create_beds else 0,
-                               payload.base_monthly_rent, new_room=True)
+    repo.save_room(current_user.company_id, room, add_beds=payload.bed_count if payload.auto_create_beds else 0, new_room=True)
+    beds = repo.list_beds_by_room(room["id"])
     return APIResponse(success=True, message="Room created.", data=_room_out(room, beds))
 
 
@@ -96,8 +104,7 @@ def floor_wise(property_id: str = Query(...), current_user: FSUser = Depends(req
 def get_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     room = _own_room(room_id, current_user)
     beds = repo.list_beds_by_room(room_id)
-    living = [r for st in ("ACTIVE", "NOTICE_PERIOD") for r in repo.list_residents(room["property_id"], status=st, limit=500)
-              if r.get("room_id") == room_id]
+    living = repo.list_residents_in_room(room_id)
     return APIResponse(success=True, message="Room.", data=_room_out(room, beds, living))
 
 
@@ -107,11 +114,11 @@ class RoomUpdateRequest(BaseModel):
     (add_beds) -- manage/room/[id].tsx calls this PATCH for either case, sometimes both fields
     present, sometimes just add_beds alone."""
     room_number: Optional[str] = None
-    floor_number: Optional[int] = None
+    floor_number: Optional[int] = Field(default=None, ge=0)
     room_type: Optional[str] = None
-    base_monthly_rent: Optional[float] = Field(default=None, gt=0)
-    deposit_amount: Optional[float] = Field(default=None, ge=0)
-    add_beds: Optional[int] = Field(default=None, ge=1, le=8)
+    base_monthly_rent: Optional[float] = Field(default=None, gt=0, le=99_999_999, allow_inf_nan=False)
+    deposit_amount: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
+    add_beds: Optional[int] = Field(default=None, ge=1, le=9)  # the app's box takes one digit
 
 
 @router.patch("/{room_id}", status_code=status.HTTP_200_OK)
@@ -119,7 +126,7 @@ def update_room(room_id: str, payload: RoomUpdateRequest, current_user: FSUser =
     room = _own_room(room_id, current_user)
     patch = {}
     if payload.room_number is not None:
-        patch["room_number"] = payload.room_number.strip()
+        patch["room_number"] = _room_number(payload.room_number)
     if payload.floor_number is not None:
         patch["floor"] = payload.floor_number
     if payload.room_type is not None:
@@ -128,26 +135,14 @@ def update_room(room_id: str, payload: RoomUpdateRequest, current_user: FSUser =
         patch["base_rent"] = payload.base_monthly_rent
     if payload.deposit_amount is not None:
         patch["deposit_amount"] = payload.deposit_amount
-    if payload.add_beds:  # first, so going over the bed limit changes nothing
-        repo.provision_beds(current_user.company_id, {**room, **patch}, payload.add_beds, patch.get("base_rent", room.get("base_rent", 0)))
-    if patch:
-        room = repo.update_room(room_id, patch)
+    room = repo.save_room(current_user.company_id, room, patch=patch, add_beds=payload.add_beds or 0)
     beds = repo.list_beds_by_room(room_id)
     return APIResponse(success=True, message="Room updated.", data=_room_out(room, beds))
 
 
 @router.delete("/{room_id}", status_code=status.HTTP_200_OK)
 def delete_room(room_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    room = _own_room(room_id, current_user)
-    beds = repo.list_beds_by_room(room_id)
-    if any(b.get("status") == "OCCUPIED" for b in beds):
-        raise BadRequestError("This room has an active resident. Move them out before deleting it.")
-    if repo.room_has_resident_history(room_id):
-        repo.archive_room(room_id)
-        for b in beds:
-            repo.deactivate_bed(b["id"])
+    _own_room(room_id, current_user)
+    if repo.delete_room(room_id):
         return APIResponse(success=True, message="Room archived.", data={"archived": True, "status": "DEACTIVATED"})
-    for b in beds:
-        repo.delete_bed(b["id"])
-    repo.delete_room_hard(room_id)
     return APIResponse(success=True, message="Room deleted.", data={"archived": False, "status": "DELETED"})

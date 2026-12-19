@@ -19,7 +19,7 @@ from app.firestore_db.fsutil import (
     is_repeat, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
 )
 from app.firestore_db.repo import (
-    _with_id, get_resident, list_beds_by_property, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
+    _with_id, get_resident, id_proof_type, list_beds_by_property, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
     now_iso, payment_doc, residents_for_report,
 )
 
@@ -530,7 +530,8 @@ def mark_all_read(company_id: str, user_id: str, is_owner: bool) -> int:
 
 
 def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, bytes]]) -> None:
-    """Stores a resident's details and ID photos together, unless the owner has verified them meanwhile."""
+    """Stores a resident's details and ID photos together, unless the owner has verified them meanwhile.
+    New photos replace the whole previous set, so the owner never checks a mix of old and new."""
     import base64
 
     ref = db().collection("residents").document(resident_id)
@@ -544,7 +545,14 @@ def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, byt
     def body(txn):
         if (ref.get(transaction=txn).to_dict() or {}).get("kyc_status") == "VERIFIED":
             raise ConflictError("Your KYC is already verified.")
-        txn.update(ref, {**details, "kyc_submitted": True, "kyc_status": "SUBMITTED", "updated_at": now_iso()})
+        on_file = list(db().collection("kyc_documents").where("resident_id", "==", resident_id).select([]).stream(transaction=txn))
+        if not photos and not on_file:
+            raise BadRequestError("Add the photos of your ID first.")
+        proof = {"id_proof_type": id_proof_type(photos)} if photos else {}
+        txn.update(ref, {**details, **proof, "kyc_submitted": True, "kyc_status": "SUBMITTED", "kyc_notes": None, "updated_at": now_iso()})
+        for old in on_file if photos else ():
+            if old.reference not in docs:
+                txn.delete(old.reference)
         for doc_ref, doc in docs.items():
             txn.set(doc_ref, doc)
 
