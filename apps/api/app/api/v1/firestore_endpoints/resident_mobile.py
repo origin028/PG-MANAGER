@@ -41,10 +41,12 @@ def get_dashboard(current_user: FSUser = Depends(require_active_resident)):
     bills = ops.resident_open_bills(r, repo.list_payments_for_resident(r["id"]))
     due = ops.amount_due(bills)
     due_dates = [b["due_date"] for b in bills if b["status"] != "PAID"]
+    room = (repo.get_room(r["room_id"]) if r.get("room_id") else None) or {}
     return APIResponse(success=True, message="Dashboard.", data={
         "resident_info": {"full_name": r.get("full_name")},
         "stay_details": {"property_name": r.get("property_name"), "room_number": r.get("room_number"),
-                          "bed_number": r.get("bed_number"), "monthly_rent": r.get("monthly_rent", 0)},
+                          "bed_number": r.get("bed_number"), "monthly_rent": r.get("monthly_rent", 0),
+                          "floor_number": room.get("floor"), "living_since": r.get("check_in_date")},
         "rent_summary": {"outstanding_dues": due, "rent_due_date": min(due_dates, default=None), "current_rent_amount": r.get("monthly_rent", 0)},
     })
 
