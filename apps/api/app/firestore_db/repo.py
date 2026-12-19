@@ -42,6 +42,11 @@ def _with_id(snap) -> dict:
     return d
 
 
+def _is_doc_id(raw: Optional[str]) -> bool:
+    """Whether a value sent by a client can be one of our ids; Firestore raises on things like "" and "a/b"."""
+    return bool(re.fullmatch(r"(?!__)[\w-]{1,128}", raw or ""))
+
+
 def run_txn(fn: Callable) -> Any:
     """Runs fn(txn) as one Firestore transaction (all reads must come before the writes)."""
     from google.cloud import firestore
@@ -550,7 +555,7 @@ def list_properties(company_id: str) -> list[dict]:
 
 
 def get_property(property_id: str) -> Optional[dict]:
-    if not property_id or "/" in property_id:  # not a document id, so Firestore would raise
+    if not _is_doc_id(property_id):
         return None
     snap = db().collection("properties").document(property_id).get()
     return _with_id(snap) if snap.exists else None
@@ -623,6 +628,8 @@ def list_beds_by_property(property_id: str) -> list[dict]:
 
 
 def get_bed(bed_id: str) -> Optional[dict]:
+    if not _is_doc_id(bed_id):
+        return None
     snap = db().collection("beds").document(bed_id).get()
     return _with_id(snap) if snap.exists else None
 
@@ -1516,7 +1523,7 @@ def list_staff(company_id: str) -> list[dict]:
 
 
 def get_staff(staff_id: str) -> Optional[dict]:
-    if not staff_id or "/" in staff_id:
+    if not _is_doc_id(staff_id):
         return None
     snap = db().collection("staff").document(staff_id).get()
     return _with_id(snap) if snap.exists else None

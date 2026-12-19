@@ -253,8 +253,10 @@ def test_lead_edits_and_bad_numbers(w):
 
 
 def test_enquiry_for_an_unknown_home(w):
-    for pid in ("", "a/b", "nope"):
+    for pid in ("", "a/b", "..", "nope"):
         assert w.client.post("/api/v1/public/enquiries", json={"name": "Asha", "phone": "9876543210", "property_id": pid}).status_code in (404, 422), pid
+        assert w.call("GET", "/food-menus", params={"property_id": pid}).status_code == 404
+    reset_rate_limits()
     w.repo.deactivate_property(w.pid)
     assert w.client.post("/api/v1/public/enquiries", json={"name": "Asha", "phone": "9876543210", "property_id": w.pid}).status_code == 404
 
