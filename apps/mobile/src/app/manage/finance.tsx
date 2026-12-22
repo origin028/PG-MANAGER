@@ -84,7 +84,7 @@ export default function Finance() {
   const c = data?.current, ch = data?.change ?? {};
   const vs = data ? label(data.previous.month, true) : "last month";
   const trend = data?.trend ?? [];
-  // With no expense recorded, "profit" would just repeat what was collected, so leave it out.
+  // Until an expense is recorded, "profit" would just repeat what was collected, so leave it out.
   const spending = !!c && (c.spent > 0 || trend.some((t) => t.spent > 0));
   const metrics = METRICS.filter((x) => spending || !["profit", "spent", "margin_percent"].includes(x.key));
   const m = metrics.find((x) => x.key === metric) ?? metrics[0];
@@ -182,7 +182,11 @@ export default function Finance() {
             </Card>
             <Card style={{ flex: 1, gap: space(3) }}>
               <Text style={[type.h2, { color: color.ink, fontSize: 18 }]}>Where money went</Text>
-              <Donut parts={c.spent_by_category} prev={data.previous.spent_by_category} progress={ringsIn} vs={vs} empty={spending ? "No expenses this month yet." : "Expenses aren't tracked here, so profit isn't shown."} />
+              <Donut parts={c.spent_by_category} prev={data.previous.spent_by_category} progress={ringsIn} vs={vs} empty={spending ? "No expenses this month yet." : "No expenses recorded yet. Add them under Expenses to see profit."} />
+              <Pressable onPress={() => router.push("/manage/expenses")} accessibilityRole="link" style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), alignSelf: "flex-start" }}>
+                <Text style={[type.label, { color: color.accent }]}>Record expenses</Text>
+                <ArrowRight size={14} color={color.accent} />
+              </Pressable>
             </Card>
           </View>
 

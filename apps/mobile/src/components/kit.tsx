@@ -15,7 +15,7 @@ import { propertiesError, reloadProperties } from "@/lib/owner";
 import { color, radius, space, type } from "@/lib/theme";
 
 /** Screens the desktop sidebar links to directly, so they need no back button there. */
-const TOP_LEVEL = /^\/manage\/(notifications|properties|finance|reports|complaints|menu|announcements|staff|attendance|leads|join-qr|kitchen|settings)$/;
+const TOP_LEVEL = /^\/manage\/(notifications|properties|finance|expenses|reports|complaints|menu|announcements|staff|attendance|leads|join-qr|kitchen|settings)$/;
 
 /** Back, or to `home` when there is nothing to go back to (page refreshed, or opened from a link). */
 export const goBack = (home: Href) => (router.canGoBack() ? router.back() : router.replace(home));

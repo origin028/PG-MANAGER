@@ -12,6 +12,9 @@ from app.services.password_links import email_status
 
 router = APIRouter()
 FIRESTORE = settings.DATA_BACKEND.strip().lower() == "firestore"
+# What this backend can do; the app hides the screens it has no data for. Attendance needs the
+# fingerprint machine bridge, which only the Postgres backend has.
+FEATURES = {"attendance": not FIRESTORE, "expenses": True}
 
 
 def _firestore_health() -> dict:
@@ -19,7 +22,7 @@ def _firestore_health() -> dict:
     from app.firestore_db.owner_invite import state
 
     return {"status": "online", "database": "firestore", "schema_ready": True, "version": settings.VERSION,
-            "email": email_status(), **state, "timestamp": datetime.now(timezone.utc).isoformat()}
+            "email": email_status(), **state, "features": FEATURES, "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 def _db():
@@ -65,6 +68,7 @@ def health_check(db: Session = Depends(_db)):
         "schema_ready": users_table_exists,
         "email": email_status(),
         "version": settings.VERSION,
+        "features": FEATURES,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     return APIResponse(

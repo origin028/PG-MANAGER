@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
 from app.core.config import settings
+from app.core.logging import logger
 from app.core.exceptions import (
     AuthenticationError, BadRequestError, ConflictError, PermissionDeniedError, PGException, TooManyRequestsError,
 )
@@ -172,6 +173,7 @@ def refresh_token(payload: RefreshRequest):
 
 class LogoutRequest(BaseModel):
     refresh_token: Optional[str] = None
+    device_token: Optional[str] = Field(default=None, max_length=255)  # this phone's push token, to stop its alerts
 
 
 @router.post("/logout", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
@@ -185,6 +187,13 @@ def logout(payload: Optional[LogoutRequest] = None,
             continue
         if claims:
             repo.end_session(claims)
+    if payload and payload.device_token:
+        from app.firestore_db import ops
+
+        try:
+            ops.forget_device_token(payload.device_token)
+        except Exception as exc:  # noqa: BLE001 -- signing out always succeeds
+            logger.warning(f"[auth] push token not removed at sign-out: {type(exc).__name__}")
     return APIResponse(success=True, message="Signed out.", data={})
 
 

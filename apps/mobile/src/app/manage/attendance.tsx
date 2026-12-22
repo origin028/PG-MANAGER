@@ -2,6 +2,7 @@ import { Text, View } from "react-native";
 import { Fingerprint } from "phosphor-react-native";
 import { PropertyPicker, Header, NoPropertyState } from "@/components/kit";
 import { Badge, Body, Card, Empty, ErrorBox, LoadingCards, Screen, StatStrip } from "@/components/ui";
+import { useFeatures } from "@/lib/features";
 import { useProperties } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -10,7 +11,17 @@ type Attendance = { currently_in: number; currently_out: number; punches: { resi
 
 export default function AttendanceScreen() {
   const { props, current, setCurrent, loading: propsLoading } = useProperties();
-  const att = useData<Attendance>(current ? `/attendance?property_id=${current}` : null);
+  const features = useFeatures();
+  const off = features.known && !features.attendance;
+  const att = useData<Attendance>(current && !off ? `/attendance?property_id=${current}` : null);
+  if (off) {
+    return (
+      <Screen>
+        <Header title="Attendance" />
+        <Empty icon={<Fingerprint size={36} color={color.ink} weight="light" />} title="Attendance isn't available" body="No fingerprint machine is connected to this system, so there is nothing to show." />
+      </Screen>
+    );
+  }
   return (
     <Screen onRefresh={att.reload} refreshing={att.refreshing}>
       <Header title="Attendance" sub="From the fingerprint machine, today." />

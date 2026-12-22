@@ -1,8 +1,9 @@
 import { router } from "expo-router";
 import { View } from "react-native";
-import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, UserPlus } from "phosphor-react-native";
+import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, Receipt, UserPlus } from "phosphor-react-native";
 import { Divider, Header, ListRow } from "@/components/kit";
 import { Card, H2, Screen } from "@/components/ui";
+import { useFeatures } from "@/lib/features";
 import { color } from "@/lib/theme";
 
 export default function More() {
@@ -10,9 +11,11 @@ export default function More() {
   // render — this screen is a real tab, and module-scope JSX would freeze light-mode icon
   // colors forever, never picking up the light/dark toggle's remount.
   const ICON = { size: 22, color: color.accent, weight: "regular" as const };
+  const features = useFeatures();
   const groups: { title: string; items: { icon: React.ReactNode; title: string; sub: string; href: string }[] }[] = [
     { title: "Finance & Reports", items: [
       { icon: <ChartBar {...ICON} />, title: "Finance", sub: "Collections, occupancy, monthly trends", href: "/manage/finance" },
+      { icon: <Receipt {...ICON} />, title: "Expenses", sub: "Groceries, bills, salaries, repairs", href: "/manage/expenses" },
       { icon: <ChartLineUp {...ICON} />, title: "Reports", sub: "Occupancy, collections, exports", href: "/manage/reports" },
     ] },
     { title: "Your PGs", items: [
@@ -26,7 +29,7 @@ export default function More() {
       { icon: <ChatCircleDots {...ICON} />, title: "Complaints", sub: "Assign and resolve issues", href: "/manage/complaints" },
       { icon: <Megaphone {...ICON} />, title: "Announcements", sub: "Notices to residents", href: "/manage/announcements" },
       { icon: <UserPlus {...ICON} />, title: "Leads", sub: "Website enquiries and visits", href: "/manage/leads" },
-      { icon: <Fingerprint {...ICON} />, title: "Attendance", sub: "Who is in and out today", href: "/manage/attendance" },
+      ...(features.attendance ? [{ icon: <Fingerprint {...ICON} />, title: "Attendance", sub: "Who is in and out today", href: "/manage/attendance" }] : []),
     ] },
     { title: "System", items: [
       { icon: <CookingPot {...ICON} />, title: "Kitchen & meal passes", sub: "Turn on, kitchen logins", href: "/manage/kitchen" },

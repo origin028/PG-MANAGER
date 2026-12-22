@@ -148,9 +148,11 @@ def get_occupancy_report(property_id: str, current_user: FSUser = Depends(requir
 @reports_router.get("/financial", status_code=status.HTTP_200_OK)
 def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Company-wide, not per-property -- matches manage/reports.tsx's useData("/reports/financial")
-    call, which carries no property_id. No expense tracking exists in this deployment yet (the
-    Expenses module is Postgres-only, not ported), so total_expenses/expense_count stay 0."""
+    call, which carries no property_id. All-time totals, expenses included."""
+    from app.firestore_db import expenses
+
     paid = repo.list_payments_by_company(current_user.company_id, status="SUCCESS")
+    spent_paise, spent_count = expenses.company_total(current_user.company_id)
     due = sum(ops.amount_due(ops.property_invoices(p["id"])) for p in repo.list_properties(current_user.company_id))
     gross = round(sum(p["amount"] for p in paid), 2)
     by_mode: dict[str, float] = {}
@@ -158,9 +160,9 @@ def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_
         mode = p.get("method") or "OTHER"
         by_mode[mode] = round(by_mode.get(mode, 0) + p["amount"], 2)
     return APIResponse(success=True, message="Financial report.", data={
-        "gross_collections": gross, "total_expenses": 0, "net_operating_profit": gross,
+        "gross_collections": gross, "total_expenses": spent_paise / 100, "net_operating_profit": round(gross - spent_paise / 100, 2),
         "pending_rent": round(due, 2), "collections_by_mode": by_mode,
-        "payment_count": len(paid), "expense_count": 0,
+        "payment_count": len(paid), "expense_count": spent_count,
     })
 
 

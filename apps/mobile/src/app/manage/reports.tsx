@@ -47,7 +47,7 @@ export default function Reports() {
                 <Row label="Profit" value={rupees(fin.data.net_operating_profit)} /><Divider />
               </> : null}
               <Row label="Rent pending" value={rupees(fin.data.pending_rent)} />
-              {fin.data.total_expenses > 0 ? null : <Body muted style={{ fontSize: 13, paddingVertical: space(2) }}>Expenses aren&apos;t tracked here, so profit isn&apos;t shown.</Body>}
+              {fin.data.total_expenses > 0 ? null : <Body muted style={{ fontSize: 13, paddingVertical: space(2) }}>No expenses recorded yet. Add them under More, Expenses to see profit.</Body>}
             </Card>
           ) : <Empty icon={<Export size={36} color={color.ink} weight="light" />} title="No financial data yet" body="Recorded payments and expenses appear in this summary." />}
           <H2>Export to Excel</H2>

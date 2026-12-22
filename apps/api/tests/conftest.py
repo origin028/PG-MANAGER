@@ -5,6 +5,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("DEBUG", "false")
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5432/pg_management_test")
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
+os.environ.setdefault("PUSH_PROVIDER", "MOCK")  # tests never reach Expo's push service
 # Test-only owner registration key (the app ships with NO default key).
 os.environ.setdefault("ADMIN_REGISTRATION_SUPER_KEY", "TEST-ONLY-FAKE-OWNER-KEY")
 
