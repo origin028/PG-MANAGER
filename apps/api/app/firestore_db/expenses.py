@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Optional
 
 from app.core.exceptions import NotFoundError
-from app.firestore_db import client, fsutil
+from app.firestore_db import client, fsutil, summaries
 from app.firestore_db.repo import now_iso, write_audit
 
 CATEGORIES = ("GROCERIES", "UTILITIES", "MAINTENANCE", "SALARY", "RENT_TO_OWNER", "INTERNET", "OTHER")
@@ -42,7 +42,10 @@ def create(*, company_id: str, prop: dict, actor: dict, category: str, title: st
         for s in _col().where("company_id", "==", company_id).where("repeat_key", "==", repeat_key).limit(1).stream():
             return _out(s.to_dict(), s.id)
     ref = _col().document(fsutil.newest_first_id())
-    ref.set(doc)
+    batch = client.db().batch()  # the expense and the summaries' totals, together or not at all
+    batch.set(ref, doc)
+    summaries.write(batch, summaries.expense_ops(doc, 1))
+    batch.commit()
     write_audit("EXPENSE_CREATED", company_id=company_id, resource_id=ref.id, actor=actor,
                 details={"title": title, "amount_paise": amount_paise, "category": category})
     return _out(doc, ref.id)
@@ -84,6 +87,7 @@ def update(expense_id: str, company_id: str, patch: dict, actor: dict) -> dict:
         before = {k: d.get(k) for k in patch}
         new = {**d, **patch, "updated_at": now_iso()}
         txn.set(ref, new)
+        summaries.write(txn, summaries.expense_ops(d, -1) + summaries.expense_ops(new, 1))
         write_audit("EXPENSE_UPDATED", company_id=company_id, resource_id=expense_id, actor=actor,
                     details={"before": before, "after": patch}, txn=txn)
         return new
@@ -99,6 +103,7 @@ def delete(expense_id: str, company_id: str, actor: dict) -> None:
         if not d or d.get("company_id") != company_id:
             raise NotFoundError("Expense record not found.")
         txn.delete(ref)
+        summaries.write(txn, summaries.expense_ops(d, -1))
         write_audit("EXPENSE_DELETED", company_id=company_id, resource_id=expense_id, actor=actor,
                     details={"title": d.get("title"), "amount_paise": d.get("amount_paise")}, txn=txn)
 

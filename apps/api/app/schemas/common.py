@@ -44,5 +44,6 @@ class PaginatedData(BaseModel, Generic[T]):
     page: int
     page_size: int
     total_pages: int
+    next_cursor: Optional[str] = None  # cursor-paged lists: pass it back as `after` for the next page
 
     model_config = ConfigDict(from_attributes=True)

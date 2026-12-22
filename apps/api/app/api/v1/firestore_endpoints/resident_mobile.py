@@ -4,13 +4,13 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import complaint_photos, kyc, meals, ops, privacy, repo
+from app.firestore_db import complaint_photos, kyc, meals, ops, privacy, repo, screens
 from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
@@ -29,7 +29,7 @@ class ComplaintCreateRequest(BaseModel):
 
 
 def _my_resident(user: FSUser) -> dict:
-    r = repo.get_resident_by_user_id(user.id)
+    r = getattr(user, "resident", None) or repo.get_resident_by_user_id(user.id)  # read once per request, at sign-in check
     if not r:
         raise NotFoundError("Resident profile not found for this account.")
     return r
@@ -38,7 +38,7 @@ def _my_resident(user: FSUser) -> dict:
 @router.get("/dashboard", status_code=status.HTTP_200_OK)
 def get_dashboard(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    bills = ops.resident_open_bills(r, repo.list_payments_for_resident(r["id"]))
+    bills = ops.resident_open_bills(r, repo.list_rent_payments(r["id"], ops.this_month()))
     due = ops.amount_due(bills)
     due_dates = [b["due_date"] for b in bills if b["status"] != "PAID"]
     room = (repo.get_room(r["room_id"]) if r.get("room_id") else None) or {}
@@ -102,10 +102,9 @@ def get_my_invoices(current_user: FSUser = Depends(require_active_resident)):
     identified as "{resident_id}:{billing_month}" so /payments/upi/initiate can parse it back
     without a lookup table. Matches pay.tsx's Invoice shape and its "INV-YYYYMM..." regex."""
     r = _my_resident(current_user)
-    payments = repo.list_payments_for_resident(r["id"])
-    waiting = {(p.get("charge_id") or p.get("billing_month")) for p in payments if p.get("status") == "PENDING_VERIFICATION"}
+    waiting = {(p.get("charge_id") or p.get("billing_month")) for p in repo.list_waiting_payments(r["id"])}
     out = []
-    for bill in ops.resident_open_bills(r, payments):
+    for bill in ops.resident_open_bills(r, repo.list_rent_payments(r["id"], ops.this_month())):
         outstanding = max(0.0, round(float(bill["amount"]) - float(bill.get("paid_amount") or 0), 2))
         key = bill["id"] if bill["id"].startswith("chg_") else bill["billing_month"]
         pending = key in waiting
@@ -119,7 +118,8 @@ def get_my_invoices(current_user: FSUser = Depends(require_active_resident)):
 
 
 @router.get("/payments", status_code=status.HTTP_200_OK)
-def get_my_payments(current_user: FSUser = Depends(require_active_resident)):
+def get_my_payments(limit: int = Query(8, ge=1, le=50), current_user: FSUser = Depends(require_active_resident)):
+    """The resident's newest payments (`limit` of them): confirmed ones and this and last month's attempts."""
     r = _my_resident(current_user)
     items = [{
         "id": p["id"], "payment_number": p["id"][:8].upper(), "amount": p["amount"], "status": p["status"],
@@ -129,7 +129,7 @@ def get_my_payments(current_user: FSUser = Depends(require_active_resident)):
         "transaction_reference": p.get("bank_reference"),
         "receipt_id": p["id"] if p["status"] == "SUCCESS" else None,
         "receipt_number": f"RCPT-{p['id'][:8].upper()}" if p["status"] == "SUCCESS" else None,
-    } for p in repo.list_payments_for_resident(r["id"])]
+    } for p in screens.resident_payments(r, limit)]
     return APIResponse(success=True, message="Payments.", data=items)
 
 

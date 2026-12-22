@@ -13,7 +13,7 @@ from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
 from app.firestore_db import meals, ops, repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user, only_my_homes, own_property, owns_record, require_company_wide, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, homes_of, only_my_homes, own_property, owns_record, require_company_wide, require_fs_roles
 from app.firestore_db.fsutil import now_local, to_local
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
@@ -47,9 +47,12 @@ class BillCreate(BaseModel):
 
 
 @invoices_router.get("", status_code=status.HTTP_200_OK)
-def list_invoices(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_property(property_id, current_user)
-    items = ops.property_invoices(property_id)
+def list_invoices(property_id: str = Query(...), include_paid: bool = Query(False),
+                  current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Who owes: this month's rent of everyone living here and every unpaid bill. Bills already paid only
+    with include_paid=true (that reads all of them)."""
+    prop = _own_property(property_id, current_user)
+    items = ops.property_invoices(prop, include_paid)
     return APIResponse(success=True, message=f"{len(items)} bills.", data=items)
 
 
@@ -183,12 +186,20 @@ def _own_lead(lead_id: str, current_user: FSUser) -> dict:
 
 @leads_router.get("", status_code=status.HTTP_200_OK)
 def list_leads(property_id: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500),
-               after: Optional[str] = Query(None, pattern=ID_PATTERN), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    """Newest first. For older ones, pass the last id received as `after`."""
+               after: Optional[str] = Query(None, pattern=ID_PATTERN), paged: bool = Query(False),
+               current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Newest first. For older ones, pass the last id received as `after`. With paged=true the reply is
+    {items, total, next_cursor}."""
     if property_id:
         _own_property(property_id, current_user)
-    items = only_my_homes(ops.list_leads(current_user.company_id, property_id, limit, after), current_user)
-    return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
+    got = ops.list_leads(current_user.company_id, property_id, limit + 1 if paged else limit, after)
+    nxt = got[limit - 1]["id"] if len(got) > limit else None
+    items = only_my_homes(got[:limit], current_user)
+    if not paged:
+        return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
+    return APIResponse(success=True, message=f"{len(items)} leads.", data={
+        "items": items, "total": ops.count_leads(current_user.company_id, property_id, homes_of(current_user)),
+        "page_size": limit, "next_cursor": nxt})
 
 
 @leads_router.post("", status_code=status.HTTP_201_CREATED)

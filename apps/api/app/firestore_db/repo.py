@@ -22,6 +22,7 @@ from app.core.exceptions import (
 )
 from app.core.rate_limit import clear_failures
 from app.core.security import clean_identifier, get_password_hash, verify_password
+from app.firestore_db import summaries
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import (
     is_repeat, month_start_utc, newest, newest_first_id, run_transaction, stream_all, this_month, today_iso,
@@ -56,8 +57,11 @@ def run_txn(fn: Callable) -> Any:
 
 
 def _apply(txn, ops: list[tuple]) -> None:
+    """Writes ops (op, ref, *data); "sum" ops are summary updates, merged into one write per document."""
     for op, ref, *data in ops:
-        getattr(txn, op)(ref, *data)
+        if op != "sum":
+            getattr(txn, op)(ref, *data)
+    summaries.write(txn, [o for o in ops if o[0] == "sum"])
 
 
 def write_audit(action: str, *, company_id: Optional[str], resource_id: str, actor: Optional[dict] = None,
@@ -839,6 +843,8 @@ def save_room(company_id: str, room: dict, *, patch: Optional[dict] = None, add_
         if renamed:  # beds and residents carry a copy of the number
             for snap in [*here, *people]:
                 txn.update(snap.reference, {"room_number": after["room_number"]})
+            summaries.write(txn, [op for snap in people for op in summaries.resident_ops(
+                _with_id(snap), {**_with_id(snap), "room_number": after["room_number"]})])
         for name in _free_bed_names([b.to_dict() for b in here], add_beds):
             txn.set(db().collection("beds").document(new_id()), {
                 "property_id": room["property_id"], "room_id": room["id"], "room_number": after["room_number"],
@@ -916,7 +922,7 @@ def _plan_bed(txn, resident: dict, bed_id: str, room_id: Optional[str] = None) -
         raise BadRequestError(BED_TAKEN)
     if bed.get("status") != "AVAILABLE" or _others_in_bed(txn, bed_id, resident["id"]):
         raise BadRequestError(BED_TAKEN)
-    ops = [("update", ref, {"status": "OCCUPIED"})]
+    ops = [("update", ref, {"status": "OCCUPIED"}), *summaries.bed_ops(bed["property_id"], bed.get("room_id"), 1)]
     if resident.get("status") in LIVE_STATUSES and resident.get("bed_id") != bed_id:
         ops += _plan_bed_release(txn, resident)
     return {"room_id": bed["room_id"], "room_number": bed.get("room_number"),
@@ -933,9 +939,12 @@ def _plan_bed_release(txn, resident: dict) -> list[tuple]:
     if not resident.get("bed_id"):
         return []
     ref = db().collection("beds").document(_doc_key(resident["bed_id"]))
-    if not ref.get(transaction=txn).exists or _others_in_bed(txn, resident["bed_id"], resident["id"]):
+    bed = ref.get(transaction=txn).to_dict()
+    if bed is None or _others_in_bed(txn, resident["bed_id"], resident["id"]):
         return []
-    return [("update", ref, {"status": "AVAILABLE"})]
+    freed = bed.get("status") == "OCCUPIED" and bed.get("is_active", True)
+    return [("update", ref, {"status": "AVAILABLE"}),
+            *(summaries.bed_ops(bed.get("property_id"), bed.get("room_id"), -1) if freed and bed.get("property_id") else [])]
 
 
 def _resident_login_doc(resident: dict, password: str) -> dict:
@@ -979,7 +988,8 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
                                         extra["bed_id"], extra.get("room_id"))
             ops += bed_ops
         _apply(txn, ops + [("set", db().collection("users").document(uid), user),
-                           ("set", db().collection("residents").document(rid), {**doc, **placed})])
+                           ("set", db().collection("residents").document(rid), {**doc, **placed}),
+                           *summaries.resident_ops(None, {**doc, **placed, "id": rid})])
         return placed
 
     doc.update(run_txn(run))
@@ -1016,7 +1026,8 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
         same = db().collection("residents").where("email", "==", doc["email"]).where("status", "==", "PENDING_APPROVAL")
         if doc["email"] and any(s.to_dict().get("property_id") == property_id for s in same.stream(transaction=txn)):
             raise ConflictError("You have already signed up here. Your PG will email you once they have checked it.")
-        _apply(txn, [("set", db().collection("residents").document(rid), doc)] + [
+        _apply(txn, [("set", db().collection("residents").document(rid), doc),
+                     *summaries.resident_ops(None, {**doc, "id": rid})] + [
             ("set", db().collection("kyc_documents").document(f"{rid}_{kind}"), _kyc_doc(rid, kind, *photo))
             for kind, photo in (photos or {}).items()])
 
@@ -1134,7 +1145,8 @@ def approve_resident(resident_id: str, *, room_id: Optional[str], bed_id: Option
             ops.append(("set", db().collection("users").document(uid), user))
             login = {"user_id": uid}
         placed, bed_ops = _plan_bed(txn, r, bed_id, room_id)
-        _apply(txn, ops + bed_ops + [("update", ref, {**patch, **placed, **login})])
+        change = {**patch, **placed, **login}
+        _apply(txn, ops + bed_ops + [("update", ref, change), *summaries.resident_ops(r, {**r, **change})])
 
     run_txn(run)
     return get_resident(resident_id) or {}
@@ -1147,8 +1159,10 @@ def reject_resident(resident_id: str, reason: str, *, actor: Optional[dict] = No
         if r.get("status") != "PENDING_APPROVAL":
             raise BadRequestError("This sign-up has already been dealt with.")
         photos = list(db().collection("kyc_documents").where("resident_id", "==", resident_id).select([]).stream(transaction=txn))
-        txn.update(ref, {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason,
-                         "kyc_status": "REJECTED", "kyc_submitted": False, "updated_at": now_iso()})
+        change = {"status": "REJECTED", "approval_status": "REJECTED", "rejection_reason": reason,
+                  "kyc_status": "REJECTED", "kyc_submitted": False, "updated_at": now_iso()}
+        txn.update(ref, change)
+        summaries.write(txn, summaries.resident_ops(r, {**r, **change}))
         for photo in photos:  # ID documents are not kept for someone who never moved in
             txn.delete(photo.reference)
         write_audit("SIGNUP_REJECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
@@ -1176,14 +1190,17 @@ def _plan_deposit(resident: dict, entries: list[tuple[str, int, Optional[str]]],
     if held and not resident.get("deposit_ledger_started"):
         # Recorded before the ledger existed: carry the single figure over as the first entry.
         entries, held = [("DEPOSIT_OPENING", held, "Balance before the deposit history began"), *entries], 0
+    counted = []
     for i, (kind, paise, note) in enumerate(entries):
         held += DEPOSIT_SIGN[kind] * paise
-        ops.append(("set", db().collection("deposit_ledger").document(new_id()), {
-            "resident_id": resident["id"], "company_id": resident["company_id"], "property_id": resident.get("property_id"),
-            "type": kind, "amount": paise / 100, "note": note, "balance_after": held / 100,
-            "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
-            "created_at": (at + timedelta(microseconds=i)).isoformat()}))
-    return {"security_deposit": held / 100, "deposit_ledger_started": True}, ops
+        e = {"resident_id": resident["id"], "company_id": resident["company_id"], "property_id": resident.get("property_id"),
+             "type": kind, "amount": paise / 100, "note": note, "balance_after": held / 100,
+             "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
+             "created_at": (at + timedelta(microseconds=i)).isoformat()}
+        ops.append(("set", db().collection("deposit_ledger").document(new_id()), e))
+        counted += summaries.deposit_ops(e)
+    # Callers may change the last entry (ops[-1]) before writing it, so the summary updates go first.
+    return {"security_deposit": held / 100, "deposit_ledger_started": True}, counted + ops
 
 
 def record_deposit(resident_id: str, amount: float, *, note: Optional[str] = None, actor: Optional[dict] = None,
@@ -1234,9 +1251,11 @@ def set_resident_access(resident_id: str, enabled: bool, *, actor: Optional[dict
     ref = db().collection("residents").document(resident_id)
 
     def body(txn):
-        if _resident_in_txn(txn, resident_id)[1].get("status") not in LIVE_STATUSES:
+        now = _resident_in_txn(txn, resident_id)[1]
+        if now.get("status") not in LIVE_STATUSES:
             raise BadRequestError("App access can only be changed for a current resident.")
         txn.update(ref, patch)
+        summaries.write(txn, summaries.resident_ops(now, {**now, **patch}))
 
     run_transaction(body)
     if not enabled and r.get("user_id"):
@@ -1289,7 +1308,8 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
                 ops += deposit_ops
                 write_audit("DEPOSIT_CORRECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
                             details={"from": r.get("security_deposit"), "to": held["security_deposit"]}, txn=txn)
-        _apply(txn, ops + [("update", ref, {**fields, "updated_at": now_iso()})])
+        change = {**fields, "updated_at": now_iso()}
+        _apply(txn, ops + [("update", ref, change), *summaries.resident_ops(r, {**r, **change})])
 
     run_txn(run)
     return get_resident(resident_id) or {}
@@ -1342,12 +1362,12 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             "forced": owed > covered, "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
             "created_at": now_iso(),
         }
+        change = {**fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
+                  "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
+                  "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()}
         _apply(txn, ops + deposit_ops + close_bills(out["still_owed"]) + [
             ("set", db().collection("settlements").document(_doc_key(resident_id)), settlement),
-            ("update", ref, {
-                **fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
-                "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
-                "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()})])
+            ("update", ref, change), *summaries.resident_ops(r, {**r, **change})])
         write_audit("RESIDENT_CHECKOUT", company_id=r["company_id"], resource_id=resident_id, actor=actor, details=out, txn=txn)
         return out
 
@@ -1384,7 +1404,15 @@ def update_resident(resident_id: str, patch: dict) -> dict:
     patch = {k: v for k, v in patch.items() if v is not None or k in CLEARABLE_RESIDENT_FIELDS}
     patch["updated_at"] = now_iso()
     ref = db().collection("residents").document(resident_id)
-    run_transaction(lambda txn: txn.update(ref, patch))  # waits its turn when someone is editing the same person
+
+    def body(txn):  # waits its turn when someone is editing the same person
+        snap = ref.get(transaction=txn)
+        txn.update(ref, patch)
+        if snap.exists:
+            before = _with_id(snap)
+            summaries.write(txn, summaries.resident_ops(before, summaries.merged(before, patch)))
+
+    run_transaction(body)
     return get_resident(resident_id) or {}
 
 
@@ -1450,6 +1478,18 @@ def list_payments_for_resident(resident_id: str) -> list[dict]:
     return sorted(_payments(resident_id=resident_id), key=lambda p: p.get("created_at") or "", reverse=True)
 
 
+def list_payments_for_months(resident_id: str, months: list[str]) -> list[dict]:
+    """One resident's payments for these billing months (30 months a query: Firestore's limit for "in")."""
+    q = db().collection("payments").where("resident_id", "==", resident_id)
+    return [_with_id(d) for i in range(0, len(months), 30)
+            for d in stream_all(q.where("billing_month", "in", months[i:i + 30]))]
+
+
+def list_waiting_payments(resident_id: str) -> list[dict]:
+    """A resident's UPI payments waiting for the owner to confirm (at most a few at a time)."""
+    return _payments(resident_id=resident_id, status="PENDING_VERIFICATION")
+
+
 def list_payments_by_company(company_id: str, status: Optional[str] = None) -> list[dict]:
     return _payments(company_id=company_id, **({"status": status} if status else {}))
 
@@ -1476,9 +1516,19 @@ OPEN_COMPLAINTS = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
 
 
 def homes_overview(company_id: str, only: Optional[set] = None) -> dict:
-    """The owner's home screen: opened often, so it reads only this month's settled payments and what is
-    open right now, not whole collections. Each of those reads is complete. `only`: just these homes."""
-    from app.firestore_db.ops import amount_due, property_invoices
+    """The owner's home screen, from the summary documents (homes_overview_slow when they cannot be built
+    right now). `only`: just these homes."""
+    from app.firestore_db import screens
+
+    props = [p for p in list_properties(company_id) if only is None or p["id"] in only]
+    homes = screens.home_cards(props)
+    return _overview(homes) if homes is not None else homes_overview_slow(company_id, only)
+
+
+def homes_overview_slow(company_id: str, only: Optional[set] = None) -> dict:
+    """homes_overview worked out from the records: every current resident and this month's payments of each
+    home. The reference the summaries are checked against."""
+    from app.firestore_db.ops import amount_due, property_invoices_slow as property_invoices
 
     props = [p for p in list_properties(company_id) if only is None or p["id"] in only]
     open_by_property: dict[str, int] = {}
@@ -1513,6 +1563,10 @@ def homes_overview(company_id: str, only: Optional[set] = None) -> dict:
             "access_paused": sum(1 for r in active if not _with_portal(r).get("portal_enabled", True)),
             "upi_to_confirm": len(waiting),
         })
+    return _overview(homes)
+
+
+def _overview(homes: list[dict]) -> dict:
     total = lambda k: sum((h[k] or 0) for h in homes)  # noqa: E731
     t_beds, t_occ = total("beds"), total("occupied_beds")
     return {
@@ -1735,9 +1789,9 @@ def list_open_complaints(company_id: str) -> list[dict]:
     return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)
 
 
-def list_done_complaints(company_id: str, limit: int) -> list[dict]:
+def list_done_complaints(company_id: str, limit: int, after: Optional[str] = None) -> list[dict]:
     mine = db().collection("complaints").where("company_id", "==", company_id)
-    out = [_complaint(c) for st in ("RESOLVED", "CLOSED") for c in newest(mine.where("status", "==", st), limit)]
+    out = [_complaint(c) for st in ("RESOLVED", "CLOSED") for c in newest(mine.where("status", "==", st), limit, after)]
     return sorted(out, key=lambda c: c.get("created_at") or "", reverse=True)[:limit]
 
 

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import ops, repo
+from app.firestore_db import ops, repo, screens, summaries
 from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_fs_roles
 from app.firestore_db.notifications import send_resident_welcome_email, send_signup_rejected_email
 from app.schemas.common import APIResponse, PaginatedData
@@ -130,24 +130,37 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
     return APIResponse(success=True, message="Resident onboarded.", data=_detail(doc))
 
 
+CURSOR = r"^[A-Za-z0-9_=-]{1,300}$"
+
+
 @router.get("", response_model=APIResponse[PaginatedData[ResidentSummary]], status_code=status.HTTP_200_OK)
 def list_residents(property_id: str = Query(...), status_filter: Optional[str] = Query(None, alias="status"),
-                    page: Optional[int] = Query(None, ge=1), page_size: int = Query(100, ge=1, le=500), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_property(property_id, current_user)
-    everyone = repo.list_residents(property_id, status=status_filter)
-    # The app asks for one page of 100 and shows only that, so without a page number it gets the whole home.
-    size = page_size if page else max(len(everyone), page_size)
-    start = ((page or 1) - 1) * size
-    summaries = [_summary(d) for d in everyone[start:start + size]]
-    return APIResponse(success=True, message=f"{len(summaries)} residents.",
-                        data=PaginatedData(items=summaries, total=len(everyone), page=page or 1, page_size=size,
-                                           total_pages=max(1, math.ceil(len(everyone) / size))))
+                    page: Optional[int] = Query(None, ge=1), page_size: int = Query(100, ge=1, le=500),
+                    q: Optional[str] = Query(None, max_length=100), after: Optional[str] = Query(None, pattern=CURSOR),
+                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Newest first. `q` searches name, phone and room across the whole home. Page with `after` (the
+    next_cursor of the page before) or `page`; with neither, the whole home in one reply (older apps)."""
+    prop = _own_property(property_id, current_user)
+    rows = screens.resident_rows(prop, status_filter, q)
+    if rows is None:
+        rows = summaries.newest_first([r for r in repo.list_residents(property_id, status=status_filter) if summaries.matches(r, q)])
+    size = page_size if page or after else max(len(rows), page_size)
+    items, nxt = summaries.page_of(rows, size, after=after, page=page or 1)
+    return APIResponse(success=True, message=f"{len(items)} residents.",
+                        data=PaginatedData(items=[_summary(d) for d in items], total=len(rows), page=page or 1, page_size=size,
+                                           total_pages=max(1, math.ceil(len(rows) / size)), next_cursor=nxt))
 
 
 @router.get("/pending-approvals", status_code=status.HTTP_200_OK)
-def list_pending_resident_approvals(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_property(property_id, current_user)
-    items = repo.list_pending_approvals(property_id)
+def list_pending_resident_approvals(property_id: str = Query(...), paged: bool = Query(False),
+                                    page_size: int = Query(50, ge=1, le=200), after: Optional[str] = Query(None, pattern=CURSOR),
+                                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Newest first. With paged=true: {items, total, next_cursor} one page at a time; else every one (older apps)."""
+    prop = _own_property(property_id, current_user)
+    rows = screens.resident_rows(prop, "PENDING_APPROVAL")
+    if rows is None:
+        rows = summaries.newest_first(repo.list_pending_approvals(property_id))
+    page, nxt = summaries.page_of(rows, page_size, after=after) if paged else (rows, None)
     out = [{
         # "resident_id" (not "id") -- the owner app's Approvals card uses this to open
         # /approve/[id]; leaving it unset pushed an id-less route the router couldn't match,
@@ -158,8 +171,9 @@ def list_pending_resident_approvals(property_id: str = Query(...), current_user:
         "emergency_contact": d.get("emergency_contact_name"), "registered_at": d.get("created_at"),
         "house_flat_no": d.get("house_flat_no"), "street": d.get("street"), "landmark": d.get("landmark"),
         "city": d.get("city"), "state": d.get("state"), "pincode": d.get("pincode"),
-    } for d in items]
-    return APIResponse(success=True, message=f"{len(out)} pending.", data=out)
+    } for d in screens.full_records(page)]
+    data = {"items": out, "total": len(rows), "page_size": page_size, "next_cursor": nxt} if paged else out
+    return APIResponse(success=True, message=f"{len(rows)} pending.", data=data)
 
 
 @router.get("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)

@@ -16,7 +16,16 @@ from app.core.config import settings
 from app.core.exceptions import ConflictError
 from app.firestore_db.client import db
 
+from google.api_core import exceptions as _gexc
+from google.auth.exceptions import TransportError as _TransportError
+
 T = TypeVar("T")
+
+# Firestore cannot answer right now: the free daily quota is used up, it is down, or it took too long. These say
+# nothing about the data, so they must reach the client as a 503 (app/main.py), never be read as "nothing there".
+DATABASE_DOWN = (_gexc.ResourceExhausted, _gexc.TooManyRequests, _gexc.ServiceUnavailable, _gexc.DeadlineExceeded,
+                 _gexc.InternalServerError, _gexc.BadGateway, _gexc.GatewayTimeout, _gexc.Unknown, _gexc.RetryError,
+                 _TransportError)
 PAGE = 500
 MAX_TRIES = 12
 _retry_turn = threading.Lock()
@@ -96,6 +105,17 @@ def stream_all(query) -> Iterator:
         if len(page) < PAGE:
             return
         last = page[-1]
+
+
+def count(query, transaction=None) -> int:
+    """How many documents match: a count aggregation, billed as one read per 1,000 matches. Falls back to reading
+    ids only on an emulator without aggregations; quota and outage errors are raised, never counted as zero."""
+    try:
+        return int(query.count().get(transaction=transaction)[0][0].value)
+    except DATABASE_DOWN:
+        raise
+    except Exception:  # noqa: BLE001 -- older emulators without aggregation support
+        return sum(1 for _ in query.select([]).stream(transaction=transaction))
 
 
 def newest_first_id() -> str:

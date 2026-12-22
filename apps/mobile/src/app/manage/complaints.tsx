@@ -7,9 +7,8 @@ import { ComplaintPhoto } from "@/components/complaint-photo";
 import { Header, SmallButton } from "@/components/kit";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
-import { listOf } from "@/lib/owner";
 import { color, space, type } from "@/lib/theme";
-import { useData } from "@/lib/use-data";
+import { useData, usePaged } from "@/lib/use-data";
 
 const QUICK_REPLIES = ["Done", "Need some time"];
 
@@ -20,7 +19,8 @@ const OPEN = ["OPEN", "IN_PROGRESS", "ASSIGNED", "PENDING"];
 export default function Issues() {
   const [tab, setTab] = useState<"open" | "done">("open");
   // state=open is every open complaint, never a page of them. Older servers ignore it, so the list is filtered here too.
-  const { data, error, isEmptyError, loading, refreshing, reload } = useData<Complaint[]>(`/complaints?state=${tab}&page_size=100`);
+  const { items: all, error, isEmptyError, loading, refreshing, reload, hasMore, loadMore, loadingMore, moreError } =
+    usePaged<Complaint>(`/complaints?state=${tab}&page_size=100&paged=true`);
   useFocusEffect(useCallback(() => { reload(); }, [reload]));
   const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -35,7 +35,6 @@ export default function Issues() {
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
-  const all = listOf<Complaint>(data as never);
   const shown = all.filter((c) => (tab === "open") === OPEN.includes((c.status ?? "").toUpperCase()));
 
   async function resolve(c: Complaint) {
@@ -89,6 +88,8 @@ export default function Issues() {
               ) : null) : null}
             </Card>
           ))}
+          {moreError ? <ErrorBox message={moreError} onRetry={loadMore} /> : null}
+          {hasMore ? <Button title="Show older" variant="secondary" onPress={loadMore} loading={loadingMore} /> : null}
         </View>
       ) : <Empty icon={<Wrench size={44} color={color.ink} weight="light" />} title={tab === "open" ? "No open issues" : "Nothing resolved yet"} />}
     </Screen>

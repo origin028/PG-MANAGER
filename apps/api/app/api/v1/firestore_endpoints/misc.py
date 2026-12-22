@@ -139,13 +139,15 @@ def get_occupancy_report(property_id: str, current_user: FSUser = Depends(requir
 def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Company-wide, not per-property -- matches manage/reports.tsx's useData("/reports/financial")
     call, which carries no property_id. All-time totals, expenses included; a manager sees only their homes."""
-    from app.firestore_db import expenses
+    from app.firestore_db import expenses, screens
 
+    if (fast := screens.financial(current_user.company_id, homes_of(current_user))) is not None:
+        return APIResponse(success=True, message="Financial report.", data=fast)
     paid = only_my_homes(repo.list_payments_by_company(current_user.company_id, status="SUCCESS"), current_user)
     homes = only_my_homes(repo.list_properties(current_user.company_id), current_user, "id")
     limited = homes_of(current_user)
     spent_paise, spent_count = expenses.company_total(current_user.company_id, limited)
-    due = sum(ops.amount_due(ops.property_invoices(p["id"])) for p in homes)
+    due = sum(ops.amount_due(ops.property_invoices_slow(p["id"])) for p in homes)
     gross = round(sum(p["amount"] for p in paid), 2)
     by_mode: dict[str, float] = {}
     for p in paid:

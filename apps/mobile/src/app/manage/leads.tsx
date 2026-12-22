@@ -10,14 +10,14 @@ import { fmtDate } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
 import { callPhone, telUrl } from "@/lib/phone";
 import { color, space, type } from "@/lib/theme";
-import { useData } from "@/lib/use-data";
+import { usePaged } from "@/lib/use-data";
 
 type L = { id: string; name: string; phone: string; status: string; source?: string; requirement?: string; created_at: string; property_id: string };
 const STAGES = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "BOOKED", "CONVERTED", "LOST"];
 
 export default function Leads() {
   const { current } = useProperties();
-  const list = useData<L[]>("/leads");
+  const list = usePaged<L>("/leads?paged=true&limit=100");
   const [stage, setStage] = useState("OPEN");
   const [convert, setConvert] = useState<{ lead: L; bed: FreeBed | null; rent: string; deposit: string } | null>(null);
   const [add, setAdd] = useState<{ name: string; phone: string; requirement: string } | null>(null);
@@ -36,7 +36,7 @@ export default function Leads() {
   });
   const create = () => add && current && run(async () => { await api("/leads", { method: "POST", json: { property_id: current, name: add.name.trim(), phone: digits(add.phone).slice(-10), requirement: add.requirement.trim() || null, source: "WALK_IN" } }); setAdd(null); });
 
-  const items = (list.data ?? []).filter((l) =>
+  const items = list.items.filter((l) =>
     stage === "OPEN"
       ? !["BOOKED", "CONVERTED", "LOST"].includes(l.status)
       : stage === "BOOKED"
@@ -94,6 +94,8 @@ export default function Leads() {
               ) : null}
             </Card>
           ))}
+          {list.moreError ? <ErrorBox message={list.moreError} onRetry={list.loadMore} /> : null}
+          {list.hasMore ? <Button title="Show older leads" variant="secondary" onPress={list.loadMore} loading={list.loadingMore} /> : null}
         </View>
       ) : <Empty icon={<UserPlus size={44} color={color.ink} weight="light" />} title="No leads here" body="Enquiries from your website appear here." />}
     </Screen>
