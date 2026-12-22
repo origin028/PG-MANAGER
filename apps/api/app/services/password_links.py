@@ -121,13 +121,14 @@ def link_url(token: str, site: Optional[str] = None) -> str:
     return f"{(site or staff_site()).rstrip('/')}/create-password#token={token}"
 
 
-def send_link(email: str, token: str, *, name: Optional[str] = None, first_time: bool = False) -> None:
-    """Emails the link. Raises if it could not be handed to the mail service."""
+def send_link(email: str, token: str, *, name: Optional[str] = None, first_time: bool = False,
+              site: Optional[str] = None) -> None:
+    """Emails the link (to `site`, default the staff web app). Raises if it could not be handed to the mail service."""
     email = email.strip().lower()
     if settings.is_production and email in PLACEHOLDER_EMAILS:
         raise EmailDeliveryError("This login still has a sample email address. Set OWNER_INVITE_EMAIL to the owner's own address and restart.")
     ensure_email_works(site_problem())
-    url = link_url(token)
+    url = link_url(token, site)
     try:
         EmailService().send_password_link(to_email=email, url=url, name=name, first_time=first_time,
                                           valid_hours=settings.INVITE_CODE_HOURS)

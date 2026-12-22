@@ -204,6 +204,33 @@ review them before launch. When either page changes, bump `POLICY_VERSION` in `a
   apply themselves ("Join a home" in the app, or the enquiry form on the website).
 - **More → Kitchen & meal passes** stays **off** unless the owner wants the food scan.
 
+## Moving existing data to this release (once)
+
+After the API with these changes is deployed, run `apps/api/scripts/migrate_launch_hardening.py` once, from the
+**Render shell** of the API service (it must use the API's own `SECRET_KEY`, `ENCRYPTION_KEY`,
+`RENT_BILLING_START_MONTH`, `APP_URL` and mail settings). It prints counts per home code only, never names,
+numbers or emails.
+
+```bash
+cd apps/api
+python scripts/migrate_launch_hardening.py                                   # dry run: changes nothing; read the counts
+python scripts/migrate_launch_hardening.py --apply --project <gcp-project-id>   # make the changes
+python scripts/migrate_launch_hardening.py --apply --project <gcp-project-id>   # again: should report nothing to do
+python scripts/migrate_launch_hardening.py --apply --project <gcp-project-id> --only passwords --send-links
+```
+
+- `--project` must be typed and match `GOOGLE_CLOUD_PROJECT`, or nothing happens. `--only login-index,beds,...` runs some steps.
+- What it does: logins whose password is still their mobile number get a random one and are signed out; the
+  sign-in index is rebuilt; unencrypted ID photos are encrypted (each read back first); old one-time codes and
+  unfinished sign-ups are deleted; a current resident's deposit becomes one opening entry; bed status is repaired;
+  past months' unpaid rent (from `RENT_BILLING_START_MONTH`, which must be set) is stored as bills and the arrears printed.
+- It never decides for you: identifiers shared by two accounts and beds with two people are only counted. Fix those by
+  hand (`scripts/reset_firestore_password.py --user-id`, or the app), then run it again.
+- `--send-links` emails a "set a new password" link to the logins it reset that have an email: at most
+  `--max-links` (default 50) per run and 60 an hour, so repeat it hourly until it reports none left. Logins without an
+  email (it counts them) need the owner to set a password in the app.
+- Safe to stop and run again; the second run changes nothing. Run `--help` for every option.
+
 ## Multiple PGs, sign-ups and alerts
 
 - One company runs all its PGs (4 now). Total capacity is shared: 250 beds across all PGs

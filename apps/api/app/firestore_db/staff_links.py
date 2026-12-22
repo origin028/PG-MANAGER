@@ -43,8 +43,9 @@ def issue(user: dict, site: str) -> str:
     return links.link_url(token, site)
 
 
-def send(user: dict, *, first_time: bool = False) -> None:
-    """Emails the user a new link. Raises if it could not be sent, and then the link they had still works."""
+def send(user: dict, *, first_time: bool = False, site: Optional[str] = None) -> None:
+    """Emails the user a new link (to `site`, default the staff web app). Raises if it could not be sent, and
+    then the link they had still works."""
     email = user["email"].strip().lower()
     token, record = _new_record(user)
 
@@ -59,7 +60,7 @@ def send(user: dict, *, first_time: bool = False) -> None:
 
     before = swap(record)
     try:
-        links.send_link(email, token, name=user.get("full_name"), first_time=first_time)
+        links.send_link(email, token, name=user.get("full_name"), first_time=first_time, site=site)
     except Exception:
         swap(before, expected=record["hash"])
         raise
