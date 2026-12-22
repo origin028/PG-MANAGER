@@ -182,7 +182,7 @@ def get_my_deposit(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     held = float(r.get("security_deposit") or 0)
     return APIResponse(success=True, message="Deposit.", data={
-        "deposit_held": held, "refund_percent": 50, "refund_on_exit": held / 2,
+        "deposit_held": held, "refund_percent": settings.DEPOSIT_REFUND_PERCENT, "refund_on_exit": repo.refund_if_leaving(held),
     })
 
 

@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { fmtDate, monthName } from "@/lib/dates";
 import { downloadProtected } from "@/lib/download";
 import { color, radius, rupees, space, type } from "@/lib/theme";
-import { KNOWN_UPI_APPS, UPI_MERCHANT_CONFIG, discoverInstalledUpiApps, launchDirectUpiIntent, upiAppLabel } from "@/lib/upi";
+import { KNOWN_UPI_APPS, discoverInstalledUpiApps, launchDirectUpiIntent, upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
 import type { InstalledUpiApp } from "../../../modules/upi-intent";
 
@@ -344,8 +344,8 @@ export default function Pay() {
   const activeDetails = (a: UpiInitiate) => (
     <>
       <Body>Direct UPI payment with zero extra fee. Pay from any UPI app using these details:</Body>
-      <Row label="UPI ID" value={a.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} />
-      <Row label="Payee name" value={a.payee_name || UPI_MERCHANT_CONFIG.payeeName} />
+      <Row label="UPI ID" value={a.payee_vpa} />
+      <Row label="Payee name" value={a.payee_name} />
       <Row label="Reference" value={a.transaction_ref} />
       <Button title="I've paid, submit it" onPress={markManualPaid} loading={busy === "submit"} />
       <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
@@ -449,9 +449,9 @@ export default function Pay() {
               <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>
                 {rupees(picker.upi.amount)}
               </Text>
-              <Body style={{ fontWeight: "600" }}>{picker.upi.payee_name || UPI_MERCHANT_CONFIG.payeeName}</Body>
+              <Body style={{ fontWeight: "600" }}>{picker.upi.payee_name}</Body>
               <Body muted style={{ fontSize: 13 }}>
-                {picker.upi.payee_vpa || UPI_MERCHANT_CONFIG.payeeVpa} , direct UPI, no fee
+                {picker.upi.payee_vpa} , direct UPI, no fee
               </Body>
               <Body muted style={{ fontSize: 12 }}>Ref {picker.upi.transaction_ref}</Body>
             </Card>

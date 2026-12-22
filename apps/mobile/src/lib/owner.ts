@@ -101,3 +101,10 @@ export function useProtectedImage(path: string | null | undefined): string | nul
   }, [path]);
   return uri;
 }
+
+/** What comes back of a deposit at move-out under the server's DEPOSIT_REFUND_PERCENT (sent as deposit_refund_percent
+ * by /settings/company), rounded down to the paisa the way the server does. Null until the percent is known. */
+export function depositRefund(deposit: number, percent: number | null | undefined): number | null {
+  if (percent == null || !Number.isFinite(deposit)) return null;
+  return Math.floor(Math.round(deposit * 100) * percent / 100) / 100;
+}

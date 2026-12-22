@@ -7,6 +7,12 @@ os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres:postgres@lo
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 # Test-only owner registration key (the app ships with NO default key).
 os.environ.setdefault("ADMIN_REGISTRATION_SUPER_KEY", "TEST-ONLY-FAKE-OWNER-KEY")
+# Test-only UPI payee (the app ships with NO default UPI ID).
+for _k, _v in {"UPI_PAYEE_VPA": "testpg@okbank", "UPI_PAYEE_NAME": "Test PG", "UPI_MERCHANT_VPA": "testpg@okbank",
+               "UPI_MERCHANT_NAME": "Test PG"}.items():
+    os.environ.setdefault(_k, _v)
+# As production must: rent unpaid before this month is not demanded (tests that need "since check-in" clear it).
+os.environ.setdefault("RENT_BILLING_START_MONTH", "2026-12")
 
 import pytest
 from fastapi.testclient import TestClient

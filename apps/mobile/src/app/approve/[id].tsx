@@ -10,8 +10,9 @@ import type { Pending } from "@/app/manage/approvals";
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
-import { loadProtectedImage } from "@/lib/owner";
+import { depositRefund, loadProtectedImage } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
+import { useData } from "@/lib/use-data";
 
 const DOCS = [
   ["aadhaar_front", "Aadhaar front"], ["aadhaar_back", "Aadhaar back"], ["pan_card", "PAN"], ["passport", "Passport"],
@@ -30,6 +31,8 @@ export default function Approve() {
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [rent, setRent] = useState("");
   const [deposit, setDeposit] = useState("");
+  const company = useData<{ deposit_refund_percent?: number }>("/settings/company");
+  const back = Number(deposit) > 0 ? depositRefund(Number(deposit), company.data?.deposit_refund_percent) : null;
   const [dueDay, setDueDay] = useState("5");
   const [reason, setReason] = useState("");
   const [mode, setMode] = useState<"approve" | "reject">("approve");
@@ -118,7 +121,7 @@ export default function Approve() {
           <Field label="Monthly rent (₹)" value={rent} onChangeText={(t) => setRent(t.replace(/\D/g, ""))} keyboardType="number-pad" />
           <Field label="Rent due every month on (day)" value={dueDay} onChangeText={(t) => setDueDay(t.replace(/\D/g, "").slice(0, 2))} keyboardType="number-pad"
             hint={validDay ? `Rent is due on day ${dueDay} of every month.` : "Enter a day from 1 to 28."} />
-          <Field label="Deposit received (₹)" value={deposit} onChangeText={(t) => setDeposit(t.replace(/\D/g, ""))} keyboardType="number-pad" hint={Number(deposit) > 0 ? `They get ${rupees(Number(deposit) / 2)} back when they leave.` : "Leave empty if not collected yet."} />
+          <Field label="Deposit received (₹)" value={deposit} onChangeText={(t) => setDeposit(t.replace(/\D/g, ""))} keyboardType="number-pad" hint={back != null ? `They get ${rupees(back)} back when they leave (${company.data?.deposit_refund_percent}%).` : Number(deposit) > 0 ? undefined : "Leave empty if not collected yet."} />
           {error ? <ErrorBox message={error} /> : null}
           <Button title="Approve and assign bed" onPress={approve} loading={busy} disabled={!bed || Number(rent) <= 0 || !validDay} style={{ marginTop: space(2) }} />
         </>
