@@ -377,7 +377,11 @@ def rebuild_property(prop: dict, apply: bool, tries: int = 3) -> dict:
                   "mismatched_fields": sum(len(v) for v in diff.values()), "mismatches": diff, "applied": False}
         if not apply:
             return report
+        logs = [(ref, doc) for _, ref, doc in _payment_logs(pid)]
+        logs = [(ref, doc) for ref, doc in logs if (ref.get().to_dict() or None) != doc]  # only missing or different ones
         stale = [s.reference for s in stored_snaps if s.id not in computed]
+        if was_built and not diff and not stale and not logs:
+            return report  # already right: a second run writes nothing
 
         def body(txn):
             if (home_ref(pid).get(transaction=txn).to_dict() or {}).get("gen", 0) != gen:
@@ -391,10 +395,9 @@ def rebuild_property(prop: dict, apply: bool, tries: int = 3) -> dict:
                                     "built_at": datetime.now(timezone.utc).isoformat()})
             return True
 
-        logs = _payment_logs(pid)  # same ids every time, so writing them again changes nothing
-        for i in range(0, len(logs), 400):
+        for i in range(0, len(logs), 400):  # same ids every time, so writing them again changes nothing
             batch = db().batch()
-            for _, ref, doc in logs[i:i + 400]:
+            for ref, doc in logs[i:i + 400]:
                 batch.set(ref, doc)
             batch.commit()
         if run_transaction(body):

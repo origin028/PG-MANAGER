@@ -67,8 +67,8 @@ class Ref:
         assert id and "/" not in id, f"invalid Firestore document id: {id!r}"
         self.fs, self.col, self.id = fs, col, id
 
-    def _now(self):
-        return self.fs.data.setdefault(self.col, {}).get(self.id)
+    def _now(self):  # reading never creates the collection, as in Firestore
+        return self.fs.data.get(self.col, {}).get(self.id)
 
     def get(self, transaction=None, field_paths=None, **_):
         self.fs.reads += 1
@@ -91,7 +91,7 @@ class Ref:
 
     def delete(self, **_):
         self.fs.writes += 1
-        self.fs.data.setdefault(self.col, {}).pop(self.id, None)
+        self.fs.data.get(self.col, {}).pop(self.id, None)
 
 
 def _key(v):  # Firestore orders null first, then numbers, then text
