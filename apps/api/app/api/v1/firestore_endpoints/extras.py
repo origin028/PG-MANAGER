@@ -45,6 +45,8 @@ class BillCreate(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=1000)
     idempotency_key: Optional[str] = Field(default=None, max_length=100)  # see payments.RepeatKey
 
+    _type = field_validator("invoice_type")(ops.one_of(ops.BILL_TYPES))
+
 
 @invoices_router.get("", status_code=status.HTTP_200_OK)
 def list_invoices(property_id: str = Query(...), include_paid: bool = Query(False),
@@ -95,6 +97,7 @@ def finance(month: Optional[str] = Query(None, pattern=MONTH_PATTERN), property_
 # ---------------------------------------------------------------------------
 
 def _is_owner(u: FSUser) -> bool:
+    """Owner alerts go to the owner and managers; a manager limited to some homes gets only theirs (homes_of)."""
     return u.role_name in OWNER_ROLES
 
 
@@ -112,22 +115,22 @@ def register_device_token(payload: DeviceTokenIn, current_user: FSUser = Depends
 def list_notifications(unread_only: bool = Query(False), limit: int = Query(50, ge=1, le=100),
                        after: Optional[str] = Query(None, pattern=ID_PATTERN),
                        current_user: FSUser = Depends(get_current_fs_user)):
-    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only, after)
+    items = ops.list_notifications(current_user.company_id, current_user.id, _is_owner(current_user), limit, unread_only, after, homes=homes_of(current_user))
     return APIResponse(success=True, message=f"{len(items)} notifications.", data=items)
 
 
 def unread_count(current_user: FSUser = Depends(get_current_fs_user)):
-    n = ops.unread_count(current_user.company_id, current_user.id, _is_owner(current_user))
+    n = ops.unread_count(current_user.company_id, current_user.id, _is_owner(current_user), homes=homes_of(current_user))
     return APIResponse(success=True, message="Unread count.", data={"unread_count": n})
 
 
 def read_all(current_user: FSUser = Depends(get_current_fs_user)):
-    n = ops.mark_all_read(current_user.company_id, current_user.id, _is_owner(current_user))
+    n = ops.mark_all_read(current_user.company_id, current_user.id, _is_owner(current_user), homes=homes_of(current_user))
     return APIResponse(success=True, message=f"Marked {n} as read.", data={"updated": n})
 
 
 def read_one(notification_id: str, current_user: FSUser = Depends(get_current_fs_user)):
-    if not ops.mark_read(notification_id, current_user.company_id, current_user.id, _is_owner(current_user)):
+    if not ops.mark_read(notification_id, current_user.company_id, current_user.id, _is_owner(current_user), homes=homes_of(current_user)):
         raise NotFoundError("Notification not found.")
     return APIResponse(success=True, message="Marked as read.", data={"id": notification_id})
 
@@ -298,7 +301,7 @@ def create_enquiry(payload: EnquiryIn):
                         name=payload.name, phone=payload.phone, source="WEBSITE", requirement=payload.message or None)
         ops.notify_owners(prop["company_id"], title=f"New visit request: {payload.name}",
                           body=f"{payload.name} ({payload.phone}) wants to visit {prop.get('name')}.",
-                          kind="LEAD", link="/manage/leads", dedupe_key=f"LEAD:{prop['id']}")
+                          kind="LEAD", link="/manage/leads", dedupe_key=f"LEAD:{prop['id']}", property_id=prop["id"])
     return APIResponse(success=True, message="Thanks. We will call you shortly.", data=None)
 
 

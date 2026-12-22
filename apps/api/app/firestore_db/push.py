@@ -20,11 +20,20 @@ def token_doc_id(user_id: str, token: str) -> str:
     return hashlib.sha256(f"{user_id}:{token}".encode()).hexdigest()[:40]
 
 
-def _owner_tokens(company_id: str) -> list[tuple]:
-    """(reference, token) of every active owner's and manager's registered phone."""
+def may_get(user: dict, property_id: Optional[str]) -> bool:
+    """Whether this owner or manager may see an alert about this home (None: a company-wide alert), as
+    auth_deps.homes_of decides: the owner and managers of every home get all; others only their homes'."""
+    if user.get("role_name") not in OWNER_ROLES or not user.get("is_active", True):
+        return False
+    homes = user.get("property_ids") or []
+    return user.get("role_name") == "SUPER_ADMIN" or not homes or (property_id is not None and property_id in homes)
+
+
+def _owner_tokens(company_id: str, property_id: Optional[str] = None) -> list[tuple]:
+    """(reference, token) of the registered phone of every active owner and manager who may see the alert."""
     db = client.db()
     users = [s for s in db.collection("users").where("company_id", "==", company_id).stream()
-             if (s.to_dict() or {}).get("role_name") in OWNER_ROLES and (s.to_dict() or {}).get("is_active", True)]
+             if may_get(s.to_dict() or {}, property_id)]
     out = []
     for u in users:
         for t in db.collection("device_tokens").where("user_id", "==", u.id).stream():
@@ -34,10 +43,10 @@ def _owner_tokens(company_id: str) -> list[tuple]:
     return out
 
 
-def send_owner_push(company_id: str, title: str, body: str, link: Optional[str]) -> int:
+def send_owner_push(company_id: str, title: str, body: str, link: Optional[str], property_id: Optional[str] = None) -> int:
     """Sends now, in this thread. Returns how many phones Expo accepted it for. Never raises."""
     try:
-        targets = _owner_tokens(company_id)
+        targets = _owner_tokens(company_id, property_id)
         if not targets:
             return 0
         messages = [{"to": tok, "title": title[:200], "body": body[:1000], "data": {"link": link}} for _, tok in targets]
@@ -51,10 +60,10 @@ def send_owner_push(company_id: str, title: str, body: str, link: Optional[str])
         return 0
 
 
-def push_owners_later(company_id: str, title: str, body: str, link: Optional[str]) -> None:
+def push_owners_later(company_id: str, title: str, body: str, link: Optional[str], property_id: Optional[str] = None) -> None:
     """Queues the push and returns at once."""
     try:
-        f = _pool.submit(send_owner_push, company_id, title, body, link)
+        f = _pool.submit(send_owner_push, company_id, title, body, link, property_id)
         with _lock:
             _pending.add(f)
         f.add_done_callback(lambda done: _forget(done))

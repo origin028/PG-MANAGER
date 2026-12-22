@@ -150,7 +150,7 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
     )
     ops.notify_owners(c["company_id"], title=f"New complaint: {payload.title}",
                       body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) reported: {payload.title}.",
-                      kind="COMPLAINT", link="/manage/complaints", dedupe_key=f"COMPLAINT:{r['id']}")
+                      kind="COMPLAINT", link="/manage/complaints", dedupe_key=f"COMPLAINT:{r['id']}", property_id=c.get("property_id"))
     return APIResponse(success=True, message="Complaint sent.", data=c)
 
 
@@ -193,7 +193,7 @@ def request_exit(current_user: FSUser = Depends(require_active_resident)):
     if new:
         ops.notify_owners(r["company_id"], title=f"Moving out: {r.get('full_name')}",
                           body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) wants to move out. Agree a date and their deposit.",
-                          kind="EXIT_REQUEST", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT_REQUEST:{r['id']}")
+                          kind="EXIT_REQUEST", link=f"/manage/resident/{r['id']}", dedupe_key=f"EXIT_REQUEST:{r['id']}", property_id=r.get("property_id"))
     return APIResponse(success=True, message="Exit requested.", data={"status": "NOTICE_PERIOD"})
 
 
@@ -255,11 +255,11 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
         kyc.check_birth_date(patch["date_of_birth"])
 
     photos = await kyc.read_photos(form)
-    patch.update(privacy.consent_fields(form.get("consent_version")))  # the "I agree" box ticked before sending
+    patch.update(privacy.photo_consent(photos, form.get("consent_version")))  # the "I agree" box ticked before sending
     ops.submit_kyc(r["id"], patch, photos)
     ops.notify_owners(r["company_id"], title=f"KYC to check: {r.get('full_name')}",
                       body=f"{r.get('full_name')} uploaded their ID documents. Review and verify them.",
-                      kind="KYC_SUBMITTED", link=f"/manage/resident/{r['id']}", dedupe_key=f"KYC_SUBMITTED:{r['id']}")
+                      kind="KYC_SUBMITTED", link=f"/manage/resident/{r['id']}", dedupe_key=f"KYC_SUBMITTED:{r['id']}", property_id=r.get("property_id"))
 
     return APIResponse(success=True, message="Submitted for review.", data={})
 

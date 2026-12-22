@@ -8,7 +8,7 @@ from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
@@ -177,7 +177,8 @@ def _alert_owner_once(p: dict, resident: dict) -> None:
     ops.notify_owners(resident["company_id"], title=f"UPI payment to confirm: {resident.get('full_name')}",
                       body=f"{resident.get('full_name')} says they paid ₹{float(p['amount']):,.0f}. Check your bank and confirm.",
                       kind="PAYMENT", link="/owner/money?tab=confirm",
-                      dedupe_key=f"PAYMENT:{resident['id']}:{p.get('charge_id') or p.get('billing_month')}")
+                      dedupe_key=f"PAYMENT:{resident['id']}:{p.get('charge_id') or p.get('billing_month')}",
+                      property_id=p.get("property_id") or resident.get("property_id"))
 
 
 def _payee(company_id: Optional[str] = None) -> tuple[str, str]:
@@ -331,6 +332,8 @@ class CollectRequest(BaseModel):
     payment_mode: str = Field(default="CASH", max_length=30)
     transaction_reference: Optional[str] = Field(default=None, max_length=150)
     idempotency_key: RepeatKey = None
+
+    _mode = field_validator("payment_mode")(ops.one_of(ops.COLLECT_MODES))
 
 
 @router.post("/collect", status_code=status.HTTP_201_CREATED)

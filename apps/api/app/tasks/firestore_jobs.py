@@ -122,7 +122,7 @@ def kyc_deadlines(now: Optional[datetime] = None) -> dict:
             out["access_paused"] += 1
             ops.notify_owners(r["company_id"], title=f"Access paused: {r.get('full_name')}",
                               body=f"{r.get('full_name')}'s KYC wasn't verified in time at {pg}, so their app access is paused.",
-                              kind="ACCESS_PAUSED", link=f"/manage/resident/{r['id']}", dedupe_key=f"kyc-paused:{r['id']}")
+                              kind="ACCESS_PAUSED", link=f"/manage/resident/{r['id']}", dedupe_key=f"kyc-paused:{r['id']}", property_id=r.get("property_id"))
         if r.get("kyc_pause_emailed_for") == stamp:
             continue
         sent = _send_once_today(r, "kyc-deadlines", day, f"{pg}: your app access is paused", "Your app access is paused", [

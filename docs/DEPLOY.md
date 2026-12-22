@@ -44,6 +44,9 @@ at `/etc/secrets/firestore-service-account.json`), and these variables (generate
 | `OWNER_INVITE_EMAIL` | the owner's own email (see "the owner's password" below) |
 | `HEALTH_CHECK_KEY` | optional: 32+ random characters for an uptime monitor (`/api/v1/health/deep`) |
 | `SENTRY_DSN` | optional crash reports; also add `sentry-sdk` to `apps/api/requirements.txt`, or it stays off |
+| `SIGNUP_EMAILS_DAILY` | optional, default 200: sign-up code emails per day for everyone together |
+| `LOGIN_CODE_EMAILS_DAILY` | optional, default 1000: sign-in and password-reset code emails per day, counted apart from sign-ups so a misused sign-up form cannot stop residents signing in. Keep both together under the email provider's daily quota |
+| `REQUIRE_ID_PHOTO_CONSENT` | default `false`. Set `true` once every phone runs the app version that sends the "I agree" consent with ID photos; then photos without it are refused |
 
 The blueprint itself sets the non-secret values: `ENVIRONMENT=production`, `DEBUG=false`, `DATA_BACKEND=firestore`,
 `EMAIL_PROVIDER=BREVO`, `PUSH_PROVIDER=EXPO`, `PG_TIMEZONE=Asia/Kolkata`, and `FORWARDED_ALLOW_IPS` (Render's private

@@ -74,6 +74,8 @@ In this order. Each step says how to know it worked. Details for each setting ar
     payment (opens the UPI app with the right payee and amount), camera for KYC and complaints, owner alerts
     arriving as notifications, and the fingerprint/face lock (phone PIN as fallback). Android alerts need
     `google-services.json` from the Firebase console in the app build.
+    Once every resident's phone runs the new app (the one that asks "I agree" before ID photos), turn on
+    `REQUIRE_ID_PHOTO_CONSENT=true` on Render, so ID photos sent without that consent are refused.
 
 ## 7. Open gradually
 

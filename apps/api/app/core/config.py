@@ -164,6 +164,11 @@ class Settings(BaseSettings):
     SIGNUP_EMAILS_PER_INBOX_DAILY: int = 10
     SIGNUP_EMAILS_HOURLY: int = 60
     SIGNUP_EMAILS_DAILY: int = 200
+    # DATA_BACKEND=firestore: sign-in and password-reset code emails per day, counted apart from sign-ups so an
+    # abused sign-up form can't stop residents signing in. Keep the two together below the provider's daily quota.
+    LOGIN_CODE_EMAILS_DAILY: int = 1000
+    # Refuse ID photos sent without the "I agree" consent. Off until every phone runs an app that sends it.
+    REQUIRE_ID_PHOTO_CONSENT: bool = False
     # LOGIN_MAX_ATTEMPTS counts per account and address; this is the ceiling across all addresses.
     LOGIN_MAX_ATTEMPTS_PER_ACCOUNT: int = 30
 

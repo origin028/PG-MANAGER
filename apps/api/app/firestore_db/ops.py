@@ -29,6 +29,23 @@ from app.firestore_db.repo import (
 
 LIVE_STATUSES = ("ACTIVE", "NOTICE_PERIOD")
 MOVE_OUT_BALANCE = "MOVE_OUT_BALANCE"
+# What the owner can bill and record by hand: the choices the app offers (owner/money.tsx). The type and
+# the method become summary field names (mode_<METHOD>), so nothing else may come in. MOVE_OUT_BALANCE is
+# only ever made by the move-out itself.
+BILL_TYPES = ("RENT", "MAINTENANCE", "ELECTRICITY", "PENALTY")
+COLLECT_MODES = ("CASH", "UPI", "BANK_TRANSFER")
+
+
+def one_of(allowed: tuple):
+    """A pydantic field validator: trimmed, upper case, and one of `allowed` (422 otherwise)."""
+    def check(v):
+        if v is None:
+            return v
+        v = str(v).strip().upper()
+        if v not in allowed:
+            raise ValueError(f"must be one of {', '.join(allowed)}")
+        return v
+    return check
 
 
 def billing_start_month() -> str:
@@ -581,8 +598,12 @@ def resolve_bill(bill_id: str) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Optional[str] = None,
-                  dedupe_key: Optional[str] = None) -> None:
+                  dedupe_key: Optional[str] = None, property_id: Optional[str] = None) -> None:
     """Never raises: an alert failing must not fail the action that triggered it.
+
+    property_id: the home the alert is about. A manager limited to some homes sees (and is pushed) only
+    the alerts of those homes; an alert without a home is company-wide, for the owner and for managers
+    of every home only.
 
     Alerts sharing a dedupe_key are kept as one unread alert, moved back to the top with a count, so
     one person repeating an action cannot bury the owner's other alerts. Owners' phones get a push for
@@ -600,7 +621,7 @@ def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Op
         batch.set(col.document(newest_first_id()), {
             "company_id": company_id, "audience": "OWNER", "user_id": None, "title": title[:200], "body": body[:1000],
             "kind": kind, "link": link, "is_read": False, "created_at": now_iso(), "dedupe_key": dedupe_key,
-            "count": earlier + 1,
+            "count": earlier + 1, "property_id": property_id,
         })
         batch.commit()
     except Exception as exc:  # noqa: BLE001
@@ -609,39 +630,54 @@ def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Op
     if not earlier:
         from app.firestore_db.push import push_owners_later
 
-        push_owners_later(company_id, title, body, link)
+        push_owners_later(company_id, title, body, link, property_id)
 
 
-def _inbox_query(company_id: str, user_id: str, is_owner: bool):
+# Firestore's "in" takes at most 30 values; a manager of more homes than that sees the first 30 (sorted).
+_MAX_IN = 30
+
+
+def _inbox_query(company_id: str, user_id: str, is_owner: bool, homes: Optional[set] = None):
+    """homes: for owner alerts, None for someone who manages every home, else the homes they manage.
+    Alerts without a home (older ones, and company-wide ones) are left out for them."""
     q = db().collection("notifications")
-    return q.where("company_id", "==", company_id).where("audience", "==", "OWNER") if is_owner else q.where("user_id", "==", user_id)
+    if not is_owner:
+        return q.where("user_id", "==", user_id)
+    q = q.where("company_id", "==", company_id).where("audience", "==", "OWNER")
+    return q if homes is None else q.where("property_id", "in", sorted(homes)[:_MAX_IN] or [""])
+
+
+def may_see_owner_alert(n: dict, company_id: str, homes: Optional[set]) -> bool:
+    if n.get("company_id") != company_id or n.get("audience") != "OWNER":
+        return False
+    return homes is None or (n.get("property_id") is not None and n.get("property_id") in homes)
 
 
 def list_notifications(company_id: str, user_id: str, is_owner: bool, limit: int = 50, unread_only: bool = False,
-                       after: Optional[str] = None) -> list[dict]:
-    q = _inbox_query(company_id, user_id, is_owner)
+                       after: Optional[str] = None, homes: Optional[set] = None) -> list[dict]:
+    q = _inbox_query(company_id, user_id, is_owner, homes)
     return newest(q.where("is_read", "==", False) if unread_only else q, limit, after)
 
 
-def unread_count(company_id: str, user_id: str, is_owner: bool) -> int:
+def unread_count(company_id: str, user_id: str, is_owner: bool, homes: Optional[set] = None) -> int:
     """A count aggregation: billed as one read per 1,000 matches, not one per alert, so the
     badge the app polls costs almost nothing against Spark's free daily read quota."""
-    return count(_inbox_query(company_id, user_id, is_owner).where("is_read", "==", False))
+    return count(_inbox_query(company_id, user_id, is_owner, homes).where("is_read", "==", False))
 
 
-def mark_read(notification_id: str, company_id: str, user_id: str, is_owner: bool) -> bool:
+def mark_read(notification_id: str, company_id: str, user_id: str, is_owner: bool, homes: Optional[set] = None) -> bool:
     ref = db().collection("notifications").document(notification_id)
     n = ref.get().to_dict() or {}
-    mine = n.get("company_id") == company_id and n.get("audience") == "OWNER" if is_owner else n.get("user_id") == user_id
+    mine = may_see_owner_alert(n, company_id, homes) if is_owner else n.get("user_id") == user_id
     if not mine:
         return False
     ref.update({"is_read": True})
     return True
 
 
-def mark_all_read(company_id: str, user_id: str, is_owner: bool) -> int:
+def mark_all_read(company_id: str, user_id: str, is_owner: bool, homes: Optional[set] = None) -> int:
     n = 0
-    unread = list(stream_all(_inbox_query(company_id, user_id, is_owner).where("is_read", "==", False)))
+    unread = list(stream_all(_inbox_query(company_id, user_id, is_owner, homes).where("is_read", "==", False)))
     for i in range(0, len(unread), 400):
         batch = db().batch()
         for s in unread[i:i + 400]:

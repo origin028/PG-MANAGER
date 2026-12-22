@@ -231,31 +231,47 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
         "token_type": "bearer", "expires_in": tokens.expires_in})
 
 
-def _mail_wait(email: str, company_id: Optional[str] = None) -> int:
-    """Codes per inbox, whatever phone or screen asked for them, and for the whole server per day. Protects
-    the inbox and the mail quota. The sign-in and reset screens stay silent when it is reached: an error
-    there would reveal that the account exists."""
+# Two daily budgets: anyone can ask for a sign-up code, so sign-ups must never use up the codes that let
+# residents sign in or reset their password.
+_DAILY_MAIL = {
+    "signup": ("otp-mail:all", "SIGNUP_EMAILS_DAILY", "sign-up", "Sign-up code emails paused for today",
+               "New residents can't get a sign-up code until tomorrow. If this was not expected, someone may be "
+               "misusing the sign-up form."),
+    "login": ("otp-mail:login-all", "LOGIN_CODE_EMAILS_DAILY", "sign-in and password reset",
+              "Sign-in code emails paused for today",
+              "Residents can still sign in with their password. If this was not expected, someone may be "
+              "asking for codes for many accounts."),
+}
+
+
+def _mail_wait(email: str, company_id: Optional[str] = None, *, signup: bool = False) -> int:
+    """Codes per inbox, whatever phone or screen asked for them, and for the whole server per day (sign-up
+    codes and sign-in/reset codes each have their own day's budget). Protects the inbox and the mail quota.
+    The sign-in and reset screens stay silent when it is reached: an error there would reveal that the
+    account exists."""
     if not settings.RATE_LIMIT_ENABLED:
         return 0
     if wait := repo.count_attempt(f"otp-mail:{email}", 6, 3600):
         return wait
-    if wait := repo.count_attempt("otp-mail:all", settings.SIGNUP_EMAILS_DAILY, 86400):
-        _daily_mail_cap_reached(company_id)
+    kind = "signup" if signup else "login"
+    counter, setting = _DAILY_MAIL[kind][:2]
+    if wait := repo.count_attempt(counter, getattr(settings, setting), 86400):
+        _daily_mail_cap_reached(company_id, kind)
     return wait
 
 
-def _daily_mail_cap_reached(company_id: Optional[str]) -> None:
-    """Logged every time, and the owner is told once a day: codes stop going out until the day is over."""
+def _daily_mail_cap_reached(company_id: Optional[str], kind: str) -> None:
+    """Logged every time, and the owner is told once a day per budget: those codes stop until the day is over."""
     from app.core.logging import logger
     from app.firestore_db import ops
 
-    logger.error("Daily limit of %s sign-in and sign-up code emails reached; no more codes are sent today "
-                 "(SIGNUP_EMAILS_DAILY).", settings.SIGNUP_EMAILS_DAILY)
-    if company_id and not repo.count_attempt("otp-mail:cap-alert", 1, 86400):
-        ops.notify_owners(company_id, kind="SYSTEM", title="Sign-in code emails paused for today",
-                          body=f"The app sent {settings.SIGNUP_EMAILS_DAILY} code emails today, its daily limit. Residents "
-                               "can still sign in with their password. If this was not expected, someone may be "
-                               "misusing the sign-up form.", dedupe_key="otp-mail-cap")
+    counter, setting, what, title, advice = _DAILY_MAIL[kind]
+    limit = getattr(settings, setting)
+    logger.error("Daily limit of %s %s code emails reached; no more are sent today (%s).", limit, what, setting)
+    if company_id and not repo.count_attempt(f"{counter}:cap-alert", 1, 86400):
+        ops.notify_owners(company_id, kind="SYSTEM", title=title,
+                          body=f"The app sent {limit} {what} code emails today, its daily limit ({setting}). {advice}",
+                          dedupe_key=f"otp-mail-cap:{kind}")
 
 
 def _limit_code_guesses(key: str, user: Optional[dict] = None) -> None:
@@ -382,15 +398,15 @@ async def request_resident_registration_otp(request: Request):
     if data.get("date_of_birth"):
         kyc.check_birth_date(data["date_of_birth"])
     photos = await kyc.read_photos(form)
+    consent = privacy.photo_consent(photos, form.get("consent_version"))  # the "I agree" box ticked before sending ID photos
     prop = await run_in_threadpool(_joinable_property, data.get("property_id", ""))
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
-    if wait := _mail_wait(email, prop["company_id"]):
+    if wait := _mail_wait(email, prop["company_id"], signup=True):
         raise TooManyRequestsError(f"Too many codes requested. Try again in {wait // 60 + 1} minutes.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     photos_key = await run_in_threadpool(kyc.hold_photos, photos) if photos else ""
-    consent = privacy.consent_fields(form.get("consent_version"))  # the "I agree" box ticked before sending ID photos
     repo.save_pending_registration(phone, otp, {**data, **consent, "primary_phone": phone, "email": email, "photos_key": photos_key})
     get_email_provider().send_email(email, "Your Smart Group PGs verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
     return {"email_masked": mask_email(email)}
