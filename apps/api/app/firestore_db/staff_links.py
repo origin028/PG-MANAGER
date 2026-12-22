@@ -1,4 +1,5 @@
-"""DATA_BACKEND=firestore: storing and using the "create your password" link of a staff login.
+"""DATA_BACKEND=firestore: storing and using the "create your password" link of a login: staff get it
+from "Forgot password?" or the owner invite, residents in their welcome email.
 
 The link is one field on the user document, so a newer link replaces the older one, and every password
 change (repo.set_user_password) removes it.
@@ -7,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.config import settings
+from app.core.exceptions import BadRequestError
 from app.core.logging import logger
 from app.core.password_policy import ensure_staff_password
 from app.firestore_db import repo
@@ -17,16 +19,34 @@ def _ref(user_id: str):
     return repo.db().collection("users").document(user_id)
 
 
+RESIDENT_MIN_LENGTH = 8
+
+
 def is_staff(user: Optional[dict]) -> bool:
     return bool(user and user.get("is_active") and user.get("role_name") in links.STAFF_ROLES)
+
+
+def may_use_link(user: Optional[dict]) -> bool:
+    return is_staff(user) or bool(user and user.get("is_active") and user.get("role_name") == "RESIDENT")
+
+
+def _new_record(user: dict) -> tuple[str, dict]:
+    token = links.new_token(user["id"])
+    return token, {"hash": links.token_hash(token), "email": user["email"].strip().lower(),
+                   "expires_at": (datetime.now(timezone.utc) + timedelta(hours=settings.INVITE_CODE_HOURS)).isoformat()}
+
+
+def issue(user: dict, site: str) -> str:
+    """A new link for a resident's welcome email, which the caller sends. Replaces any older link."""
+    token, record = _new_record(user)
+    _ref(user["id"]).update({"password_link": record})
+    return links.link_url(token, site)
 
 
 def send(user: dict, *, first_time: bool = False) -> None:
     """Emails the user a new link. Raises if it could not be sent, and then the link they had still works."""
     email = user["email"].strip().lower()
-    token = links.new_token(user["id"])
-    record = {"hash": links.token_hash(token), "email": email,
-              "expires_at": (datetime.now(timezone.utc) + timedelta(hours=settings.INVITE_CODE_HOURS)).isoformat()}
+    token, record = _new_record(user)
 
     def swap(new: Optional[dict], expected: Optional[str] = None) -> Optional[dict]:
         def run(txn):
@@ -64,7 +84,7 @@ def send_if_staff(identifier: str) -> None:
 
 def _matches(user: Optional[dict], token: str) -> bool:
     link = (user or {}).get("password_link") or {}
-    return bool(is_staff(user) and link.get("hash") == links.token_hash(token)
+    return bool(may_use_link(user) and link.get("hash") == links.token_hash(token)
                 and link.get("email") == (user.get("email") or "").lower()
                 and link.get("expires_at", "") > repo.now_iso())
 
@@ -81,7 +101,11 @@ def user_for(token: str) -> dict:
 def use(token: str, password: str) -> dict:
     """Sets the password once, signs the account out everywhere, and returns the account."""
     user = user_for(token)
-    ensure_staff_password(password, (user.get("full_name"), user.get("email"), user.get("phone"), user.get("username")))
+    if user.get("role_name") == "RESIDENT":
+        if len(password) < RESIDENT_MIN_LENGTH:
+            raise BadRequestError(f"Use at least {RESIDENT_MIN_LENGTH} characters.")
+    else:
+        ensure_staff_password(password, (user.get("full_name"), user.get("email"), user.get("phone"), user.get("username")))
     repo.ensure_password_allowed(user, password)
     patch = repo.password_patch(password)
 

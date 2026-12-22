@@ -114,9 +114,7 @@ def scan(token: str, *, company_id: str, homes: set[str], served_by: str, now: O
         totals = feed.get(transaction=txn).to_dict() or repo.empty_meal_day()
         if before.exists:
             return before.to_dict().get("served_at")
-        totals["served"][meal] = totals["served"].get(meal, 0) + 1
-        entry = {"name": resident.get("full_name"), "room": resident.get("room_number"), "meal": meal, "served_at": stamp}
-        totals["recent"] = [entry] + (totals.get("recent") or [])[:24]
+        repo.add_to_meal_day(totals, name=resident.get("full_name"), room=resident.get("room_number"), meal=meal, served_at=stamp)
         txn.set(serving, {"company_id": company_id, "property_id": resident["property_id"], "resident_id": resident["id"],
                           "meal_date": day.isoformat(), "meal_type": meal, "served_at": stamp, "served_by": served_by})
         txn.set(feed, totals)

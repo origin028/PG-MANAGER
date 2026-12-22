@@ -1,5 +1,6 @@
 """DATA_BACKEND=firestore: kitchen module toggle, kitchen staff logins, meal pass scanning and the
 feed behind the owner's "Recently scanned" card. The pass checks live in firestore_db/meals.py."""
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status
@@ -110,7 +111,8 @@ def scan_meal_pass(payload: ScanIn, property_id: Optional[str] = Query(None), cu
         homes &= {_own_pid(property_id, current_user)}
     if not any(repo.get_kitchen_settings(pid).get("enabled") for pid in homes):
         raise PermissionDeniedError("The kitchen module is switched off. The owner can turn it on in the app.")
-    r = meals.scan(payload.token, company_id=current_user.company_id, homes=homes, served_by=current_user.id)
+    r = meals.scan(payload.token, company_id=current_user.company_id, homes=homes, served_by=current_user.id,
+                   now=datetime.now(timezone.utc))
     res = r.resident
     return APIResponse(success=True, message=r.message, data={
         "status": r.status, "ok": r.status == "SERVED", "message": r.message, "meal": r.meal, "served_at": r.served_at,
@@ -122,8 +124,9 @@ def scan_meal_pass(payload: ScanIn, property_id: Optional[str] = Query(None), cu
 def kitchen_today(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*KITCHEN_ROLES))):
     if property_id not in _scanner_homes(current_user):
         raise NotFoundError("Property not found.")
-    day = meals.local().date().isoformat()
-    current, upcoming = meals.current_meal(property_id)
+    now = datetime.now(timezone.utc)
+    day = meals.local(now).date().isoformat()
+    current, upcoming = meals.current_meal(property_id, now)
     data = repo.meal_day_ref(property_id, day).get().to_dict() or repo.empty_meal_day()
     return APIResponse(success=True, message="Today's meals.", data={
         **data, "date": day, "current_meal": current.meal if current else None, "next_meal": upcoming.meal if upcoming else None,

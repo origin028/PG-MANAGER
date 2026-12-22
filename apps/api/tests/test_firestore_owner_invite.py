@@ -101,7 +101,7 @@ def test_invite_moves_the_login_and_only_the_owner_sets_the_password(api, repo, 
     assert (to, first_time) == (REAL, True)
     # Until the owner has opened the email nothing they had stops working.
     assert login(api, SAMPLE, OWNER_PW).status_code == 200 and login(api, REAL, OWNER_PW).status_code == 200
-    assert check(api, token).json()["data"] == {"email": REAL}
+    assert check(api, token).json()["data"] == {"email": REAL, "role": "SUPER_ADMIN"}
 
     res = use(api, token)
     assert api.get("/api/v1/auth/me", headers=bearer(res)).json()["data"]["email"] == REAL

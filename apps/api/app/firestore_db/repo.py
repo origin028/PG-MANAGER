@@ -350,7 +350,34 @@ def _add_session(user: dict) -> tuple[dict, str, str]:
     sid, jti = uuid.uuid4().hex, uuid.uuid4().hex
     live = sorted(_live_sessions(user).items(), key=lambda kv: kv[1]["exp"])[-(MAX_SESSIONS - 1):]
     exp = int(time.time()) + settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
-    return {**dict(live), sid: {"jti": jti, "exp": exp}}, sid, jti
+    return {**dict(live), sid: {"cur": [_jti_hash(jti)], "exp": exp}}, sid, jti
+
+
+# A refresh token is stored only as a hash of its id. A session can hold up to MAX_BRANCHES current
+# tokens: two tabs or a retry can each swap the same token within REFRESH_GRACE_SECONDS, and both carry on.
+REFRESH_GRACE_SECONDS = 30
+MAX_BRANCHES = 3
+
+
+def _jti_hash(jti: str) -> str:
+    return hashlib.sha256(f"refresh:{jti}".encode()).hexdigest()
+
+
+def _swap(session: dict, jti: str) -> Optional[dict]:
+    """The session after swapping refresh token `jti` for a new one, plus that new id under "new";
+    None when `jti` is not one this session will accept (a copy of an old token is in circulation)."""
+    now = time.time()
+    cur = list(session.get("cur") or ([_jti_hash(session["jti"])] if session.get("jti") else []))  # older entries kept it plain
+    grace = {h: t for h, t in (session.get("grace") or {}).items() if t > now}
+    h = _jti_hash(jti)
+    if h in cur:
+        cur.remove(h)
+        grace[h] = now + REFRESH_GRACE_SECONDS
+    elif h not in grace:
+        return None
+    new = uuid.uuid4().hex
+    cur = (cur + [_jti_hash(new)])[-MAX_BRANCHES:]
+    return {"cur": cur, "grace": grace, "exp": int(now) + settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400, "new": new}
 
 
 def start_session(user: dict) -> Optional[dict]:
@@ -393,11 +420,12 @@ def rotate_session(claims: dict) -> Optional[dict]:
         sessions = _live_sessions(user)
         if sid not in sessions:
             return None
-        if sessions[sid]["jti"] != jti:
+        swapped = _swap(sessions[sid], jti or "")
+        if swapped is None:
             txn.update(ref, _revoke_patch())
             return None
-        new_jti = uuid.uuid4().hex
-        sessions[sid] = {"jti": new_jti, "exp": int(time.time()) + settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400}
+        new_jti = swapped.pop("new")
+        sessions[sid] = swapped
         txn.update(ref, {"sessions": sessions})
         return {"sid": sid, "jti": new_jti}
 
@@ -1564,6 +1592,27 @@ def meal_day_ref(property_id: str, day: str):
 
 def empty_meal_day() -> dict:
     return {"served": {"BREAKFAST": 0, "LUNCH": 0, "DINNER": 0}, "recent": []}
+
+
+def add_to_meal_day(totals: dict, *, name: Optional[str], room: Optional[str], meal: str, served_at: str) -> dict:
+    """The kitchen's day after one more serving: its count, and the newest 25 for "Recently scanned"."""
+    totals["served"][meal] = totals["served"].get(meal, 0) + 1
+    totals["recent"] = [{"name": name, "room": room, "meal": meal, "served_at": served_at}] + (totals.get("recent") or [])[:24]
+    return totals
+
+
+def record_scan(property_id: str, resident_id: str, name: Optional[str], room: Optional[str], meal: str,
+                at: Optional[datetime] = None) -> None:
+    """Adds one serving to a home's kitchen feed for today (India time). Scans themselves go through
+    meals.scan, which also makes sure a resident is served once per meal."""
+    at = at or datetime.now(timezone.utc)
+    ref = meal_day_ref(property_id, at.astimezone(ZoneInfo(settings.PG_TIMEZONE)).date().isoformat())
+
+    def run(txn):
+        totals = ref.get(transaction=txn).to_dict() or empty_meal_day()
+        txn.set(ref, add_to_meal_day(totals, name=name, room=room, meal=meal, served_at=at.isoformat()))
+
+    run_txn(run)
 
 
 def seed_recent_scans(property_id: str, entries: list[dict]) -> None:

@@ -115,15 +115,19 @@ def ensure_email_works(problem: Optional[str] = None) -> None:
 
 # --- sending --------------------------------------------------------------------
 
+def link_url(token: str, site: Optional[str] = None) -> str:
+    """In the fragment (after "#") the token stays in the browser: it is not part of any request, so it
+    cannot end up in web server logs or a Referer header. The page posts it in a request body."""
+    return f"{(site or staff_site()).rstrip('/')}/create-password#token={token}"
+
+
 def send_link(email: str, token: str, *, name: Optional[str] = None, first_time: bool = False) -> None:
     """Emails the link. Raises if it could not be handed to the mail service."""
     email = email.strip().lower()
     if settings.is_production and email in PLACEHOLDER_EMAILS:
         raise EmailDeliveryError("This login still has a sample email address. Set OWNER_INVITE_EMAIL to the owner's own address and restart.")
     ensure_email_works(site_problem())
-    # In the fragment (after "#") the token stays in the browser: it is not part of any request, so it
-    # cannot end up in web server logs or a Referer header. The page posts it in a request body.
-    url = f"{staff_site()}/create-password#token={token}"
+    url = link_url(token)
     try:
         EmailService().send_password_link(to_email=email, url=url, name=name, first_time=first_time,
                                           valid_hours=settings.INVITE_CODE_HOURS)

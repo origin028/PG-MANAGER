@@ -222,11 +222,31 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
         "token_type": "bearer", "expires_in": tokens.expires_in})
 
 
-def _mail_wait(email: str) -> int:
-    """Codes per inbox, whatever phone or screen asked for them. Protects the inbox and the mail quota.
-    The sign-in and reset screens stay silent when it is reached: an error there would reveal that the
-    account exists."""
-    return repo.count_attempt(f"otp-mail:{email}", 6, 3600) if settings.RATE_LIMIT_ENABLED else 0
+def _mail_wait(email: str, company_id: Optional[str] = None) -> int:
+    """Codes per inbox, whatever phone or screen asked for them, and for the whole server per day. Protects
+    the inbox and the mail quota. The sign-in and reset screens stay silent when it is reached: an error
+    there would reveal that the account exists."""
+    if not settings.RATE_LIMIT_ENABLED:
+        return 0
+    if wait := repo.count_attempt(f"otp-mail:{email}", 6, 3600):
+        return wait
+    if wait := repo.count_attempt("otp-mail:all", settings.SIGNUP_EMAILS_DAILY, 86400):
+        _daily_mail_cap_reached(company_id)
+    return wait
+
+
+def _daily_mail_cap_reached(company_id: Optional[str]) -> None:
+    """Logged every time, and the owner is told once a day: codes stop going out until the day is over."""
+    from app.core.logging import logger
+    from app.firestore_db import ops
+
+    logger.error("Daily limit of %s sign-in and sign-up code emails reached; no more codes are sent today "
+                 "(SIGNUP_EMAILS_DAILY).", settings.SIGNUP_EMAILS_DAILY)
+    if company_id and not repo.count_attempt("otp-mail:cap-alert", 1, 86400):
+        ops.notify_owners(company_id, kind="SYSTEM", title="Sign-in code emails paused for today",
+                          body=f"The app sent {settings.SIGNUP_EMAILS_DAILY} code emails today, its daily limit. Residents "
+                               "can still sign in with their password. If this was not expected, someone may be "
+                               "misusing the sign-up form.", dedupe_key="otp-mail-cap")
 
 
 def _limit_code_guesses(key: str, user: Optional[dict] = None) -> None:
@@ -261,11 +281,13 @@ async def request_password_link(payload: PasswordLinkRequest):
 def check_password_link(payload: PasswordLinkCheck):
     """Lets the page say at once that a link has expired, and whose login it is for."""
     user = staff_links.user_for(payload.token)
-    return APIResponse(success=True, message="This link works.", data={"email": user["email"]})
+    refuse_unless_current_resident(user)
+    return APIResponse(success=True, message="This link works.", data={"email": user["email"], "role": user["role_name"]})
 
 
 @router.post("/password-link/set", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def set_password_by_link(payload: PasswordLinkSet):
+    refuse_unless_current_resident(staff_links.user_for(payload.token))  # someone who has moved out gets nothing
     user = staff_links.use(payload.token, payload.new_password)
     return APIResponse(success=True, message="Password created.", data=_tokens(user, repo.start_session(user)))
 
@@ -286,7 +308,7 @@ def request_password_change_otp(payload: PasswordOtpRequest):
     # in the background, and with the same reply, so this screen doesn't reveal who has which account.
     if staff_links.is_staff(user):
         password_links.in_background(lambda: staff_links.send_if_staff(norm_email))
-    if user and user.get("is_active") and user.get("role_name") == "RESIDENT" and not _mail_wait(norm_email):
+    if user and user.get("is_active") and user.get("role_name") == "RESIDENT" and not _mail_wait(norm_email, user.get("company_id")):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(norm_email, otp, expires_minutes=15)
         get_email_provider().send_email(
@@ -338,23 +360,24 @@ async def request_resident_registration_otp(request: Request):
     details and ID photos are held until that code comes back."""
     password_links.ensure_email_works()
     form = await request.form(max_files=10, max_fields=40)
-    data = {k: " ".join(v.split()) for k, v in form.items() if k in REGISTRATION_FIELDS + ADDRESS_FIELDS and isinstance(v, str)}
+    # "<" and ">" are dropped, not refused: nobody needs them in a name or address, and without them nothing
+    # typed here can become markup in an email, a receipt PDF or a web page later.
+    data = {k: " ".join(v.replace("<", " ").replace(">", " ").split()) for k, v in form.items()
+            if k in REGISTRATION_FIELDS + ADDRESS_FIELDS and isinstance(v, str)}
     phone = "".join(ch for ch in str(data.get("primary_phone", "")) if ch.isdigit())[-10:]
     email = str(data.get("email", "")).strip().lower()
     if len(phone) != 10 or not re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", email) or len(email) > 254:
         raise BadRequestError("A valid phone number and email are required.")
     if not 2 <= len(data.get("full_name", "")) <= 150 or any(len(v) > 255 for v in data.values()):
         raise BadRequestError("Enter your full name, and keep each answer under 255 characters.")
-    if any(c in v for v in data.values() for c in "<>"):
-        raise BadRequestError("Please remove the < and > characters.")
     if data.get("date_of_birth"):
         kyc.check_birth_date(data["date_of_birth"])
     photos = await kyc.read_photos(form)
-    await run_in_threadpool(_joinable_property, data.get("property_id", ""))
+    prop = await run_in_threadpool(_joinable_property, data.get("property_id", ""))
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
-    if wait := _mail_wait(email):
+    if wait := _mail_wait(email, prop["company_id"]):
         raise TooManyRequestsError(f"Too many codes requested. Try again in {wait // 60 + 1} minutes.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     photos_key = await run_in_threadpool(kyc.hold_photos, photos) if photos else ""
@@ -421,7 +444,7 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     user = _resident_user_by_phone(phone)
     masked = None
-    if user and not _mail_wait(user["email"]):
+    if user and not _mail_wait(user["email"], user.get("company_id")):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(f"login-{phone}", otp, expires_minutes=10)
         get_email_provider().send_email(user["email"], "Your Smart Group PGs sign-in code",

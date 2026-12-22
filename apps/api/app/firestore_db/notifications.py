@@ -2,9 +2,7 @@
 and first login. Every send here is best-effort -- a bounced or unconfigured email must never
 fail the underlying onboarding/approval/login request, so every call site wraps these in a plain
 except-and-log, not a propagated error (unlike the OTP email, which legitimately blocks its flow)."""
-import secrets
 from typing import Optional
-from urllib.parse import quote
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -12,14 +10,15 @@ from app.firestore_db import repo
 from app.integrations.email import branded_email_html, get_email_provider
 
 
-def _build_set_password_link(email: str) -> tuple[str, str]:
-    """Generates and stores the real one-time code the welcome email both states and links to,
-    so the resident lands on the "enter your new password" step directly from this one email --
-    no separate "email me a code" round trip, and no second email. Returns (url, otp)."""
-    otp = f"{secrets.randbelow(1_000_000):06d}"
-    repo.save_password_otp(email, otp, expires_minutes=settings.INVITE_CODE_HOURS * 60)
-    url = f"{settings.APP_URL.rstrip('/')}/set-password?email={quote(email)}&code={otp}"
-    return url, otp
+def _build_set_password_link(resident: dict) -> Optional[str]:
+    """A single-use link (48 hours) to the page where the resident picks their own password. The token sits
+    after "#", so it never reaches a server log. None when the resident has no login yet."""
+    from app.firestore_db import staff_links
+
+    user = repo.get_user(resident["user_id"]) if resident.get("user_id") else None
+    if not user or not user.get("email"):
+        return None
+    return staff_links.issue(user, settings.APP_URL)
 
 
 def _pg_name(resident: dict) -> str:
@@ -41,24 +40,26 @@ def send_resident_welcome_email(resident: dict) -> bool:
     if not email:
         return False
     pg_name = _pg_name(resident)
-    set_password_url, otp = _build_set_password_link(email)
     try:
+        set_password_url = _build_set_password_link(resident)
+        if not set_password_url:
+            return False
+        hours = settings.INVITE_CODE_HOURS
         html = branded_email_html(
             heading=f"Welcome to {pg_name}!",
             lines=[
                 f"Hi {resident.get('full_name', 'there')}, your account at {pg_name} is ready.",
-                f"<b>Mobile number:</b> {resident.get('phone', '')}",
                 "Use the Smart Group PGs app to view your rent, raise complaints, check the food menu, and more.",
-                f"Tap the button below to set your own password. Your one-time code is <b>{otp}</b> "
-                f"(it's already filled in for you, valid for {settings.INVITE_CODE_HOURS} hours).",
+                f"Tap the button below to choose your own password. The link works once, for {hours} hours. "
+                "After that, sign in with your mobile number and that password.",
             ],
             pg_name=pg_name,
-            cta=("Set your password", set_password_url),
+            cta=("Choose your password", set_password_url),
         )
         get_email_provider().send_email(
             email, f"Welcome to {pg_name} -- your login is ready",
-            f"Welcome to {pg_name}! Sign in with your mobile number: {resident.get('phone', '')}. "
-            f"Set your password here: {set_password_url} (code: {otp}).",
+            f"Welcome to {pg_name}! Choose your password here (works once, for {hours} hours): {set_password_url} "
+            "Then sign in with your mobile number and that password.",
             body_html=html,
         )
         return True

@@ -189,17 +189,16 @@ def test_deploy_script_does_not_publish_a_password():
 
 # --- 22: initial resident passwords ---------------------------------------------
 
-def test_new_resident_password_is_not_their_phone_and_email_has_a_code_instead(api, repo, home, owner, mails):
+def test_new_resident_password_is_not_their_phone_and_email_has_a_link_instead(api, repo, home, owner, mails):
     res = onboard(api, owner, home)
     assert res.status_code == 201 and res.json()["data"]["invite_sent"] is True
     assert login(api, "9876500001", "9876500001").status_code == 401
     text = mails[-1][2]
-    assert "Password:" not in text
-    code = re.search(r"code: (\d{6})", text).group(1)
-    weak = api.post("/api/v1/auth/change-password/reset-with-otp", json={"email": "r1@example.com", "otp": code, "new_password": "9876500001"})
+    assert "Password:" not in text and not re.search(r"\b\d{6}\b", text)
+    token = re.search(r"/create-password#token=([\w.-]+)", text).group(1)
+    weak = api.post("/api/v1/auth/password-link/set", json={"token": token, "new_password": "9876500001"})
     assert weak.status_code == 400
-    assert api.post("/api/v1/auth/change-password/reset-with-otp",
-                    json={"email": "r1@example.com", "otp": code, "new_password": RES_PW}).status_code == 200
+    assert api.post("/api/v1/auth/password-link/set", json={"token": token, "new_password": RES_PW}).status_code == 200
     assert login(api, "+91 98765 00001", RES_PW).status_code == 200
 
 
@@ -294,12 +293,24 @@ def test_logout_ends_that_session_only(api, home):
     assert api.post("/api/v1/auth/logout").status_code == 200  # old clients send nothing
 
 
-def test_refresh_rotates_and_replay_ends_every_session(api, home):
+def test_refresh_rotates_and_replay_ends_every_session(api, repo, home, monkeypatch):
+    monkeypatch.setattr(repo, "REFRESH_GRACE_SECONDS", 0)  # the grace for parallel tabs has passed
     first = login(api, home.owner["email"], OWNER_PW).json()["data"]
     second = refresh(api, first["refresh_token"]).json()["data"]
     assert me(api, second) == 200
     assert refresh(api, first["refresh_token"]).status_code == 401
     assert me(api, second) == 401 and refresh(api, second["refresh_token"]).status_code == 401
+
+
+def test_two_tabs_refreshing_together_both_stay_signed_in(api, repo, home):
+    first = login(api, home.owner["email"], OWNER_PW).json()["data"]
+    tab_a = refresh(api, first["refresh_token"]).json()["data"]
+    tab_b = refresh(api, first["refresh_token"]).json()["data"]  # within the grace period
+    assert me(api, tab_a) == 200 and me(api, tab_b) == 200
+    assert refresh(api, tab_a["refresh_token"]).status_code == 200
+    assert refresh(api, tab_b["refresh_token"]).status_code == 200
+    doc = repo.get_user(home.owner["id"])
+    assert first["refresh_token"] not in str(doc) and all("jti" not in s for s in doc["sessions"].values())
 
 
 def test_password_change_ends_old_sessions_and_returns_a_new_one(api, home):
@@ -547,7 +558,7 @@ def test_checkout_settles_the_ledger_and_closes_it(api, repo, home, owner):
 def test_registration_rejects_markup_unknown_homes_and_registered_numbers(api, repo, home, owner, mails):
     form = {"primary_phone": "9876500044", "email": "new@example.com", "full_name": "New Person", "property_id": home.prop["id"]}
     url = "/api/v1/auth/resident/register/otp/request"
-    for bad in ({"full_name": "<a href=x>hi</a>"}, {"full_name": "x" * 200}, {"property_id": "nope"}, {"property_id": "a/b"}):
+    for bad in ({"full_name": "<>"}, {"full_name": "x" * 200}, {"property_id": "nope"}, {"property_id": "a/b"}):  # "<>" is dropped, leaving no name
         assert api.post(url, data={**form, **bad}).status_code == 400, bad
     assert not mails
     assert api.post(url, data=form).status_code == 200
@@ -631,7 +642,7 @@ def test_moved_out_resident_can_come_back_but_nothing_old_works(api, repo, home,
 def test_invite_link_opened_twice_works_once(api, repo, home, owner, mails):
     rid = add_resident(api, owner, home)
     assert api.post(f"/api/v1/residents/{rid}/resend-invite", headers=owner).status_code == 200
-    body = {"email": "r1@example.com", "otp": re.search(r"code=(\d{6})", mails[-1][2]).group(1), "new_password": "Monsoon-77-tea"}
-    assert api.post("/api/v1/auth/change-password/reset-with-otp", json=body).status_code == 200
-    assert api.post("/api/v1/auth/change-password/reset-with-otp", json={**body, "new_password": "Someone-else-1"}).status_code == 401
+    body = {"token": re.search(r"#token=([\w.-]+)", mails[-1][2]).group(1), "new_password": "Monsoon-77-tea"}
+    assert api.post("/api/v1/auth/password-link/set", json=body).status_code == 200
+    assert api.post("/api/v1/auth/password-link/set", json={**body, "new_password": "Someone-else-1"}).status_code == 400
     assert login(api, "r1@example.com", "Monsoon-77-tea").status_code == 200

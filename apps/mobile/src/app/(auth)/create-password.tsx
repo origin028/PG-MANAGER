@@ -16,14 +16,16 @@ type Tokens = { access_token: string; refresh_token: string };
 type Step = "checking" | "offline" | "form" | "done" | "ask" | "expired" | "sent";
 
 /**
- * Owners, managers and staff choose their own password here, from the link in their email. Also where
- * they ask for that link ("Forgot password?"). Residents use /set-password and a 6-digit code.
+ * Everyone chooses their first password here, from the link in their email: owners, managers and staff
+ * (also where they ask for a new link, "Forgot password?"), and residents from their welcome email.
+ * Residents who forget their password later use /set-password and a 6-digit code.
  */
 export default function CreatePassword() {
   const { me, signInWithTokens, signOut } = useSession();
   const params = useLocalSearchParams<{ email?: string }>();
   const [step, setStep] = useState<Step>(passwordLink.token() ? "checking" : "ask");
   const [email, setEmail] = useState(params.email ?? "");
+  const [resident, setResident] = useState(false);
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [tokens, setTokens] = useState<Tokens | null>(null);
@@ -51,14 +53,14 @@ export default function CreatePassword() {
 
   useEffect(() => {
     if (step !== "checking") return;
-    api<{ email: string }>("/auth/password-link/check", { method: "POST", json: { token: passwordLink.token() }, auth: false }).then(
-      (d) => { setEmail(d.email); setError(null); setStep("form"); },
+    api<{ email: string; role?: string }>("/auth/password-link/check", { method: "POST", json: { token: passwordLink.token() }, auth: false }).then(
+      (d) => { setEmail(d.email); setResident(d.role === "RESIDENT"); setError(null); setStep("form"); },
       (e) => { if (!linkIsOver(e)) { setError((e as Error).message); setStep("offline"); } },
     );
   }, [step, linkIsOver]);
 
   const rules = [
-    { ok: pw.length >= 10, label: "At least 10 characters" },
+    resident ? { ok: pw.length >= 8, label: "At least 8 characters" } : { ok: pw.length >= 10, label: "At least 10 characters" },
     { ok: pw.length > 0 && pw === pw2, label: "Both passwords match" },
   ];
   const ready = rules.every((r) => r.ok);
@@ -77,7 +79,7 @@ export default function CreatePassword() {
     if (!tokens) return;
     setBusy(true);
     if (me) await signOut(); // somebody else was signed in on this tab
-    await signInWithTokens(tokens.access_token, tokens.refresh_token, "admin_mobile");
+    await signInWithTokens(tokens.access_token, tokens.refresh_token, resident ? "resident_mobile" : "admin_mobile");
     router.replace("/");
   }
 
@@ -127,7 +129,7 @@ export default function CreatePassword() {
                 <Body muted={!r.ok} style={{ fontSize: 14 }}>{r.label}</Body>
               </View>
             ))}
-            <Body muted style={{ fontSize: 14 }}>Don&apos;t use your name, email, phone number or the PG&apos;s name. Three unrelated words work well.</Body>
+            <Body muted style={{ fontSize: 14 }}>{resident ? "Don't use your mobile number or email." : "Don't use your name, email, phone number or the PG's name. Three unrelated words work well."}</Body>
           </View>
           {error ? <ErrorBox message={error} /> : null}
           <Button title="Create password" onPress={save} loading={busy} disabled={!ready} style={{ marginTop: space(2) }} />
@@ -136,7 +138,7 @@ export default function CreatePassword() {
         <View style={{ alignItems: "center", gap: space(3), marginTop: space(12) }}>
           <CheckCircle size={64} weight="fill" color={color.ok} />
           <Text style={[type.h1, { color: color.ink, textAlign: "center" }]} accessibilityRole="header">Password created</Text>
-          <Body muted style={{ textAlign: "center" }}>Next time, sign in with {email} and your new password.</Body>
+          <Body muted style={{ textAlign: "center" }}>Next time, sign in with {resident ? "your mobile number" : email} and your new password.</Body>
           <Button title="Open my PG" onPress={enter} loading={busy} style={{ alignSelf: "stretch", marginTop: space(4) }} />
         </View>
       ) : step === "sent" ? (
