@@ -2,6 +2,8 @@
 
 ## The live setup: Render (API) + Google Firestore (data) + Vercel (websites)
 
+Going live for the first time? Follow [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md): the steps only the owner can do, in order.
+
 The API runs with `DATA_BACKEND=firestore`. There is no database server to run: residents, rooms, payments and the
 (encrypted) ID photos are all in one Firestore database in a Google Cloud / Firebase project.
 
