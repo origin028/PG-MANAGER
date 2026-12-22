@@ -284,7 +284,10 @@ def fs(monkeypatch):
     real = bcrypt.gensalt
     monkeypatch.setattr(bcrypt, "gensalt", lambda rounds=12, prefix=b"2b": real(4))  # fast tests
     rate_limit.reset_rate_limits()
-    return fake
+    yield fake
+    from app.firestore_db import push
+
+    push.drain()  # owner pushes still queued must finish on this fake, not on a real Firestore once it is gone
 
 
 @pytest.fixture
