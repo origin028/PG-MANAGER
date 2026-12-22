@@ -173,9 +173,9 @@ function mutate(method: string, path: string, body: any) {
       transaction_ref: txnRef,
       amount: 8000,
       currency: "INR",
-      upi_uri: `upi://pay?pa=vyapar.178604511536%40hdfcbank&pn=SMART%20GROUP%20PG%20S&am=8000.00&cu=INR&tr=${txnRef}`,
-      payee_vpa: "vyapar.178604511536@hdfcbank",
-      payee_name: "SMART GROUP PG S",
+      upi_uri: `upi://pay?pa=demo-pg%40upi&pn=Demo%20PG&am=8000.00&cu=INR&tr=${txnRef}`,
+      payee_vpa: "demo-pg@upi",
+      payee_name: "Demo PG",
       status: "PENDING",
     };
   }

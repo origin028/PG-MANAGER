@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from google.cloud.firestore import DELETE_FIELD
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import ops, repo
@@ -173,7 +174,7 @@ def get_resident_detail(resident_id: str, current_user: FSUser = Depends(require
 def update_resident_details(resident_id: str, payload: ResidentPatchRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     before = _own_resident(resident_id, current_user)
     if payload.monthly_rent is not None:
-        ops.carry_unpaid_rent(before["property_id"])  # months that have ended keep the rent they had
+        ops.carry_resident_rent(before)  # months that have ended keep the rent they had
     changes = payload.model_dump(exclude_none=True)
     doc = repo.edit_resident(resident_id, changes, actor=_actor(current_user))
     # Which fields changed, never their values: they include ID numbers.
@@ -214,11 +215,14 @@ def reject_resident_registration(resident_id: str, payload: ResidentRejectionAct
 def get_deposit(resident_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     doc = _own_resident(resident_id, current_user)
     held = float(doc.get("security_deposit") or 0)
-    refund = held / 2
+    refund = repo.refund_if_leaving(held)
     return APIResponse(success=True, message="Deposit.", data={
-        "deposit_held": held, "refund_if_moving_out_today": refund, "retained_by_policy": held - refund,
+        "deposit_held": held, "refund_if_moving_out_today": refund, "retained_by_policy": round(held - refund, 2),
+        "refund_percent": settings.DEPOSIT_REFUND_PERCENT,
         "entries": [{"type": e["type"], "amount": e["amount"], "note": e.get("note"), "at": e["created_at"]}
                     for e in repo.list_deposit_entries(doc)],
+        # The final settlement, once they have moved out: dues, damage, refund and what they still owe.
+        "settlement": repo.get_settlement(resident_id) if doc.get("status") == "CHECKED_OUT" else None,
     })
 
 
@@ -319,12 +323,12 @@ class CheckoutRequest(BaseModel):
 @router.post("/{resident_id}/checkout", status_code=status.HTTP_200_OK)
 def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Unpaid dues are the same open bills the resident and "Who owes" see. Refund
-    policy matches get_deposit/get_my_deposit: 50% of the held deposit is refundable, dues and
-    damage charges come out of that share first."""
+    policy matches get_deposit/get_my_deposit: DEPOSIT_REFUND_PERCENT of the held deposit is refundable,
+    dues and damage charges come out of that share first. What is left owed stays in "Who owes"."""
     doc = _own_resident(resident_id, current_user)
     if doc.get("status") == "CHECKED_OUT":
         raise BadRequestError("Resident has already been checked out.")
-    ops.carry_unpaid_rent(doc["property_id"])
+    ops.carry_resident_rent(doc)
     out = repo.checkout_resident(resident_id, damage=payload.damage_charges, force=payload.force_checkout, actor=_actor(current_user))
     bed_id = out["bed_id"]
     return APIResponse(success=True, message="Resident checked out and bed released.", data={

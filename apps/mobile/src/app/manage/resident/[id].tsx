@@ -321,7 +321,7 @@ export default function ResidentDetail() {
             {panel === "checkout" ? (
               <Card style={{ marginTop: space(3), gap: space(2) }}>
                 <Text style={[type.label, { color: color.ink }]}>Check out {d.full_name.split(" ")[0]}</Text>
-                <Body muted>They get {dep.data ? rupees(Number(dep.data.refund_if_moving_out_today)) : "50% of the deposit"} back, minus unpaid rent and any damage. Their bed becomes free and their login stops working.</Body>
+                <Body muted>They get {dep.data ? rupees(Number(dep.data.refund_if_moving_out_today)) : "their share of the deposit"} back, minus unpaid rent and any damage. Their bed becomes free and their login stops working.</Body>
                 <View style={{ height: space(2) }} />
                 <Field label="Damage charges (₹, optional)" value={damage} onChangeText={(t) => setDamage(money(t))} keyboardType="decimal-pad" />
                 <Button title="Confirm check-out" variant="danger" onPress={() => confirmAction("Check out?", `${d.full_name} will be moved out today.`, "Check out", () => checkout(false))} loading={busy} />

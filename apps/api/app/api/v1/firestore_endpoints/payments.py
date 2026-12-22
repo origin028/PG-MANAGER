@@ -156,17 +156,20 @@ def _alert_owner_once(p: dict, resident: dict) -> None:
                       dedupe_key=f"PAYMENT:{resident['id']}:{p.get('charge_id') or p.get('billing_month')}")
 
 
-def _payee() -> tuple[str, str]:
-    vpa = (settings.UPI_MERCHANT_VPA or settings.UPI_PAYEE_VPA or "").strip()
-    name = (settings.UPI_MERCHANT_NAME or settings.UPI_PAYEE_NAME or "").strip() or "SMART GROUP PG S"
+def _payee(company_id: Optional[str] = None) -> tuple[str, str]:
+    """The business's one UPI account, from the server's settings only (production will not start without it).
+    Outside production the payee name may be left empty: the business's own name is shown instead."""
+    vpa, name = settings.upi_payee
     if not vpa:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="PG business UPI ID (UPI_PAYEE_VPA) is not configured. Please contact the PG management.")
-    return vpa, name
+    if not name and company_id:
+        name = ((repo.get_company(company_id) or {}).get("name") or "").strip()
+    return vpa, name or vpa
 
 
 def _upi_response(p: dict, note: str, resident: dict):
-    vpa, name = _payee()
+    vpa, name = _payee(resident.get("company_id"))
     txn_ref = p.get("txn_ref") or f"TXN{p['id'].replace('-', '')[:12].upper()}"
     if not p.get("txn_ref"):
         repo.update_payment(p["id"], {"txn_ref": txn_ref})
@@ -190,7 +193,7 @@ SUPPORTED_UPI_APPS = [
 
 @router.get("/upi/config", status_code=status.HTTP_200_OK)
 def upi_config(current_user: FSUser = Depends(require_fs_roles("RESIDENT", *OWNER_ROLES))):
-    vpa, name = _payee()
+    vpa, name = _payee(current_user.company_id)
     return APIResponse(success=True, message="UPI payee configuration fetched successfully.", data={
         "payee_vpa": vpa, "payee_name": name, "merchant_code": (settings.UPI_MERCHANT_CODE or "").strip() or None,
         "bank_name": (getattr(settings, "UPI_BANK_NAME", None) or "").strip() or None, "currency": "INR",

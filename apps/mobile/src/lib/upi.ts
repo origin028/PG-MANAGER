@@ -7,16 +7,8 @@ import {
   type UpiIntentNativeResult,
 } from "../../modules/upi-intent";
 
-/**
- * Centralized merchant configuration fallback for display/logging only.
- * The backend `/payments/upi/initiate` and `/payments/upi/config` endpoints remain the
- * authoritative source of payment amounts, transaction references, and NPCI URIs.
- */
-export const UPI_MERCHANT_CONFIG = {
-  payeeName: (process.env.EXPO_PUBLIC_UPI_NAME ?? "SMART GROUP PG S").trim(),
-  payeeVpa: (process.env.EXPO_PUBLIC_UPI_VPA ?? "vyapar.178604511536@hdfcbank").trim(),
-  currency: "INR" as const,
-} as const;
+// There is no UPI ID in the app: the payee (UPI ID and name) and the upi:// link always come from the server's
+// /payments/upi/initiate reply, so rent can only ever be sent to the account the server is configured with.
 
 export type UpiAppOptionInfo = {
   id: "google_pay" | "phonepe" | "navi" | "paytm" | "bhim";

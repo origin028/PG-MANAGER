@@ -21,6 +21,11 @@ PROD_ENV = {
     "SMTP_PASSWORD": "pw",
     "SMTP_FROM_EMAIL": "a@example.com",
     "ADMIN_REGISTRATION_SUPER_KEY": "KEY-123",
+    "UPI_PAYEE_VPA": "business@okbank",
+    "UPI_PAYEE_NAME": "Business PG",
+    "UPI_MERCHANT_VPA": "",
+    "UPI_MERCHANT_NAME": "",
+    "RENT_BILLING_START_MONTH": "",
 }
 
 
@@ -108,11 +113,21 @@ def test_production_config_valid(monkeypatch):
         {"ADMIN_REGISTRATION_SUPER_KEY": ""},
         {"SMTP_PASSWORD": ""},
         {"MEAL_DEMO_OPEN": "true"},
+        {"UPI_PAYEE_VPA": ""},
+        {"UPI_PAYEE_VPA": "not-an-upi-id"},
+        {"UPI_PAYEE_NAME": ""},
+        {"DATA_BACKEND": "firestore"},  # without RENT_BILLING_START_MONTH
+        {"DATA_BACKEND": "firestore", "RENT_BILLING_START_MONTH": "Dec 2026"},
     ],
 )
 def test_production_refuses_insecure_config(monkeypatch, override):
     with pytest.raises(Exception, match="insecure production configuration|validation error"):
         prod(monkeypatch, **override)
+
+
+def test_firestore_production_needs_the_first_billing_month(monkeypatch):
+    s = prod(monkeypatch, DATA_BACKEND="firestore", RENT_BILLING_START_MONTH="2026-12")
+    assert s.RENT_BILLING_START_MONTH == "2026-12"
 
 
 def test_unset_environment_defaults_to_production(monkeypatch):

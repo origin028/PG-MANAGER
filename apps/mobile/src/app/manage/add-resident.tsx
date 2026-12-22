@@ -8,7 +8,7 @@ import { toast } from "@/components/motion";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { localToday } from "@/lib/dates";
-import { useProperties } from "@/lib/owner";
+import { depositRefund, useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -17,9 +17,14 @@ import { useData } from "@/lib/use-data";
  * The resident gets an email, sets a password and fills in everything else (details + KYC) themselves.
  * Bed and rent can be set now or later.
  */
+function refundHint(deposit: number, percent?: number): string | undefined {
+  const back = deposit > 0 ? depositRefund(deposit, percent) : null;
+  return back == null ? undefined : `${rupees(back)} comes back when they leave (${percent}%).`;
+}
+
 export default function AddResident() {
   const { props, current, setCurrent, loading } = useProperties();
-  const company = useData<{ kyc_deadline_days?: number }>("/settings/company");
+  const company = useData<{ kyc_deadline_days?: number; deposit_refund_percent?: number }>("/settings/company");
   const days = company.data?.kyc_deadline_days ?? 7;
   const [f, setF] = useState({ full_name: "", phone: "", email: "", monthly_rent: "", security_deposit: "" });
   const [withBed, setWithBed] = useState(false);
@@ -93,7 +98,7 @@ export default function AddResident() {
           <>
             <BedPicker propertyId={current} value={bed?.id ?? ""} onChange={(b) => { setBed(b); if (b.monthly_rent) setF((p) => ({ ...p, monthly_rent: String(b.monthly_rent) })); }} />
             <Field label="Monthly rent (₹)" value={f.monthly_rent} onChangeText={(t) => set("monthly_rent")(digits(t))} keyboardType="number-pad" />
-            <Field label="Deposit received (₹)" value={f.security_deposit} onChangeText={(t) => set("security_deposit")(digits(t))} keyboardType="number-pad" hint={Number(f.security_deposit) > 0 ? `${rupees(Number(f.security_deposit) / 2)} comes back when they leave.` : undefined} />
+            <Field label="Deposit received (₹)" value={f.security_deposit} onChangeText={(t) => set("security_deposit")(digits(t))} keyboardType="number-pad" hint={refundHint(Number(f.security_deposit), company.data?.deposit_refund_percent)} />
           </>
         ) : null}
       </Card>

@@ -1297,8 +1297,9 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
 
 def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = False, actor: Optional[dict] = None) -> dict:
     """Moves a resident out: settles the deposit in the ledger, frees the bed, closes the login and
-    releases its phone/email so the person can be registered again. Half the deposit is refundable;
-    unpaid bills and `damage` come out of that half first, and whatever it does not cover stays as one bill."""
+    releases its phone/email so the person can be registered again. DEPOSIT_REFUND_PERCENT of the deposit is
+    refundable; unpaid bills and `damage` come out of that share first, and whatever it does not cover stays as
+    one bill. The final figures are kept as the resident's settlement record (settlements/{resident_id})."""
     from app.firestore_db.ops import plan_checkout_bills
 
     def run(txn):
@@ -1308,9 +1309,8 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
         if r.get("status") not in LIVE_STATUSES:
             raise BadRequestError("Only a current resident can be checked out.")
         dues, close_bills = plan_checkout_bills(txn, r)
-        held, owed = _paise(r.get("security_deposit")), _paise(dues) + _paise(damage)
-        refundable = held // 2
-        covered = min(refundable, owed)
+        st = settlement_figures(held=_paise(r.get("security_deposit")), dues=_paise(dues), damage=_paise(damage))
+        held, owed, refundable, covered = st["held"], st["owed"], st["refundable"], st["covered"]
         if owed > covered and not force:
             raise ConflictError(
                 f"Resident has an outstanding balance of Rs {(owed - covered) / 100:,.2f} exceeding the refundable "
@@ -1333,18 +1333,55 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
         out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered) / 100, "still_owed": (owed - covered) / 100,
                "check_out_date": today, "bed_id": r.get("bed_id"), "bed_number": r.get("bed_number"),
                "bed_released": bool(r.get("bed_id"))}
-        _apply(txn, ops + deposit_ops + close_bills(out["still_owed"]) + [("update", ref, {
-            **fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
-            "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
-            "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()})])
+        settlement = {
+            "resident_id": resident_id, "company_id": r["company_id"], "property_id": r.get("property_id"),
+            "resident_name": r.get("full_name"), "room_number": r.get("room_number"), "bed_number": r.get("bed_number"),
+            "check_out_date": today, "deposit_held": held / 100, "refund_percent": settings.DEPOSIT_REFUND_PERCENT,
+            "kept_by_policy": (held - refundable) / 100, "unpaid_dues": _paise(dues) / 100, "damage_charges": _paise(damage) / 100,
+            "deducted_from_deposit": covered / 100, "refund": out["refund"], "balance_owed": out["still_owed"],
+            "forced": owed > covered, "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
+            "created_at": now_iso(),
+        }
+        _apply(txn, ops + deposit_ops + close_bills(out["still_owed"]) + [
+            ("set", db().collection("settlements").document(_doc_key(resident_id)), settlement),
+            ("update", ref, {
+                **fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
+                "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
+                "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()})])
         write_audit("RESIDENT_CHECKOUT", company_id=r["company_id"], resource_id=resident_id, actor=actor, details=out, txn=txn)
         return out
 
     return run_txn(run)
 
 
+def settlement_figures(*, held: int, dues: int, damage: int) -> dict:
+    """Move-out arithmetic in whole paise: DEPOSIT_REFUND_PERCENT of the deposit is refundable, and dues and
+    damage come out of that share first. Pure, so summaries and checks can reuse it."""
+    refundable = held * settings.DEPOSIT_REFUND_PERCENT // 100
+    owed = dues + damage
+    covered = min(refundable, owed)
+    return {"held": held, "owed": owed, "refundable": refundable, "covered": covered,
+            "refund": refundable - covered, "still_owed": owed - covered}
+
+
+def refund_if_leaving(held: float) -> float:
+    """What a resident with this deposit gets back if they leave owing nothing."""
+    return settlement_figures(held=_paise(held), dues=0, damage=0)["refund"] / 100
+
+
+def get_settlement(resident_id: str) -> Optional[dict]:
+    snap = db().collection("settlements").document(_doc_key(resident_id)).get()
+    return snap.to_dict() if snap.exists else None
+
+
+# A resident's place in the home. None here means "no longer there", so update_resident writes it as empty.
+CLEARABLE_RESIDENT_FIELDS = ("bed_id", "room_id", "bed_number", "room_number")
+
+
 def update_resident(resident_id: str, patch: dict) -> dict:
-    patch = {k: v for k, v in patch.items() if v is not None}
+    """Writes the given fields. A None value is skipped (callers pass optional form fields), except for the
+    bed and room fields, where None clears them."""
+    patch = {k: v for k, v in patch.items() if v is not None or k in CLEARABLE_RESIDENT_FIELDS}
     patch["updated_at"] = now_iso()
     ref = db().collection("residents").document(resident_id)
     run_transaction(lambda txn: txn.update(ref, patch))  # waits its turn when someone is editing the same person

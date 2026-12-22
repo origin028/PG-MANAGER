@@ -27,8 +27,8 @@ class TestDirectUpi8000BillWorkflow:
         assert cfg_res.status_code == 200, cfg_res.text
         cfg = cfg_res.json()["data"]
 
-        assert cfg["payee_vpa"] == "vyapar.178604511536@hdfcbank"
-        assert cfg["payee_name"] == "SMART GROUP PG S"
+        assert cfg["payee_vpa"] == "testpg@okbank"
+        assert cfg["payee_name"] == "Test PG"
         assert cfg["currency"] == "INR"
         assert cfg["merchant_code"] is None
 
@@ -107,16 +107,16 @@ class TestDirectUpi8000BillWorkflow:
 
         assert init_data["amount"] == 8000.00
         assert init_data["currency"] == "INR"
-        assert init_data["payee_vpa"] == "vyapar.178604511536@hdfcbank"
-        assert init_data["payee_name"] == "SMART GROUP PG S"
+        assert init_data["payee_vpa"] == "testpg@okbank"
+        assert init_data["payee_name"] == "Test PG"
         assert init_data["merchant_code"] is None
         assert init_data["apps"]["google_pay"]["package_name"] == "com.google.android.apps.nbu.paisa.user"
         assert init_data["apps"]["phonepe"]["package_name"] == "com.phonepe.app"
         assert init_data["apps"]["navi"]["package_name"] == "com.naviapp"
 
         parsed_uri = parse_qs(urlparse(init_data["upi_uri"]).query)
-        assert parsed_uri["pa"] == ["vyapar.178604511536@hdfcbank"]
-        assert parsed_uri["pn"] == ["SMART GROUP PG S"]
+        assert parsed_uri["pa"] == ["testpg@okbank"]
+        assert parsed_uri["pn"] == ["Test PG"]
         assert parsed_uri["am"] == ["8000.00"]
         assert parsed_uri["cu"] == ["INR"]
         assert parsed_uri["tr"] == [txn_ref]

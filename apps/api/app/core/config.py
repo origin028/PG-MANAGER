@@ -12,6 +12,7 @@ Design rules
 import base64
 import hashlib
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import List, Optional, Union
@@ -100,10 +101,12 @@ class Settings(BaseSettings):
     WHATSAPP_PAYMENT_TEMPLATE: str = ""
     WHATSAPP_RECEIPT_TEMPLATE: str = ""
 
-    UPI_PAYEE_VPA: str = "vyapar.178604511536@hdfcbank"
-    UPI_PAYEE_NAME: str = "SMART GROUP PG S"
-    UPI_MERCHANT_VPA: Optional[str] = "vyapar.178604511536@hdfcbank"
-    UPI_MERCHANT_NAME: Optional[str] = "SMART GROUP PG S"
+    # The one UPI account residents pay rent to. No built-in default: production refuses to start without it,
+    # and the app shows whatever the server sends, so money can never go to an ID left in the code.
+    UPI_PAYEE_VPA: str = ""
+    UPI_PAYEE_NAME: str = ""
+    UPI_MERCHANT_VPA: Optional[str] = None
+    UPI_MERCHANT_NAME: Optional[str] = None
     UPI_MERCHANT_CODE: Optional[str] = None
     UPI_BANK_NAME: Optional[str] = None
     UPI_BANK_TERMINAL_ID: Optional[str] = None
@@ -165,7 +168,11 @@ class Settings(BaseSettings):
     LOGIN_MAX_ATTEMPTS_PER_ACCOUNT: int = 30
 
     # ---- Business rules ----------------------------------------------------
-    DEPOSIT_REFUND_PERCENT: int = 50
+    DEPOSIT_REFUND_PERCENT: int = 50  # share of the held deposit returned at move-out, before dues and damage
+    # DATA_BACKEND=firestore: the first month ("YYYY-MM") whose unpaid rent is kept as owed. Empty: every month
+    # since each resident's check-in. Production must set it, so a deploy never invents arrears for months that
+    # were settled outside the app. Months before it are treated as settled.
+    RENT_BILLING_START_MONTH: str = ""
     ATTENDANCE_DEVICE_KEY: str = ""  # shared secret the fingerprint bridge sends as X-Device-Key
     # Company or property ids (comma separated) the shared key above may write for. Empty: it only works while
     # the deployment has exactly one company. Per-property keys (POST /attendance/device-keys) replace it.
@@ -197,7 +204,29 @@ class Settings(BaseSettings):
     def trusted_proxies(self) -> List[str]:
         return [p.strip() for p in self.TRUSTED_PROXY_IPS.split(",") if p.strip()]
 
+    @property
+    def upi_payee(self) -> tuple[str, str]:
+        """(UPI ID, payee name) residents pay to; ("", "") when not set up."""
+        vpa = (self.UPI_MERCHANT_VPA or self.UPI_PAYEE_VPA or "").strip()
+        name = (self.UPI_MERCHANT_NAME or self.UPI_PAYEE_NAME or "").strip()
+        return vpa, name
+
     # ---- Validators --------------------------------------------------------
+    @field_validator("RENT_BILLING_START_MONTH", mode="before")
+    @classmethod
+    def check_billing_start(cls, v):
+        v = (v or "").strip()
+        if v and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", v):
+            raise ValueError("RENT_BILLING_START_MONTH must look like 2026-12 (or be empty)")
+        return v
+
+    @field_validator("DEPOSIT_REFUND_PERCENT")
+    @classmethod
+    def check_refund_percent(cls, v: int) -> int:
+        if not 0 <= v <= 100:
+            raise ValueError("DEPOSIT_REFUND_PERCENT must be between 0 and 100")
+        return v
+
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
     def assemble_database_url(cls, v: str) -> str:
@@ -277,6 +306,13 @@ class Settings(BaseSettings):
             problems.append("EMAIL_PROVIDER must be SMTP, RESEND, MAILJET, or BREVO in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
         if self.MEAL_DEMO_OPEN:
             problems.append("MEAL_DEMO_OPEN must be false in production")
+        vpa, name = self.upi_payee
+        if not re.fullmatch(r"[\w.\-]{2,256}@[A-Za-z][\w.\-]{1,64}", vpa):
+            problems.append("UPI_PAYEE_VPA must be set to the business's UPI ID (e.g. name@bank)")
+        if not name:
+            problems.append("UPI_PAYEE_NAME must be set to the name residents see when paying")
+        if self.DATA_BACKEND.strip().lower() == "firestore" and not self.RENT_BILLING_START_MONTH:
+            problems.append("RENT_BILLING_START_MONTH must be set (YYYY-MM): the first month whose unpaid rent is owed")
         if not (self.ADMIN_REGISTRATION_SUPER_KEY or self.ADMIN_REGISTRATION_SUPER_KEY_HASH):
             problems.append("ADMIN_REGISTRATION_SUPER_KEY or its hash must be set")
         configured_hashes = {

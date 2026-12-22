@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.config import settings
 from app.core.exceptions import BadRequestError
 from app.firestore_db import repo
 from app.firestore_db.auth_deps import FSUser, require_company_wide, require_fs_roles
@@ -32,6 +33,8 @@ def _company_out(c: dict) -> dict:
         "id": c["id"], "name": c.get("name"), "code": c.get("code"), "email": c.get("email"),
         "phone": c.get("phone"), "address": c.get("address"), "tax_id": c.get("tax_id"),
         "is_active": c.get("is_active", True), "kyc_deadline_days": c.get("kyc_deadline_days", 7),
+        # Read-only here (a server setting): the add-resident and approve screens show the refund from it.
+        "deposit_refund_percent": settings.DEPOSIT_REFUND_PERCENT,
     }
 
 
