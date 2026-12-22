@@ -12,20 +12,20 @@
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_URL": "https://origin-living-app.vercel.app" }
     },
     "production": {
       "android": { "buildType": "app-bundle" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_URL": "https://origin-living-app.vercel.app" }
     },
     "admin-preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_VARIANT": "admin" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_URL": "https://origin-living-app.vercel.app", "EXPO_PUBLIC_APP_VARIANT": "admin" }
     },
     "admin-production": {
       "android": { "buildType": "app-bundle" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_VARIANT": "admin" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://pg-api-oenp.onrender.com", "EXPO_PUBLIC_APP_URL": "https://origin-living-app.vercel.app", "EXPO_PUBLIC_APP_VARIANT": "admin" }
     }
   }
 }

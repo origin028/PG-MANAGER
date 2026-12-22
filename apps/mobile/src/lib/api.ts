@@ -51,8 +51,12 @@ async function refresh(): Promise<boolean> {
   }).catch(() => null);
   // No signal or a struggling server is not an expired session: keep the tokens (and the user's data).
   if (!res) throw new ApiError(0, "NETWORK", "Can't reach the server. Check your internet connection.");
-  if (res.status >= 500 || res.status === 429 || res.status === 408) throw new ApiError(res.status, "SERVER_BUSY", "The server is busy. Please try again in a moment.");
-  const d = res.ok ? (await res.json()).data : null;
+  // Only the server saying "no" (401/403) ends the session; anything else (busy, a proxy error page,
+  // an odd 4xx while it's waking up) keeps the tokens and lets the user tap Retry.
+  const rejected = res.status === 401 || res.status === 403;
+  if (!res.ok && !rejected) throw new ApiError(res.status, "SERVER_BUSY", "The server is busy. Please try again in a moment.");
+  const d = res.ok ? ((await res.json().catch(() => null))?.data ?? null) : null;
+  if (res.ok && !d) throw new ApiError(res.status, "SERVER_BUSY", "The server is busy. Please try again in a moment.");
   // Signed out (or signed in as someone else) while this was in flight: leave that session alone.
   if ((await store.get())?.refresh !== t.refresh) return false;
   if (!d) {
