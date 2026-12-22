@@ -63,7 +63,7 @@ def _apply(txn, ops: list[tuple]) -> None:
 def write_audit(action: str, *, company_id: Optional[str], resource_id: str, actor: Optional[dict] = None,
                 details: Optional[dict] = None, txn=None) -> None:
     """Append-only trail of who changed access, credentials or money."""
-    ref = db().collection("audit_logs").document(new_id())
+    ref = db().collection("audit_logs").document(newest_first_id())  # newest first: GET /audit-logs reads one page
     doc = {"action": action, "company_id": company_id, "resource_id": resource_id,
            "actor_id": (actor or {}).get("id"), "actor_name": (actor or {}).get("name"),
            "details": details or {}, "created_at": now_iso()}
@@ -542,10 +542,28 @@ def clear_password_otp(email: str) -> None:
 MAX_KYC_DOC_BYTES = 740_000
 
 
-def _kyc_doc(resident_id: str, doc_type: str, content_type: str, data: bytes) -> dict:
+def seal_photo(data: bytes) -> bytes:
+    """An ID photo encrypted with ENCRYPTION_KEY (Fernet), kept as raw bytes rather than Fernet's base64
+    text so a 740 KB photo stays about 740 KB and its document under Firestore's 1 MiB limit."""
     import base64
+
+    from app.core.crypto import encrypt_bytes
+    return base64.urlsafe_b64decode(encrypt_bytes(data))
+
+
+def open_photo(doc: dict) -> bytes:
+    """The photo bytes of a stored ID photo; older records hold them unencrypted as data_b64."""
+    import base64
+
+    from app.core.crypto import decrypt_bytes
+    if doc.get("data_enc") is not None:
+        return decrypt_bytes(base64.urlsafe_b64encode(bytes(doc["data_enc"])))
+    return base64.b64decode(doc["data_b64"])
+
+
+def _kyc_doc(resident_id: str, doc_type: str, content_type: str, data: bytes) -> dict:
     return {"resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
-            "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso()}
+            "data_enc": seal_photo(data), "uploaded_at": now_iso()}
 
 
 def id_proof_type(photos: Optional[dict]) -> Optional[str]:
@@ -1419,12 +1437,12 @@ def residents_for_report(property_id: str, statuses: Optional[tuple] = None) -> 
 OPEN_COMPLAINTS = ("OPEN", "PENDING", "ASSIGNED", "IN_PROGRESS")
 
 
-def homes_overview(company_id: str) -> dict:
+def homes_overview(company_id: str, only: Optional[set] = None) -> dict:
     """The owner's home screen: opened often, so it reads only this month's settled payments and what is
-    open right now, not whole collections. Each of those reads is complete."""
+    open right now, not whole collections. Each of those reads is complete. `only`: just these homes."""
     from app.firestore_db.ops import amount_due, property_invoices
 
-    props = list_properties(company_id)
+    props = [p for p in list_properties(company_id) if only is None or p["id"] in only]
     open_by_property: dict[str, int] = {}
     for st in OPEN_COMPLAINTS:
         for c in stream_all(db().collection("complaints").where("company_id", "==", company_id).where("status", "==", st)):

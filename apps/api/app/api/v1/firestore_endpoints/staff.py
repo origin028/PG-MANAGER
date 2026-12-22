@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, only_my_homes, own_property, owns_record, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -15,9 +15,10 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 
 def _check_property(property_id: Optional[str], current_user: FSUser) -> None:
-    prop = repo.get_property(property_id) if property_id else None
-    if property_id and (not prop or prop.get("company_id") != current_user.company_id):
-        raise NotFoundError("Property not found.")
+    if property_id:
+        own_property(property_id, current_user)
+    else:  # staff for every home
+        require_company_wide(current_user)
 
 
 class _StaffFields(BaseModel):
@@ -56,14 +57,14 @@ def _named(s: dict) -> dict:
 
 def _own_staff(staff_id: str, current_user: FSUser) -> dict:
     s = repo.get_staff(staff_id)
-    if not s or s.get("company_id") != current_user.company_id:
+    if not owns_record(s, current_user):
         raise NotFoundError("Staff member not found.")
     return s
 
 
 @router.get("", status_code=status.HTTP_200_OK)
 def list_staff(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    items = repo.list_staff(current_user.company_id)
+    items = only_my_homes(repo.list_staff(current_user.company_id), current_user)
     return APIResponse(success=True, message=f"{len(items)} staff.", data=items)
 
 

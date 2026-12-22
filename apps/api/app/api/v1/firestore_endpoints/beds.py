@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, may_manage, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -19,7 +19,7 @@ def _bed_out(b: dict) -> dict:
 def list_beds(property_id: str = Query(...), bed_status: str = Query("AVAILABLE", alias="status"),
               current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Property not found.")
     beds = repo.list_available_beds(property_id) if bed_status == "AVAILABLE" else repo.list_beds_by_property(property_id)
     return APIResponse(success=True, message=f"{len(beds)} beds.", data=[_bed_out(b) for b in beds])
@@ -31,7 +31,7 @@ def list_beds_for_room(room_id: str, current_user: FSUser = Depends(require_fs_r
     if not room:
         raise NotFoundError("Room not found.")
     prop = repo.get_property(room["property_id"])
-    if not prop or prop.get("company_id") != current_user.company_id:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Room not found.")
     beds = repo.list_beds_by_room(room_id)
     return APIResponse(success=True, message=f"{len(beds)} beds.", data=[_bed_out(b) for b in beds])
@@ -43,7 +43,7 @@ def delete_bed(bed_id: str, current_user: FSUser = Depends(require_fs_roles(*OWN
     if not bed:
         raise NotFoundError("Bed not found.")
     prop = repo.get_property(bed["property_id"])
-    if not prop or prop.get("company_id") != current_user.company_id:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Bed not found.")
     repo.delete_bed(bed_id)
     return APIResponse(success=True, message="Bed removed.", data={})

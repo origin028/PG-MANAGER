@@ -13,7 +13,7 @@ from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
 from app.firestore_db import meals, ops, repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, only_my_homes, own_property, owns_record, require_company_wide, require_fs_roles
 from app.firestore_db.fsutil import now_local, to_local
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
@@ -28,10 +28,7 @@ receipts_router = APIRouter()
 
 
 def _own_property(property_id: str, current_user: FSUser) -> dict:
-    prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
-        raise NotFoundError("Property not found.")
-    return prop
+    return own_property(property_id, current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +67,9 @@ def create_invoice(payload: BillCreate, current_user: FSUser = Depends(require_f
     bill = ops.create_charge(company_id=current_user.company_id, resident=resident, invoice_type=kind,
                              amount=payload.amount, due_date=payload.due_date.isoformat(), billing_month=month,
                              notes=(payload.notes or "").strip() or None, repeat_key=payload.idempotency_key, once=True)
+    repo.write_audit("BILL_CREATED", company_id=current_user.company_id, resource_id=bill.get("id") or resident["id"],
+                     actor={"id": current_user.id, "name": current_user.full_name},
+                     details={"resident_id": resident["id"], "type": kind, "amount": payload.amount, "billing_month": month})
     return APIResponse(success=True, message="Bill created.", data=bill)
 
 
@@ -81,6 +81,8 @@ def finance(month: Optional[str] = Query(None, pattern=MONTH_PATTERN), property_
             months: int = Query(6, ge=3, le=12), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     if property_id:
         _own_property(property_id, current_user)
+    else:  # the whole company's money
+        require_company_wide(current_user)
     data = ops.finance_report(current_user.company_id, property_id, month or ops.this_month(), months)
     return APIResponse(success=True, message="Monthly finance.", data=data)
 
@@ -174,7 +176,7 @@ class LeadConvertIn(BaseModel):
 
 def _own_lead(lead_id: str, current_user: FSUser) -> dict:
     lead = ops.get_lead(lead_id)
-    if not lead or lead.get("company_id") != current_user.company_id:
+    if not owns_record(lead, current_user):
         raise NotFoundError("Lead not found.")
     return lead
 
@@ -183,7 +185,9 @@ def _own_lead(lead_id: str, current_user: FSUser) -> dict:
 def list_leads(property_id: Optional[str] = Query(None), limit: int = Query(200, ge=1, le=500),
                after: Optional[str] = Query(None, pattern=ID_PATTERN), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Newest first. For older ones, pass the last id received as `after`."""
-    items = ops.list_leads(current_user.company_id, property_id, limit, after)
+    if property_id:
+        _own_property(property_id, current_user)
+    items = only_my_homes(ops.list_leads(current_user.company_id, property_id, limit, after), current_user)
     return APIResponse(success=True, message=f"{len(items)} leads.", data=items)
 
 
@@ -296,7 +300,7 @@ def receipt_pdf(receipt_id: str, current_user: FSUser = Depends(get_current_fs_u
     from app.services.pdf_service import build_receipt_pdf
 
     p = repo.get_payment(receipt_id)
-    if not p or p.get("status") != "SUCCESS" or p.get("company_id") != current_user.company_id:
+    if not p or p.get("status") != "SUCCESS" or not owns_record(p, current_user):
         raise NotFoundError("Receipt not found.")
     if current_user.role_name == "RESIDENT":
         me = repo.get_resident_by_user_id(current_user.id)
@@ -333,7 +337,8 @@ def _csv(rows: list[list], filename: str) -> Response:
 
 
 def export_payments(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    props = [_own_property(property_id, current_user)] if property_id else repo.list_properties(current_user.company_id)
+    props = [_own_property(property_id, current_user)] if property_id \
+        else only_my_homes(repo.list_properties(current_user.company_id), current_user, "id")
     rows = [["Payment Number", "Property", "Resident Name", "Room", "Amount (INR)", "Payment Mode", "Status",
              "Month", "Paid Date", "Receipt Number", "Reference"]]
     for prop in props:

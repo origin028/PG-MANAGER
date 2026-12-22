@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import ops, repo
-from app.firestore_db.auth_deps import FSUser, require_active_resident, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_active_resident, require_fs_roles
 from app.schemas.common import APIResponse, PaginatedData
 
 router = APIRouter()
@@ -62,16 +62,20 @@ def _out(p: dict) -> dict:
     }
 
 
+def _audit(action: str, p: dict, current_user: FSUser, **details) -> None:
+    repo.write_audit(action, company_id=current_user.company_id, resource_id=p["id"],
+                     actor={"id": current_user.id, "name": current_user.full_name},
+                     details={"resident_id": p.get("resident_id"), "amount": p.get("amount"), "method": p.get("method"),
+                              "billing_month": p.get("billing_month"), **details})
+
+
 def _own_property(property_id: str, current_user: FSUser) -> dict:
-    prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
-        raise NotFoundError("Property not found.")
-    return prop
+    return own_property(property_id, current_user)
 
 
 def _own_payment(payment_id: str, current_user: FSUser) -> dict:
     p = repo.get_payment(payment_id)
-    if not p or p.get("company_id") != current_user.company_id:
+    if not owns_record(p, current_user):
         raise NotFoundError("Payment not found.")
     return p
 
@@ -106,13 +110,14 @@ def get_payment_status(payment_id: str, current_user: FSUser = Depends(require_f
 @router.post("/manual", status_code=status.HTTP_201_CREATED)
 def record_manual_payment(payload: ManualPaymentRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     resident = repo.get_resident(payload.resident_id)
-    if not resident or resident.get("company_id") != current_user.company_id:
+    if not owns_record(resident, current_user):
         raise NotFoundError("Resident not found.")
     bill = ops.resolve_bill(f"{resident['id']}:{ops.this_month()}")
     if not bill:
         raise BadRequestError("No rent is due from this resident.")
     p, _ = ops.collect_on_bill(bill, resident, amount=payload.amount, method="MANUAL", bank_reference=None,
                                notes=payload.notes, key=payload.idempotency_key)
+    _audit("PAYMENT_RECORDED", p, current_user)
     return APIResponse(success=True, message="Payment recorded as paid.", data=_out(p))
 
 
@@ -262,8 +267,10 @@ def reconcile_upi_payment(payment_id: str, payload: ReconcileRequest, current_us
         p, newly_settled = ops.settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
         if not newly_settled:
             raise BadRequestError("This payment is already confirmed.")
+        _audit("PAYMENT_CONFIRMED", p, current_user)
         return APIResponse(success=True, message="Payment marked as paid.", data=_out(p))
     p = ops.reject_payment(payment_id, payload.notes)
+    _audit("PAYMENT_REJECTED", p, current_user)
     return APIResponse(success=True, message="Payment rejected.", data=_out(p))
 
 
@@ -284,6 +291,8 @@ def admin_settle_upi_payment(payment_id: str, payload: SettleRequest, current_us
     if not payload.bank_reference.strip():
         raise BadRequestError("Enter the bank reference (UTR) to confirm.")
     p, newly_settled = ops.settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
+    if newly_settled:
+        _audit("PAYMENT_CONFIRMED", p, current_user)
     return APIResponse(success=True, message="Payment marked as paid." if newly_settled else "This payment was already confirmed.", data=_out(p))
 
 
@@ -311,6 +320,7 @@ def collect_payment(payload: CollectRequest, current_user: FSUser = Depends(requ
         bill, resident, amount=payload.collect_amount, method=(payload.payment_mode or "CASH").upper(),
         bank_reference=(payload.transaction_reference or "").strip() or None, key=payload.idempotency_key,
     )
+    _audit("PAYMENT_RECORDED", p, current_user, bill_id=payload.invoice_id)
     return APIResponse(success=True, message="Payment recorded.", data={
         "payment_id": p["id"], "receipt_id": p["id"], "receipt_number": f"RCPT-{p['id'][:8].upper()}",
         "remaining_balance": still_due,

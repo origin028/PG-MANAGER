@@ -1,11 +1,10 @@
 """ID photos: reading them from a form, and holding them for a sign-up whose email isn't verified yet."""
 import asyncio
-import base64
 from datetime import date, datetime, timedelta, timezone
 
 from app.core.exceptions import BadRequestError
 from app.core.logging import logger
-from app.firestore_db.repo import MAX_KYC_DOC_BYTES, db, new_id, now_iso
+from app.firestore_db.repo import MAX_KYC_DOC_BYTES, db, new_id, now_iso, open_photo, seal_photo
 
 # The five documents the KYC form asks for; stored under these names, so a resident has at most five.
 DOC_TYPES = ("aadhaar_front", "aadhaar_back", "pan_card", "passport", "resident_selfie")
@@ -53,7 +52,7 @@ def hold_photos(photos: Photos) -> str:
     for doc_type, (content_type, data) in photos.items():
         db().collection(PENDING).document(f"{key}_{doc_type}").set({
             "key": key, "doc_type": doc_type, "content_type": content_type,
-            "data_b64": base64.b64encode(data).decode("ascii"), "created_at": now_iso()})
+            "data_enc": seal_photo(data), "created_at": now_iso()})
     return key
 
 
@@ -62,7 +61,7 @@ def take_photos(key: str) -> Photos:
     photos: Photos = {}
     for snap in list(db().collection(PENDING).where("key", "==", key).stream()):
         d = snap.to_dict()
-        photos[d["doc_type"]] = (d["content_type"], base64.b64decode(d["data_b64"]))
+        photos[d["doc_type"]] = (d["content_type"], open_photo(d))
         snap.reference.delete()
     return photos
 

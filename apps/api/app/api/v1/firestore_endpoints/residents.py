@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
 from app.firestore_db import ops, repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_fs_roles
 from app.firestore_db.notifications import send_resident_welcome_email, send_signup_rejected_email
 from app.schemas.common import APIResponse, PaginatedData
 from app.schemas.resident import AdminResidentOnboardRequest, ResidentDetailRead, ResidentSummary
@@ -95,16 +95,13 @@ def _own_property(property_id: str, current_user: FSUser) -> dict:
     handler below that takes a property_id or resident_id must go through this (or
     _own_resident) before touching repo data; none of the repo.* lookups filter by company
     themselves."""
-    prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
-        raise NotFoundError("Property not found.")
-    return prop
+    return own_property(property_id, current_user)
 
 
 def _own_resident(resident_id: str, current_user: FSUser) -> dict:
     """Loads a resident and enforces the same tenant boundary, by company_id on the resident doc."""
     doc = repo.get_resident(resident_id)
-    if not doc or doc.get("company_id") != current_user.company_id:
+    if not owns_record(doc, current_user):
         raise NotFoundError("Resident not found.")
     return doc
 
@@ -126,6 +123,8 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
             "room_id": str(payload.room_id) if payload.room_id else None, "bed_id": str(payload.bed_id) if payload.bed_id else None,
         },
     )
+    repo.write_audit("RESIDENT_ONBOARDED", company_id=current_user.company_id, resource_id=doc["id"], actor=_actor(current_user),
+                     details={"property_id": doc.get("property_id"), "bed_id": doc.get("bed_id")})
     doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident onboarded.", data=_detail(doc))
 
@@ -175,7 +174,11 @@ def update_resident_details(resident_id: str, payload: ResidentPatchRequest, cur
     before = _own_resident(resident_id, current_user)
     if payload.monthly_rent is not None:
         ops.carry_unpaid_rent(before["property_id"])  # months that have ended keep the rent they had
-    doc = repo.edit_resident(resident_id, payload.model_dump(exclude_none=True), actor=_actor(current_user))
+    changes = payload.model_dump(exclude_none=True)
+    doc = repo.edit_resident(resident_id, changes, actor=_actor(current_user))
+    # Which fields changed, never their values: they include ID numbers.
+    repo.write_audit("RESIDENT_EDITED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user),
+                     details={"fields": sorted(changes)})
     return APIResponse(success=True, message="Resident updated.", data=_detail(doc))
 
 
@@ -189,6 +192,8 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
         monthly_rent=_rent(payload.monthly_rent, str(payload.bed_id) if payload.bed_id else None),
         rent_due_day=int(payload.rent_due_day or 5), check_in_date=payload.check_in_date.isoformat() if payload.check_in_date else None,
     )
+    repo.write_audit("SIGNUP_APPROVED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user),
+                     details={"bed_id": doc.get("bed_id"), "monthly_rent": doc.get("monthly_rent")})
     doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident approved.", data=_detail(doc))
 
@@ -229,13 +234,12 @@ def record_deposit(resident_id: str, payload: DepositRequest, current_user: FSUs
 def get_resident_kyc_document(resident_id: str, doc_type: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """Matches apps/mobile's kyc-doc.tsx, which fetches this with the owner's bearer token and
     expects the raw image bytes back (not a JSON envelope)."""
-    import base64
     _own_resident(resident_id, current_user)
     normalized = doc_type.strip().lower().replace("-", "_").removesuffix("_file")
     doc = repo.get_kyc_document(resident_id, normalized)
     if not doc:
         raise NotFoundError(f"KYC document '{doc_type}' is not on record for this resident.")
-    content = base64.b64decode(doc["data_b64"])
+    content = repo.open_photo(doc)
     # Older uploads were stored with whatever type the sender claimed, so go by the bytes themselves.
     kind = sniff_mime(content)
     safe = kind in ("image/jpeg", "image/png", "application/pdf")
@@ -291,6 +295,7 @@ def verify_resident_kyc(resident_id: str, payload: KycActionRequest = KycActionR
     if payload.notes:
         patch["kyc_notes"] = payload.notes.strip()
     doc = repo.update_resident(resident_id, patch)
+    repo.write_audit("KYC_VERIFIED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user))
     return APIResponse(success=True, message="KYC verified.", data=_detail(doc))
 
 
@@ -302,6 +307,7 @@ def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_use
         "kyc_notes": (payload.notes or "").strip() or "KYC rejected by administrator.",
         "verified_at": DELETE_FIELD,
     })
+    repo.write_audit("KYC_REJECTED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user))
     return APIResponse(success=True, message="KYC rejected.", data=_detail(doc))
 
 

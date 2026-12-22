@@ -9,7 +9,7 @@ import jwt
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.exceptions import AuthenticationError, PermissionDeniedError, PortalOffError
+from app.core.exceptions import AuthenticationError, NotFoundError, PermissionDeniedError, PortalOffError
 from app.core.security import decode_token
 from app.firestore_db import repo
 
@@ -104,3 +104,47 @@ def require_active_resident(current_user: FSUser = Depends(get_current_fs_user))
     if not current_user.resident:
         raise PermissionDeniedError("Only resident accounts can access this resource.")
     return current_user
+
+
+# Which homes someone may manage, as in the Postgres path (app.dependencies.accessible_property_ids):
+# the owner (SUPER_ADMIN) every home of the company; a manager or staff member only the homes in their
+# property_ids, or every home when none are assigned (self-registered owners rely on this); a resident theirs.
+def homes_of(user: FSUser) -> Optional[set]:
+    """None means every home of the user's company."""
+    if user.role_name == "RESIDENT":  # where they live now, which their login's property_ids may not follow
+        resident = getattr(user, "resident", None)
+        return {resident["property_id"]} if resident and resident.get("property_id") else set(user.property_ids)
+    if user.role_name == "SUPER_ADMIN" or not user.property_ids:
+        return None
+    return set(user.property_ids)
+
+
+def may_manage(user: FSUser, property_id: Optional[str]) -> bool:
+    """Whether `user` may reach a record of this home. A record without a home needs company-wide access."""
+    homes = homes_of(user)
+    return homes is None or (property_id is not None and property_id in homes)
+
+
+def own_property(property_id: str, user: FSUser) -> dict:
+    """The property, if it is in the user's company and among the homes they manage; 404 otherwise."""
+    prop = repo.get_property(property_id)
+    if not prop or prop.get("company_id") != user.company_id or not may_manage(user, prop["id"]):
+        raise NotFoundError("Property not found.")
+    return prop
+
+
+def owns_record(doc: Optional[dict], user: FSUser) -> bool:
+    """A company record (resident, payment, room, ...) the user may reach: same company, and its home is theirs."""
+    return bool(doc) and doc.get("company_id") == user.company_id and may_manage(user, doc.get("property_id"))
+
+
+def require_company_wide(user: FSUser) -> None:
+    """For settings and records that belong to the whole company rather than one home."""
+    if homes_of(user) is not None:
+        raise PermissionDeniedError("Only someone who manages every home can do this. Please choose one of your homes.")
+
+
+def only_my_homes(items: list[dict], user: FSUser, key: str = "property_id") -> list[dict]:
+    """The items of a company-wide list that belong to the homes this user manages."""
+    homes = homes_of(user)
+    return items if homes is None else [i for i in items if i.get(key) in homes]

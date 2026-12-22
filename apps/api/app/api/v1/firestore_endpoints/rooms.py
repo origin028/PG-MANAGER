@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, own_property, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -34,10 +34,7 @@ def _room_number(raw: str) -> str:
 
 
 def _own_property(property_id: str, current_user: FSUser) -> dict:
-    prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
-        raise NotFoundError("Property not found.")
-    return prop
+    return own_property(property_id, current_user)
 
 
 def _own_room(room_id: str, current_user: FSUser) -> dict:

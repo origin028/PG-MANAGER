@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.core.exceptions import NotFoundError, PermissionDeniedError
 from app.core.rate_limit import clear_failures
 from app.firestore_db import meals, repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, may_manage, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -48,7 +48,7 @@ def _actor(u: FSUser) -> dict:
 
 def _own_pid(property_id: str, current_user: FSUser) -> str:
     prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Property not found.")
     return property_id
 
@@ -74,6 +74,8 @@ def get_kitchen_settings(property_id: Optional[str] = Query(None), current_user:
 
 @router.put("/settings", status_code=status.HTTP_200_OK)
 def set_kitchen_settings(payload: KitchenToggle, property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    if not property_id:
+        require_company_wide(current_user)
     repo.switch_kitchen(current_user.company_id, payload.enabled, _own_pid(property_id, current_user) if property_id else None)
     repo.write_audit("KITCHEN_MODULE_ENABLED" if payload.enabled else "KITCHEN_MODULE_DISABLED", company_id=current_user.company_id,
                      resource_id=property_id or current_user.company_id, actor=_actor(current_user))
@@ -83,6 +85,7 @@ def set_kitchen_settings(payload: KitchenToggle, property_id: Optional[str] = Qu
 
 @router.post("/staff", status_code=status.HTTP_201_CREATED)
 def create_kitchen_staff(payload: StaffCreate, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    require_company_wide(current_user)  # a kitchen login can scan in every home
     d = repo.create_kitchen_staff(company_id=current_user.company_id, full_name=payload.full_name,
                                    username=payload.username, phone=payload.phone, password=payload.password)
     repo.write_audit("KITCHEN_LOGIN_CREATED", company_id=current_user.company_id, resource_id=d["id"], actor=_actor(current_user))
@@ -91,6 +94,7 @@ def create_kitchen_staff(payload: StaffCreate, current_user: FSUser = Depends(re
 
 @router.patch("/staff/{staff_id}", status_code=status.HTTP_200_OK)
 def update_kitchen_staff(staff_id: str, payload: StaffUpdate, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    require_company_wide(current_user)
     staff = repo.get_kitchen_staff(staff_id)
     if not staff or staff.get("company_id") != current_user.company_id:
         raise NotFoundError("Kitchen staff not found.")

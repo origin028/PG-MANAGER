@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import complaint_photos, repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, may_manage, only_my_homes, owns_record, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -27,7 +27,7 @@ class ResolveRequest(BaseModel):
 
 def _own_complaint(complaint_id: str, current_user: FSUser) -> dict:
     c = repo.get_complaint(complaint_id)
-    if not c or c.get("company_id") != current_user.company_id:
+    if not owns_record(c, current_user):
         raise NotFoundError("Complaint not found.")
     return c
 
@@ -43,6 +43,7 @@ def list_complaints(page_size: int = Query(100, ge=1, le=500), after: Optional[s
         items = repo.list_done_complaints(current_user.company_id, page_size)
     else:
         items = repo.list_complaints(current_user.company_id, page_size, after)
+    items = only_my_homes(items, current_user)
     return APIResponse(success=True, message=f"{len(items)} complaints.", data=items)
 
 
@@ -51,7 +52,7 @@ def get_complaint_photo(complaint_id: str, current_user: FSUser = Depends(get_cu
     """Only for the resident who sent it and the owner or manager of that company."""
     c = repo.get_complaint(complaint_id)
     allowed = current_user.resident and c and c.get("resident_id") == current_user.resident["id"] if current_user.role_name == "RESIDENT" \
-        else c and c.get("company_id") == current_user.company_id and current_user.role_name in OWNER_ROLES
+        else owns_record(c, current_user) and current_user.role_name in OWNER_ROLES
     photo = complaint_photos.load(c) if c and allowed else None
     if not photo:
         raise NotFoundError("No photo for this complaint.")
@@ -63,7 +64,8 @@ def get_complaint_photo(complaint_id: str, current_user: FSUser = Depends(get_cu
 def assign_complaint(complaint_id: str, payload: AssignRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     _own_complaint(complaint_id, current_user)
     staff = repo.get_staff(payload.assigned_staff_id)
-    if not staff or not staff.get("is_active", True) or staff.get("company_id") != current_user.company_id:
+    if not staff or not staff.get("is_active", True) or staff.get("company_id") != current_user.company_id \
+            or (staff.get("property_id") and not may_manage(current_user, staff["property_id"])):
         raise NotFoundError("Staff member not found.")
     c = repo.assign_complaint(complaint_id, staff_id=staff["id"], staff_name=staff["name"])
     return APIResponse(success=True, message="Complaint assigned.", data=c)

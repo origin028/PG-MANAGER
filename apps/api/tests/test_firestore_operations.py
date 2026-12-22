@@ -138,7 +138,7 @@ def test_verified_kyc_cannot_be_reopened(w):
     w.repo.update_resident(r.id, {"kyc_status": "VERIFIED"})
     assert send(data={"city": "Delhi"}, files={"aadhaar_front_file": ("a.jpg", JPG + b"new", "image/jpeg")}).status_code == 409
     assert w.repo.get_resident(r.id)["city"] == "Pune"
-    assert w.repo.get_kyc_document(r.id, "aadhaar_front")["data_b64"] == stored["data_b64"]
+    assert w.repo.open_photo(w.repo.get_kyc_document(r.id, "aadhaar_front")) == JPG
 
 
 def test_verification_during_a_submit_wins(w):

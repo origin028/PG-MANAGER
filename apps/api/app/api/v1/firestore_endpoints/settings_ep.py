@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.exceptions import BadRequestError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -43,6 +43,7 @@ def get_company_settings(current_user: FSUser = Depends(require_fs_roles(*OWNER_
 
 @router.patch("/company", status_code=status.HTTP_200_OK)
 def update_company_settings(payload: CompanyUpdateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    require_company_wide(current_user)
     # The screen sends every field back; an emptied contact detail arrives as null and is cleared.
     patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None or k not in ("name", "kyc_deadline_days")}
     if patch.get("email"):

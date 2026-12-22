@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.core.meal_times import tidy_times
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import meals, repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, may_manage, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -41,8 +41,7 @@ class FoodMenuUpdateRequest(BaseModel):
 
 def _own_property(property_id: str, current_user: FSUser) -> dict:
     prop = repo.get_property(property_id)
-    elsewhere = current_user.role_name == "KITCHEN" and current_user.property_ids and property_id not in current_user.property_ids
-    if not prop or prop.get("company_id") != current_user.company_id or elsewhere:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Property not found.")
     return prop
 
@@ -128,7 +127,8 @@ def get_menu_image(menu_id: str, current_user: FSUser = Depends(get_current_fs_u
 
     item = repo.get_food_menu_item(menu_id)
     prop = repo.get_property(item["property_id"]) if item else None
-    elsewhere = current_user.resident and current_user.resident.get("property_id") != (item or {}).get("property_id")
+    elsewhere = current_user.resident.get("property_id") != (item or {}).get("property_id") if current_user.resident \
+        else not may_manage(current_user, (item or {}).get("property_id"))
     if not item or not prop or prop.get("company_id") != current_user.company_id or elsewhere:
         raise NotFoundError("No photo for this meal.")
     snap = db().collection("meal_photos").document(menu_id).get()

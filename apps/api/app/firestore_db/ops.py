@@ -19,7 +19,7 @@ from app.firestore_db.fsutil import (
     is_repeat, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
 )
 from app.firestore_db.repo import (
-    _with_id, get_resident, id_proof_type, list_beds_by_property, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
+    _kyc_doc, _with_id, get_resident, id_proof_type, list_beds_by_property, list_payments, list_payments_for_month, list_properties, list_rent_payments, new_id,
     now_iso, payment_doc, residents_for_report,
 )
 
@@ -532,14 +532,10 @@ def mark_all_read(company_id: str, user_id: str, is_owner: bool) -> int:
 def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, bytes]]) -> None:
     """Stores a resident's details and ID photos together, unless the owner has verified them meanwhile.
     New photos replace the whole previous set, so the owner never checks a mix of old and new."""
-    import base64
-
     ref = db().collection("residents").document(resident_id)
     docs = {
-        db().collection("kyc_documents").document(f"{resident_id}_{doc_type}"): {
-            "resident_id": resident_id, "doc_type": doc_type, "content_type": content_type,
-            "data_b64": base64.b64encode(data).decode("ascii"), "uploaded_at": now_iso(),
-        } for doc_type, (content_type, data) in photos.items()
+        db().collection("kyc_documents").document(f"{resident_id}_{doc_type}"): _kyc_doc(resident_id, doc_type, content_type, data)
+        for doc_type, (content_type, data) in photos.items()
     }
 
     def body(txn):

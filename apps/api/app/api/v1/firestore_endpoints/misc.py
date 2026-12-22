@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import ops, repo
-from app.firestore_db.auth_deps import FSUser, get_current_fs_user, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, get_current_fs_user, homes_of, may_manage, only_my_homes, own_property, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
 
 properties_router = APIRouter()
@@ -59,27 +59,19 @@ def _home_name(raw: str) -> str:
 
 
 def _own_property(property_id: str, current_user: FSUser) -> dict:
-    prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
-        raise NotFoundError("Property not found.")
-    return prop
-
-
-def _may_see(property_id: str, current_user: FSUser) -> bool:
-    """Owners see every PG of the company; residents only theirs; other staff the ones assigned to them, if any."""
-    if current_user.role_name in OWNER_ROLES:
-        return True
-    return property_id in current_user.property_ids or (current_user.role_name != "RESIDENT" and not current_user.property_ids)
+    return own_property(property_id, current_user)
 
 
 @properties_router.get("", status_code=status.HTTP_200_OK)
 def list_properties(current_user: FSUser = Depends(get_current_fs_user)):
-    props = [p for p in repo.list_properties(current_user.company_id) if _may_see(p["id"], current_user)]
+    # The owner sees every PG of the company; residents only theirs; managers and staff the ones assigned to them, if any.
+    props = [p for p in repo.list_properties(current_user.company_id) if may_manage(current_user, p["id"])]
     return APIResponse(success=True, message=f"{len(props)} properties.", data=props)
 
 
 @properties_router.post("", status_code=status.HTTP_201_CREATED)
 def create_property(payload: PropertyCreateRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    require_company_wide(current_user)
     payload.name = _home_name(payload.name)
     code = payload.code.strip().upper()
     if not code:
@@ -97,8 +89,6 @@ def create_property(payload: PropertyCreateRequest, current_user: FSUser = Depen
 @properties_router.get("/{property_id}", status_code=status.HTTP_200_OK)
 def get_property(property_id: str, current_user: FSUser = Depends(get_current_fs_user)):
     prop = _own_property(property_id, current_user)
-    if not _may_see(property_id, current_user):
-        raise NotFoundError("Property not found.")
     return APIResponse(success=True, message="Property.", data=prop)
 
 
@@ -128,13 +118,13 @@ def deactivate_property(property_id: str, current_user: FSUser = Depends(require
 
 @reports_router.get("/homes", status_code=status.HTTP_200_OK)
 def get_homes_overview(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    return APIResponse(success=True, message="Homes overview.", data=repo.homes_overview(current_user.company_id))
+    return APIResponse(success=True, message="Homes overview.", data=repo.homes_overview(current_user.company_id, homes_of(current_user)))
 
 
 @reports_router.get("/occupancy", status_code=status.HTTP_200_OK)
 def get_occupancy_report(property_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     prop = repo.get_property(property_id)
-    if not prop or prop.get("company_id") != current_user.company_id:
+    if not prop or prop.get("company_id") != current_user.company_id or not may_manage(current_user, prop["id"]):
         raise NotFoundError("Property not found.")
     beds = repo.list_beds_by_property(property_id)
     total = len(beds)
@@ -150,8 +140,9 @@ def get_financial_report(current_user: FSUser = Depends(require_fs_roles(*OWNER_
     """Company-wide, not per-property -- matches manage/reports.tsx's useData("/reports/financial")
     call, which carries no property_id. No expense tracking exists in this deployment yet (the
     Expenses module is Postgres-only, not ported), so total_expenses/expense_count stay 0."""
-    paid = repo.list_payments_by_company(current_user.company_id, status="SUCCESS")
-    due = sum(ops.amount_due(ops.property_invoices(p["id"])) for p in repo.list_properties(current_user.company_id))
+    paid = only_my_homes(repo.list_payments_by_company(current_user.company_id, status="SUCCESS"), current_user)
+    due = sum(ops.amount_due(ops.property_invoices(p["id"]))
+              for p in only_my_homes(repo.list_properties(current_user.company_id), current_user, "id"))
     gross = round(sum(p["amount"] for p in paid), 2)
     by_mode: dict[str, float] = {}
     for p in paid:

@@ -41,6 +41,9 @@ if FIRESTORE:
     reports_router.add_api_route("/payments/export", extras.export_payments, methods=["GET"])
     reports_router.add_api_route("/occupancy/export", extras.export_occupancy, methods=["GET"])
     extras.install_notifications(notifications_router)
+    from app.api.v1.firestore_endpoints import audit_logs as fs_audit_logs
+
+    audit_logs_router = fs_audit_logs.router
 else:
     from app.api.v1.endpoints import (
         attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,
@@ -58,6 +61,7 @@ else:
     announcements_router = announcements_module.router
     invoices_router = invoices.router
     leads_router, public_router, receipts_router = leads.router, public.router, receipts.router
+    audit_logs_router = audit_logs.router
 
 v1_router = APIRouter()
 
@@ -89,4 +93,4 @@ v1_router.include_router(notifications_router, prefix="/notifications", tags=["N
 v1_router.include_router(reports_router, prefix="/reports", tags=["Reports & Analytics"])
 v1_router.include_router(settings_ep.router, prefix="/settings", tags=["Settings & Enterprise"])
 v1_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance (Fingerprint)"])
-v1_router.include_router(audit_logs.router, prefix="/audit-logs", tags=["Audit & Security"])
+v1_router.include_router(audit_logs_router, prefix="/audit-logs", tags=["Audit & Security"])

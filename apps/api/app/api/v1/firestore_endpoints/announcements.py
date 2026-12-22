@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError
 from app.firestore_db import repo
-from app.firestore_db.auth_deps import FSUser, require_active_resident, require_fs_roles
+from app.firestore_db.auth_deps import FSUser, only_my_homes, own_property, owns_record, require_active_resident, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
 
 router = APIRouter()
@@ -21,9 +21,10 @@ def _named(a: dict) -> dict:
 
 
 def _check_property(property_id: Optional[str], current_user: FSUser) -> None:
-    prop = repo.get_property(property_id) if property_id else None
-    if property_id and (not prop or prop.get("company_id") != current_user.company_id):
-        raise NotFoundError("Property not found.")
+    if property_id:
+        own_property(property_id, current_user)
+    else:  # for every home
+        require_company_wide(current_user)
 
 
 @router.get("/resident", status_code=status.HTTP_200_OK)
@@ -48,7 +49,7 @@ class StatusRequest(BaseModel):
 
 def _own_announcement(announcement_id: str, current_user: FSUser) -> dict:
     a = repo.get_announcement(announcement_id)
-    if not a or a.get("company_id") != current_user.company_id:
+    if not owns_record(a, current_user):
         raise NotFoundError("Announcement not found.")
     return a
 
@@ -57,7 +58,7 @@ def _own_announcement(announcement_id: str, current_user: FSUser) -> dict:
 def list_announcements(current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     names = {p["id"]: p.get("name") for p in repo.list_properties(current_user.company_id)}
     items = [{**a, "property_name": names[a["property_id"]]} if a.get("property_id") in names else _named(a)
-             for a in repo.list_announcements(current_user.company_id)]
+             for a in only_my_homes(repo.list_announcements(current_user.company_id), current_user)]
     return APIResponse(success=True, message=f"{len(items)} announcements.", data=items)
 
 
