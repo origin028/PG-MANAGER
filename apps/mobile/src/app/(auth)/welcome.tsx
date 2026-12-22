@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import { AccessibilityInfo, Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Brand } from "@/components/brand";
+import { LegalLinks } from "@/components/consent";
 import { Reveal } from "@/components/motion";
 import { Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -224,6 +225,7 @@ export default function Welcome() {
               <Text style={[type.body, { color: color.ink3, marginTop: space(5), fontSize: 18, lineHeight: 27 }]}>Your rent, meals, complaints and room, all in one app.</Text>
             </Reveal>
             <Reveal index={2}><Actions /></Reveal>
+            <LegalLinks />
           </View>
         </View>
       </View>
@@ -249,6 +251,7 @@ export default function Welcome() {
           <Text style={[type.body, { color: color.ink3, marginTop: space(2) }]}>Your rent, meals, complaints and room, in one app.</Text>
         </Reveal>
         <Reveal index={2}><Actions /></Reveal>
+        <LegalLinks />
       </View>
     </SafeAreaView>
   );

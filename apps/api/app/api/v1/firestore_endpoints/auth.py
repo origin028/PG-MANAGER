@@ -19,7 +19,7 @@ from app.core.exceptions import (
 from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
 from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
 from app.core.password_policy import ensure_staff_password
-from app.firestore_db import kyc, repo, staff_links
+from app.firestore_db import kyc, privacy, repo, staff_links
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, refuse_unless_current_resident, security
 from app.firestore_db.notifications import notify_admin_first_login, notify_admin_new_signup, send_registration_received_email
 from app.integrations.email import get_email_provider, mask_email
@@ -381,7 +381,8 @@ async def request_resident_registration_otp(request: Request):
         raise TooManyRequestsError(f"Too many codes requested. Try again in {wait // 60 + 1} minutes.")
     otp = f"{secrets.randbelow(1_000_000):06d}"
     photos_key = await run_in_threadpool(kyc.hold_photos, photos) if photos else ""
-    repo.save_pending_registration(phone, otp, {**data, "primary_phone": phone, "email": email, "photos_key": photos_key})
+    consent = privacy.consent_fields(form.get("consent_version"))  # the "I agree" box ticked before sending ID photos
+    repo.save_pending_registration(phone, otp, {**data, **consent, "primary_phone": phone, "email": email, "photos_key": photos_key})
     get_email_provider().send_email(email, "Your Smart Group PGs verification code", f"Your verification code is {otp}. It expires in 15 minutes.")
     return {"email_masked": mask_email(email)}
 
@@ -404,7 +405,8 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
         property_name=prop.get("name", ""), full_name=d.get("full_name", ""), phone=phone, email=d.get("email"),
         extra={"date_of_birth": d.get("date_of_birth"), "gender": d.get("gender"),
                "occupation": d.get("occupation"), "emergency_contact": d.get("emergency_contact"),
-               **{k: d.get(k) for k in ADDRESS_FIELDS}},
+               **{k: d.get(k) for k in ADDRESS_FIELDS},
+               **{k: d[k] for k in ("kyc_consent_version", "kyc_consent_at") if d.get(k)}},
         photos=photos,
     )
     send_registration_received_email(resident)

@@ -2,6 +2,8 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ArrowLeft, CheckCircle, Clock } from "phosphor-react-native";
+import { ConsentBox } from "@/components/consent";
+import { POLICY_VERSION } from "@/lib/legal";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Badge, Body, Button, Card, ErrorBox, Field, LoadingCards, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -47,6 +49,7 @@ export default function CompleteKyc() {
   const [k, setK] = useState<Kyc | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState(0);
+  const [agreed, setAgreed] = useState(false); // never saved in the draft: they tick it each time they send
   const [method, setMethod] = useState<Method>("Aadhaar + PAN");
   const [docs, setDocs] = useState<Docs>({});
   const [busy, setBusy] = useState(false);
@@ -85,13 +88,14 @@ export default function CompleteKyc() {
   const docsValid = neededDocs(method).every((d) => docs[d]);
 
   async function submit() {
-    if (!k) return;
+    if (!k || !agreed) return;
     setBusy(true); setError(null);
     try {
       const form = new FormData();
       const fields = { date_of_birth: k.date_of_birth, gender: k.gender, occupation: k.occupation, emergency_contact_name: k.emergency_contact_name,
         emergency_contact_phone: k.emergency_contact_phone.replace(/\D/g, "").slice(-10), house_flat_no: k.house_flat_no, street: k.street,
-        landmark: k.landmark, city: k.city, state: k.state, pincode: k.pincode, verification_method: method };
+        landmark: k.landmark, city: k.city, state: k.state, pincode: k.pincode, verification_method: method,
+        consent_version: POLICY_VERSION };
       Object.entries(fields).forEach(([key, v]) => form.append(key, v));
       await appendDocs(form, method, docs);
       await api("/resident/kyc", { method: "POST", body: form });
@@ -180,8 +184,9 @@ export default function CompleteKyc() {
             <>
               <Title sub="Clear photos, all four corners visible. Stored encrypted; only your PG can see them.">Your ID</Title>
               <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} />
+              <ConsentBox checked={agreed} onChange={setAgreed} />
               {error ? <View style={{ marginTop: space(4) }}><ErrorBox message={error} /></View> : null}
-              <Button title="Send for checking" onPress={submit} loading={busy} disabled={!docsValid} style={{ marginTop: space(6) }} />
+              <Button title="Send for checking" onPress={submit} loading={busy} disabled={!docsValid || !agreed} style={{ marginTop: space(6) }} />
             </>
           )}
         </>

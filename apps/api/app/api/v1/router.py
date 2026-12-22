@@ -41,6 +41,10 @@ if FIRESTORE:
     reports_router.add_api_route("/payments/export", extras.export_payments, methods=["GET"])
     reports_router.add_api_route("/occupancy/export", extras.export_occupancy, methods=["GET"])
     extras.install_notifications(notifications_router)
+    from app.api.v1.firestore_endpoints import privacy as privacy_module
+
+    resident_mobile.router.include_router(privacy_module.resident_router)
+    public_router.include_router(privacy_module.public_router)
 else:
     from app.api.v1.endpoints import (
         attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,

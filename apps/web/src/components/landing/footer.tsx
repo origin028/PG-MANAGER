@@ -54,7 +54,12 @@ export function Footer() {
         </div>
         <div className="mt-20 flex flex-col justify-between gap-3 border-t border-paper/10 pt-8 text-sm text-paper/50 sm:flex-row">
           <p>&copy; Smart Group PGs</p>
-          <a href="#top" className="transition-colors hover:text-paper">Back to top</a>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-6 gap-y-2">
+            <a href="/privacy" className="transition-colors hover:text-paper">Privacy Policy</a>
+            <a href="/terms" className="transition-colors hover:text-paper">Terms</a>
+            <a href="/delete-account" className="transition-colors hover:text-paper">Delete your account</a>
+            <a href="#top" className="transition-colors hover:text-paper">Back to top</a>
+          </nav>
         </div>
       </div>
     </footer>
