@@ -15,7 +15,7 @@ import { listOf, useProperties } from "@/lib/owner";
 import { callPhone, openWhatsapp, telUrl, whatsappUrl } from "@/lib/phone";
 import { color, radius, rupees, space, type } from "@/lib/theme";
 import { upiAppLabel } from "@/lib/upi";
-import { fetchAll, useData } from "@/lib/use-data";
+import { fetchAll, useData, usePaged } from "@/lib/use-data";
 
 type OverviewData = {
   homes: { id: string; name: string; collected_this_month: number; rent_due: number }[];
@@ -244,10 +244,10 @@ function Dues({ propertyId, onUpdated }: { propertyId: string; onUpdated?: () =>
 }
 
 function History({ propertyId }: { propertyId?: string | null }) {
-  const h = useData<Hist[]>(`/payments/history${propertyId ? `?property_id=${propertyId}` : ""}`);
+  const h = usePaged<Hist>(propertyId ? `/payments/history?property_id=${propertyId}&paged=true&page_size=50` : `/payments/history?paged=true`);
   const [q, setQ] = useState("ALL");
   const [error, setError] = useState<string | null>(null);
-  const rows = (h.data ?? []).filter((p) => q === "ALL" || p.payment_mode === q);
+  const rows = h.items.filter((p) => q === "ALL" || p.payment_mode === q);
   const receipt = (p: Hist) => downloadProtected(`/receipts/${p.receipt_id}/pdf`, `${p.receipt_number ?? "receipt"}.pdf`, "application/pdf").catch((e) => setError((e as Error).message));
   return (
     <>
@@ -265,8 +265,11 @@ function History({ propertyId }: { propertyId?: string | null }) {
                   {p.receipt_id ? <Pressable onPress={() => receipt(p)} hitSlop={10} accessibilityLabel="Download receipt"><FilePdf size={22} color={color.ink} /></Pressable> : null}
                 </View>} />
           ))}
+          {h.moreError ? <ErrorBox message={h.moreError} onRetry={h.loadMore} /> : null}
+          {h.hasMore ? <View style={{ paddingVertical: space(3) }}><Button title={`Show older payments (${h.items.length} of ${h.total})`} variant="secondary" onPress={h.loadMore} loading={h.loadingMore} /></View> : null}
         </Card>
-      ) : <Empty icon={<Receipt size={36} color={color.ink} weight="light" />} title="No payments recorded yet" body="Recorded cash, bank, and confirmed UPI payments appear here." />}
+      ) : h.hasMore ? <Button title="Show older payments" variant="secondary" onPress={h.loadMore} loading={h.loadingMore} />
+        : <Empty icon={<Receipt size={36} color={color.ink} weight="light" />} title="No payments recorded yet" body="Recorded cash, bank, and confirmed UPI payments appear here." />}
     </>
   );
 }

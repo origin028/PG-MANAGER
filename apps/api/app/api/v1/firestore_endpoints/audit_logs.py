@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.firestore_db.auth_deps import FSUser, require_company_wide, require_fs_roles
 from app.firestore_db.client import db
-from app.firestore_db.fsutil import newest
+from app.firestore_db.fsutil import count, newest
 from app.schemas.common import APIResponse, PaginatedData
 
 router = APIRouter()
@@ -39,10 +39,7 @@ def get_audit_logs(action: Optional[str] = Query(None, max_length=60), page: int
     q = db().collection("audit_logs").where("company_id", "==", current_user.company_id)
     if action:
         q = q.where("action", "==", action.strip().upper())
-    try:
-        total = int(q.count().get()[0][0].value)
-    except Exception:  # noqa: BLE001 -- older emulators without aggregation support
-        total = sum(1 for _ in q.select([]).stream())
+    total = count(q)
     items = [_out(d) for d in newest(q, page * page_size)[(page - 1) * page_size:]]
     return APIResponse(success=True, message=f"Retrieved {len(items)} audit logs.", data=PaginatedData(
         items=items, total=total, page=page, page_size=page_size, total_pages=max(1, -(-total // page_size))))

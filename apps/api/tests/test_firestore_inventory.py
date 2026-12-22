@@ -228,13 +228,15 @@ def test_every_resident_is_listed(w):
     batch = w.repo.db().batch()
     for i in range(130):
         batch.set(w.repo.db().collection("residents").document(str(uuid.uuid4())), {
-            "company_id": w.cid, "property_id": w.pid, "full_name": f"Person {i:03d}", "phone": "9876543210", "status": "ACTIVE"})
+            "company_id": w.cid, "property_id": w.pid, "full_name": f"Person {i:03d}", "phone": "9876543210", "status": "ACTIVE",
+            "created_at": f"2026-02-01T00:{i // 60:02d}:{i % 60:02d}+00:00"})
         batch.set(w.repo.db().collection("residents").document(str(uuid.uuid4())), {
             "company_id": w.cid, "property_id": w.pid, "full_name": f"Waiting {i:03d}", "phone": "9876543210", "status": "PENDING_APPROVAL",
             "created_at": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00"})
     batch.commit()
     data = ok(w.call("GET", f"/residents?status=ACTIVE&page_size=100&property_id={w.pid}"))
-    assert [r["full_name"] for r in data["items"]] == [f"Person {i:03d}" for i in range(130)] and data["total"] == 130
+    # newest first, so the people who just moved in are on top (Phase 5: every long list pages newest first)
+    assert [r["full_name"] for r in data["items"]] == [f"Person {i:03d}" for i in range(129, -1, -1)] and data["total"] == 130
     page = ok(w.call("GET", f"/residents?status=ACTIVE&page_size=100&page=2&property_id={w.pid}"))
     assert (len(page["items"]), page["total"], page["total_pages"]) == (30, 130, 2)
     assert len(waiting(w)) == 130

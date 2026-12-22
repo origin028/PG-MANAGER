@@ -4,10 +4,10 @@ import { Text, View } from "react-native";
 import { CaretRight, UserCheck } from "phosphor-react-native";
 import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
-import { listOf, useProperties } from "@/lib/owner";
+import { useProperties } from "@/lib/owner";
 import { PropertyPicker, Header, NoPropertyState, Initials } from "@/components/kit";
 import { color, space, type } from "@/lib/theme";
-import { useData } from "@/lib/use-data";
+import { usePaged } from "@/lib/use-data";
 
 export type Pending = {
   resident_id: string; property_id: string; full_name: string; phone: string; email: string; property_name: string;
@@ -17,9 +17,9 @@ export type Pending = {
 
 export default function Approvals() {
   const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
-  const { data, error, isEmptyError, loading, refreshing, reload } = useData<{ items: Pending[] }>(current ? `/residents/pending-approvals?property_id=${current}` : null);
+  const { items, error, isEmptyError, loading, refreshing, reload, hasMore, loadMore, loadingMore, moreError, total } =
+    usePaged<Pending>(current ? `/residents/pending-approvals?property_id=${current}&paged=true&page_size=50` : null);
   useFocusEffect(useCallback(() => { reloadProps(); reload(); }, [reloadProps, reload]));
-  const items = listOf<Pending>(data as never);
 
   return (
     <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
@@ -39,6 +39,8 @@ export default function Approvals() {
               <CaretRight size={16} color={color.ink3} />
             </Card>
           ))}
+          {moreError ? <ErrorBox message={moreError} onRetry={loadMore} /> : null}
+          {hasMore ? <Button title={`Show more (${items.length} of ${total})`} variant="secondary" onPress={loadMore} loading={loadingMore} /> : null}
         </View>
       ) : <Empty icon={<UserCheck size={36} color={color.ink} weight="light" />} title="No one waiting" body="New sign-ups from the app appear here." action={<Button title="Share join QR" variant="secondary" onPress={() => router.push("/manage/join-qr")} />} />}
     </Screen>

@@ -65,13 +65,17 @@ class World:
         return {"Authorization": f"Bearer {create_access_token(subject=uid, claims={'role': role})}"}
 
     def resident(self, **fields):
+        from app.firestore_db import summaries
         from app.firestore_db.client import db
 
         rid, uid = str(uuid.uuid4()), str(uuid.uuid4())
         doc = {"company_id": self.cid, "property_id": self.pid, "property_name": self.prop["name"], "user_id": uid,
                "full_name": "Asha Rao", "phone": "9876543210", "monthly_rent": 5000.0, "status": "ACTIVE", "rent_due_day": 5,
                "room_number": "101", "portal_enabled": True, "kyc_status": "PENDING", "created_at": self.repo.now_iso(), **fields}
-        db().collection("residents").document(rid).set(doc)
+        batch = db().batch()  # as the app adds a resident: with its line in the home's summaries
+        batch.set(db().collection("residents").document(rid), doc)
+        summaries.write(batch, summaries.resident_ops(None, {**doc, "id": rid}))
+        batch.commit()
         headers = self.login("RESIDENT", [doc["property_id"]], uid)
         return SimpleNamespace(id=rid, headers=headers, doc={**doc, "id": rid})
 

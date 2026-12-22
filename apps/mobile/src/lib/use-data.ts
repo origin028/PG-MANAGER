@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 
 /** True when an API error means "nothing to show yet" (404/422) rather than a broken backend. */
@@ -39,4 +39,35 @@ export function useData<T>(path: string | null, load: (path: string) => Promise<
 
   const reload = useCallback(() => { setRefreshing(true); setNonce((n) => n + 1); }, []);
   return { data, error, errorStatus, isEmptyError: isEmptyApiError(errorStatus), loading: !!path && settledPath !== path, refreshing, reload };
+}
+
+/** One page of a cursor-paged list, as the server sends it. */
+export type Page<T> = { items: T[]; total: number; next_cursor?: string | null };
+
+/**
+ * A cursor-paged list: the first page loads like useData, loadMore() appends the next one.
+ * `path` already asks for paging (page_size, and paged=true where the server needs it).
+ */
+export function usePaged<T>(path: string | null) {
+  const first = useData<Page<T> | T[]>(path);
+  const page = first.data && !Array.isArray(first.data) ? first.data : null;
+  // What loadMore() added, valid only for the first page it was loaded after (a reload starts again).
+  const [extra, setExtra] = useState<{ base: unknown; items: T[]; cursor: string | null; error: string | null }>({ base: null, items: [], cursor: null, error: null });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const now = useMemo(() => (extra.base === first.data ? extra : { base: first.data, items: [] as T[], cursor: page?.next_cursor ?? null, error: null }),
+    [extra, first.data, page]);
+
+  const loadMore = useCallback(async () => {
+    if (!path || !now.cursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await api<Page<T>>(`${path}${path.includes("?") ? "&" : "?"}after=${encodeURIComponent(now.cursor)}`);
+      setExtra({ base: now.base, items: [...now.items, ...(next.items ?? [])], cursor: next.next_cursor ?? null, error: null });
+    } catch (e) {
+      setExtra({ ...now, error: e instanceof Error ? e.message : "Something went wrong." });
+    } finally { setLoadingMore(false); }
+  }, [path, now, loadingMore]);
+
+  const items = [...(Array.isArray(first.data) ? first.data : page?.items ?? []), ...now.items];
+  return { ...first, items, total: page?.total ?? items.length, hasMore: !!now.cursor, loadMore, loadingMore, moreError: now.error };
 }

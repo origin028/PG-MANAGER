@@ -13,18 +13,17 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from google.api_core.exceptions import NotFound
-
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.logging import logger
+from app.firestore_db import summaries
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import (
-    is_repeat, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
+    count, is_repeat, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
 )
 from app.firestore_db.repo import (
     _doc_key, _kyc_doc, _with_id, get_resident, id_proof_type, list_beds_by_property, list_payments, list_payments_for_month,
-    list_payments_for_resident, list_properties, list_rent_payments, new_id,
+    list_payments_for_months, list_payments_for_resident, list_properties, list_rent_payments, new_id,  # noqa: F401
     now_iso, payment_doc, residents_for_report,
 )
 
@@ -71,9 +70,11 @@ def _rent_paid(payments: list[dict], resident_id: str, month: str) -> float:
                      and p.get("status") == "SUCCESS" and not p.get("charge_id")), 2)
 
 
-def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[str] = None) -> Optional[dict]:
+def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[str] = None,
+                 paid: Optional[float] = None) -> Optional[dict]:
     """A month's rent for one resident (this month's by default), or None if they don't pay rent yet
-    (no rent set, or they move in later). Nobody is late before the day they moved in."""
+    (no rent set, or they move in later). Nobody is late before the day they moved in. `paid`: the rent
+    already paid that month, when the caller knows it (then `payments` is not looked at)."""
     rent = float(resident.get("monthly_rent") or 0)
     if rent <= 0 or resident.get("status") not in LIVE_STATUSES:
         return None
@@ -81,7 +82,7 @@ def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[s
     joined = to_local(resident.get("check_in_date"))[:10]
     if joined[:7] > month:
         return None
-    paid = _rent_paid(payments, resident["id"], month)
+    paid = _rent_paid(payments, resident["id"], month) if paid is None else round(paid, 2)
     due_day = min(max(int(resident.get("rent_due_day") or 5), 1), 28)
     due_date = max(f"{month}-{due_day:02d}", joined)
     return {
@@ -136,11 +137,15 @@ def create_charge(*, company_id: str, resident: dict, invoice_type: str, amount:
             raise BadRequestError("There is already a rent bill for that month.")
         txn.set(ref, doc)
         txn.set(lock, {"updated_at": now_iso()}, merge=True)
+        summaries.write(txn, summaries.new_bill_ops({**doc, "id": ref.id}))
         return {**doc, "id": ref.id}
 
     if once:
         return _charge_out(run_transaction(body))
-    ref.set(doc)
+    batch = db().batch()
+    batch.set(ref, doc)
+    summaries.write(batch, summaries.new_bill_ops({**doc, "id": ref.id}))
+    batch.commit()
     return _charge_out({**doc, "id": ref.id})
 
 
@@ -173,22 +178,43 @@ def carry_resident_rent(resident: dict) -> None:
     month change. The resident remembers how far this has run, so afterwards it costs no reads at all."""
     last = _shift(this_month(), -1)
     if resident.get("status") not in LIVE_STATUSES or _carried_enough(resident, last):
-        return
-    payments = list_payments_for_resident(resident["id"])
+        return False
+    first, done = first_rent_month(resident), resident.get("rent_carried") or {}
+    # Months already carried need no second look: only the payments of the months still to check are read.
+    since = _shift(done["through"], 1) if first and done.get("through") and done.get("from", "9999") <= first else first
+    payments = list_payments_for_months(resident["id"], _months(since, last)) if since else []
     charges = list_charges(resident_id=resident["id"])
-    for bill in unpaid_rent_months(resident, payments, charges, through=last):
+    for bill in unpaid_rent_months(resident, payments, charges, through=last, start=max(since or "", billing_start_month())):
         _store_rent_bill(resident, bill)
-    try:  # update, not set: never brings back a resident record that was removed meanwhile
-        db().collection("residents").document(resident["id"]).update({"rent_carried": {"from": first_rent_month(resident), "through": last}})
-    except NotFound:
-        pass
+    ref = db().collection("residents").document(resident["id"])
+    marker = {"rent_carried": {"from": first, "through": last}}
+
+    def body(txn):  # never brings back a resident record that was removed meanwhile
+        snap = ref.get(transaction=txn)
+        if snap.exists:
+            txn.update(ref, marker)
+            summaries.write(txn, summaries.resident_ops(_with_id(snap), {**_with_id(snap), **marker}))
+
+    run_transaction(body)
+    return True
 
 
-def carry_unpaid_rent(property_id: str, residents: Optional[list[dict]] = None) -> None:
+def _months(first: str, last: str) -> list[str]:
+    out = []
+    while first <= last:
+        out.append(first)
+        first = _shift(first, 1)
+    return out
+
+
+def carry_unpaid_rent(property_id: str, residents: Optional[list[dict]] = None) -> bool:
     """carry_resident_rent for everyone living in a home. `residents`: the home's current residents, if the
-    caller has already read them. Runs on the first look at a home's money after the month changes."""
+    caller has already read them. Runs on the first look at a home's money after the month changes.
+    True if any resident needed it (so summaries read before are out of date)."""
+    changed = False
     for r in residents_for_report(property_id, LIVE_STATUSES) if residents is None else residents:
-        carry_resident_rent(r)
+        changed = carry_resident_rent(r) or changed
+    return changed
 
 
 def _store_rent_bill(resident: dict, bill: dict) -> None:
@@ -211,6 +237,7 @@ def _store_rent_bill(resident: dict, bill: dict) -> None:
             return
         txn.set(ref, {**doc, "paid_amount": paid})
         txn.set(ledger, {"charge_id": ref.id, "updated_at": now_iso()}, merge=True)
+        summaries.write(txn, summaries.new_bill_ops({**doc, "paid_amount": paid, "id": ref.id}))
         for p in payments:  # a UPI payment still waiting now belongs to the stored bill
             if p["status"] != "SUCCESS" and not p.get("charge_id"):
                 txn.update(db().collection("payments").document(p["id"]), {"charge_id": ref.id})
@@ -307,6 +334,7 @@ def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str]
         record(round(paid + amount, 2))
         txn.set(claim, claim_doc)
         txn.update(ref, patch)
+        _count_payment(txn, {**p, **patch}, charge, round(paid + amount, 2))
         return {**p, **patch}, True
 
     return run_transaction(body)
@@ -372,9 +400,19 @@ def collect_on_bill(bill: dict, resident: dict, *, amount: float, method: str, b
         if claim:
             txn.set(claim[1], claim[2])
         txn.set(ref, doc)
+        _count_payment(txn, {**doc, "id": ref.id}, charge, round(paid + amount, 2))
         return {**doc, "id": ref.id}, round(remaining - amount, 2)
 
     return run_transaction(body)
+
+
+def _count_payment(txn, p: dict, charge: Optional[dict], bill_paid: float) -> None:
+    """The summaries and payment history side of a confirmed payment, in its own transaction."""
+    ops = summaries.payment_ops(p, charge_type=(charge or {}).get("invoice_type"))
+    if charge:
+        ops += summaries.bill_ops({**charge, "paid_amount": bill_paid})
+    summaries.write(txn, ops)
+    txn.set(*summaries.log_write(p)[1:])
 
 
 def _inr(amount: float) -> str:
@@ -398,11 +436,13 @@ def plan_checkout_bills(txn, resident: dict) -> tuple[float, Callable[[float], l
 
     def close(still_owed: float) -> list[tuple]:
         writes = [("update", db().collection("charges").document(c["id"]), {"closed_at_checkout": today_iso()}) for c in open_charges]
+        writes += [op for c in open_charges for op in summaries.bill_ops({**c, "closed_at_checkout": today_iso()})]
         if still_owed > 0:
             ref = db().collection("charges").document(f"chg_moveout_{rid}")
-            writes.append(("set", ref, _charge_doc(
+            doc = _charge_doc(
                 resident, invoice_number=f"BILL-{month.replace('-', '')}-{rid[:6].upper()}", invoice_type=MOVE_OUT_BALANCE,
-                amount=still_owed, due_date=today_iso(), billing_month=month, notes="Left after the deposit was settled at move-out")))
+                amount=still_owed, due_date=today_iso(), billing_month=month, notes="Left after the deposit was settled at move-out")
+            writes += [("set", ref, doc), *summaries.new_bill_ops({**doc, "id": ref.id})]
         return writes
 
     return amount_due(open_charges + ([rent] if rent else [])), close
@@ -493,8 +533,18 @@ def claim_payment_alert(payment_id: str) -> bool:
     return run_transaction(body)
 
 
-def property_invoices(property_id: str, residents: Optional[list[dict]] = None) -> list[dict]:
-    """Owner's billing list for one PG: everyone's rent this month plus earlier unpaid rent and any bills raised.
+def property_invoices(prop: dict, include_paid: bool = False) -> list[dict]:
+    """Owner's billing list for one PG (Who owes): everyone's rent this month plus earlier unpaid rent and
+    every unpaid bill, from the summaries. `include_paid`: bills already paid too (reads every bill)."""
+    from app.firestore_db import screens
+
+    if not include_paid and (out := screens.invoices(prop)) is not None:
+        return out
+    return property_invoices_slow(prop["id"])
+
+
+def property_invoices_slow(property_id: str, residents: Optional[list[dict]] = None) -> list[dict]:
+    """property_invoices worked out from the records, paid bills included.
     `residents`: the home's current residents, if the caller has already read them."""
     current = residents_for_report(property_id, LIVE_STATUSES) if residents is None else residents
     carry_unpaid_rent(property_id, current)
@@ -576,11 +626,7 @@ def list_notifications(company_id: str, user_id: str, is_owner: bool, limit: int
 def unread_count(company_id: str, user_id: str, is_owner: bool) -> int:
     """A count aggregation: billed as one read per 1,000 matches, not one per alert, so the
     badge the app polls costs almost nothing against Spark's free daily read quota."""
-    q = _inbox_query(company_id, user_id, is_owner).where("is_read", "==", False)
-    try:
-        return int(q.count().get()[0][0].value)
-    except Exception:  # noqa: BLE001 -- older emulators without aggregation support
-        return sum(1 for _ in q.stream())
+    return count(_inbox_query(company_id, user_id, is_owner).where("is_read", "==", False))
 
 
 def mark_read(notification_id: str, company_id: str, user_id: str, is_owner: bool) -> bool:
@@ -615,13 +661,17 @@ def submit_kyc(resident_id: str, details: dict, photos: dict[str, tuple[str, byt
     }
 
     def body(txn):
-        if (ref.get(transaction=txn).to_dict() or {}).get("kyc_status") == "VERIFIED":
+        snap = ref.get(transaction=txn)
+        if (snap.to_dict() or {}).get("kyc_status") == "VERIFIED":
             raise ConflictError("Your KYC is already verified.")
         on_file = list(db().collection("kyc_documents").where("resident_id", "==", resident_id).select([]).stream(transaction=txn))
         if not photos and not on_file:
             raise BadRequestError("Add the photos of your ID first.")
         proof = {"id_proof_type": id_proof_type(photos)} if photos else {}
-        txn.update(ref, {**details, **proof, "kyc_submitted": True, "kyc_status": "SUBMITTED", "kyc_notes": None, "updated_at": now_iso()})
+        change = {**details, **proof, "kyc_submitted": True, "kyc_status": "SUBMITTED", "kyc_notes": None, "updated_at": now_iso()}
+        txn.update(ref, change)
+        if snap.exists:
+            summaries.write(txn, summaries.resident_ops(_with_id(snap), {**_with_id(snap), **change}))
         for old in on_file if photos else ():
             if old.reference not in docs:
                 txn.delete(old.reference)
@@ -636,12 +686,14 @@ def request_exit(resident_id: str) -> tuple[dict, bool]:
     ref = db().collection("residents").document(resident_id)
 
     def body(txn):
-        r = ref.get(transaction=txn).to_dict() or {}
+        r = _with_id(ref.get(transaction=txn))
         if r.get("status") == "NOTICE_PERIOD":
             return r, False
         if r.get("status") != "ACTIVE":  # e.g. checked out a moment ago
             raise ConflictError("You can only request an exit while your stay is active.")
-        txn.update(ref, {"status": "NOTICE_PERIOD", "updated_at": now_iso()})
+        change = {"status": "NOTICE_PERIOD", "updated_at": now_iso()}
+        txn.update(ref, change)
+        summaries.write(txn, summaries.resident_ops(r, {**r, **change}))
         return r, True
 
     return run_transaction(body)
@@ -692,6 +744,13 @@ def create_lead(*, company_id: str, property_id: str, property_name: Optional[st
 def list_leads(company_id: str, property_id: Optional[str] = None, limit: int = 200, after: Optional[str] = None) -> list[dict]:
     q = db().collection("leads").where("company_id", "==", company_id)
     return newest(q.where("property_id", "==", property_id) if property_id else q, limit, after)
+
+
+def count_leads(company_id: str, property_id: Optional[str], homes: Optional[set]) -> int:
+    q = db().collection("leads").where("company_id", "==", company_id)
+    if property_id:
+        return count(q.where("property_id", "==", property_id))
+    return count(q) if homes is None else sum(count(q.where("property_id", "==", h)) for h in homes)
 
 
 MAX_ENQUIRIES_PER_DAY = 100  # per home, from the public website
@@ -749,7 +808,16 @@ def _shift(month: str, by: int) -> str:
 
 
 def finance_report(company_id: str, property_id: Optional[str], month: str, months: int) -> dict:
-    """Definitions follow finance_service.month_summary. A home that was switched off keeps its history here."""
+    """The Finance screen, from the summaries (finance_report_slow if they cannot be built right now)."""
+    from app.firestore_db import screens
+
+    out = screens.finance(company_id, property_id, month, months)
+    return out if out is not None else finance_report_slow(company_id, property_id, month, months)
+
+
+def finance_report_slow(company_id: str, property_id: Optional[str], month: str, months: int) -> dict:
+    """Definitions follow finance_service.month_summary. A home that was switched off keeps its history here.
+    Works everything out from the records: the reference the summaries are checked against."""
     from app.firestore_db import expenses
 
     props = [_with_id(d) for d in db().collection("properties").where("company_id", "==", company_id).stream()]
@@ -822,6 +890,11 @@ def finance_report(company_id: str, property_id: Optional[str], month: str, mont
             "deposits_received": moved["DEPOSIT_RECEIVED"], "deposits_refunded": moved["DEPOSIT_REFUNDED"],
         }
 
+    return compare_months(summary, month, months)
+
+
+def compare_months(summary: Callable[[str], dict], month: str, months: int) -> dict:
+    """The Finance reply: this month, the one before, the change between them, and a trend."""
     cur, prev = summary(month), summary(_shift(month, -1))
     change = {}
     for k in COMPARED:

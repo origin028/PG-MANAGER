@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.firestore_db import ops, repo
+from app.firestore_db import ops, repo, screens, summaries
 from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_active_resident, require_fs_roles
 from app.schemas.common import APIResponse, PaginatedData
 
@@ -80,25 +80,49 @@ def _own_payment(payment_id: str, current_user: FSUser) -> dict:
     return p
 
 
+CURSOR = r"^[A-Za-z0-9_=-]{1,300}$"
+
+
 @router.get("", response_model=APIResponse[PaginatedData[dict]], status_code=status.HTTP_200_OK)
 def list_payments(property_id: str = Query(...), page: int = Query(1, ge=1), page_size: int = Query(100, ge=1, le=500),
-                  current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+                  after: Optional[str] = Query(None, pattern=CURSOR), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """UPI payments waiting for the owner: "I have paid" first, then newest first. Page with `after` or `page`."""
     _own_property(property_id, current_user)
-    waiting = repo.list_payments(property_id, status="PENDING_VERIFICATION")
-    waiting.sort(key=lambda p: not p.get("alerted"))  # "I have paid" first; stable, so newest first within each group
-    items = [_out(p) for p in waiting[(page - 1) * page_size:page * page_size]]
+    waiting = summaries.newest_first(repo.list_payments(property_id, status="PENDING_VERIFICATION"))
+    waiting.sort(key=lambda p: not p.get("alerted"))  # stable, so newest first within each group
+    if after and (at := summaries.decode_cursor(after)) and at[-1] in (ids := [p["id"] for p in waiting]):
+        rows = waiting[ids.index(at[-1]) + 1:]
+        items = rows[:page_size]
+        more = len(rows) > page_size
+    else:
+        items = waiting[(page - 1) * page_size:page * page_size]
+        more = len(waiting) > page * page_size
+    nxt = summaries.encode_cursor(items[-1]["id"]) if more and items else None
     return APIResponse(success=True, message=f"{len(waiting)} payments.",
-                        data=PaginatedData(items=items, total=len(waiting), page=page, page_size=page_size,
-                                           total_pages=max(1, -(-len(waiting) // page_size))))
+                        data=PaginatedData(items=[_out(p) for p in items], total=len(waiting), page=page, page_size=page_size,
+                                           total_pages=max(1, -(-len(waiting) // page_size)), next_cursor=nxt))
 
 
-@router.get("/history", response_model=APIResponse[list], status_code=status.HTTP_200_OK)
-def get_payment_history(property_id: Optional[str] = Query(None), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+@router.get("/history", status_code=status.HTTP_200_OK)
+def get_payment_history(property_id: Optional[str] = Query(None), paged: bool = Query(False),
+                        page_size: int = Query(50, ge=1, le=200), after: Optional[str] = Query(None, pattern=CURSOR),
+                        current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Confirmed payments, newest first. With paged=true: {items, total, next_cursor} one page at a time
+    (pass next_cursor back as `after`); else all of them (older apps)."""
     if not property_id:
-        return APIResponse(success=True, message="0 payments.", data=[])
-    _own_property(property_id, current_user)
-    items = repo.list_payments(property_id, status="SUCCESS")
-    return APIResponse(success=True, message=f"{len(items)} payments.", data=[_out(p) for p in items])
+        empty = {"items": [], "total": 0, "page_size": page_size, "next_cursor": None}
+        return APIResponse(success=True, message="0 payments.", data=empty if paged else [])
+    prop = _own_property(property_id, current_user)
+    got = screens.history_page(prop, after, page_size) if paged else None
+    if got is None:
+        items = repo.list_payments(property_id, status="SUCCESS")
+        if not paged:
+            return APIResponse(success=True, message=f"{len(items)} payments.", data=[_out(p) for p in items])
+        rows, nxt = summaries.page_of(summaries.newest_first(items), page_size, after=after)
+        got = rows, len(items), nxt
+    rows, total, nxt = got
+    return APIResponse(success=True, message=f"{total} payments.",
+                        data={"items": [_out(p) for p in rows], "total": total, "page_size": page_size, "next_cursor": nxt})
 
 
 @router.get("/{payment_id}/status", status_code=status.HTTP_200_OK)

@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import { CaretRight, MagnifyingGlass, Phone, Plus, UserCheck, Users, X } from "phosphor-react-native";
 import { Reveal } from "@/components/motion";
@@ -10,7 +10,7 @@ import { useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
 import { callPhone, telUrl } from "@/lib/phone";
 import { color, radius, space, type } from "@/lib/theme";
-import { fetchAll, useData } from "@/lib/use-data";
+import { useData, usePaged } from "@/lib/use-data";
 
 type R = { id: string; full_name: string; phone: string; room_number?: string; bed_number?: string; status: string; kyc_status?: string; portal_enabled?: boolean; kyc_days_left?: number | null };
 
@@ -27,18 +27,17 @@ export default function ResidentsTab() {
   const currentProp = props.find((p) => p.id === current);
   const [status, setStatus] = useState("ACTIVE");
   const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   const wide = useWide();
-  const list = useData<R[]>(current ? `/residents?status=${status}&property_id=${current}` : null, fetchAll);
+  // One page at a time, newest first; the search runs on the server, over everyone in the home.
+  const list = usePaged<R>(current ? `/residents?status=${status}&property_id=${current}&page=1&page_size=50${search ? `&q=${encodeURIComponent(search)}` : ""}` : null);
   const pending = useData<{ items: unknown[] }>(current ? `/residents/pending-approvals?property_id=${current}` : null);
   const reloadList = list.reload;
   const reloadPending = pending.reload;
   useFocusEffect(useCallback(() => { reloadProps(); reloadList(); reloadPending(); }, [reloadProps, reloadList, reloadPending]));
 
-  const items = useMemo(() => {
-    const all = list.data ?? [];
-    const t = q.trim().toLowerCase();
-    return t ? all.filter((r) => r.full_name.toLowerCase().includes(t) || r.phone.includes(t) || (r.room_number ?? "").includes(t)) : all;
-  }, [list.data, q]);
+  const items = list.items;
   const waiting = listOf(pending.data as never).length;
 
   const emptyState = q ? (
@@ -65,7 +64,7 @@ export default function ResidentsTab() {
 
   return (
     <Screen onRefresh={() => { reloadProps(); list.reload(); pending.reload(); }} refreshing={list.refreshing}>
-      <Header back={false} title="Residents" sub={!list.loading && items.length ? `${items.length} ${items.length === 1 ? "person" : "people"}` : undefined} action={current ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => router.push({ pathname: "/manage/add-resident", params: { property: current } })} /> : undefined} />
+      <Header back={false} title="Residents" sub={!list.loading && list.total ? `${list.total} ${list.total === 1 ? "person" : "people"}` : undefined} action={current ? <SmallButton label="Add" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => router.push({ pathname: "/manage/add-resident", params: { property: current } })} /> : undefined} />
       <PropertyPicker props={props} value={current} onChange={setCurrent} />
       {waiting ? (
         <Card onPress={() => router.push("/manage/approvals")} style={{ flexDirection: "row", alignItems: "center", gap: space(3), marginBottom: space(4), borderColor: color.accent, paddingVertical: space(3) }}>
@@ -115,6 +114,12 @@ export default function ResidentsTab() {
               </View>
             </Reveal>
           ))}
+          {list.hasMore || list.moreError ? (
+            <View style={{ paddingVertical: space(3), gap: space(2) }}>
+              {list.moreError ? <ErrorBox message={list.moreError} onRetry={list.loadMore} /> : null}
+              {list.hasMore ? <Button title={`Show more (${items.length} of ${list.total})`} variant="secondary" onPress={list.loadMore} loading={list.loadingMore} /> : null}
+            </View>
+          ) : null}
         </Card>
       ) : emptyState}
     </Screen>

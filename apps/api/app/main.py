@@ -179,6 +179,29 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
         "This was already saved, or it clashes with another record. Refresh and check before trying again."))
 
 
+DATABASE_BUSY = ("The database is busy or over its daily limit right now, so nothing was shown or changed. "
+                 "Please try again in a few minutes.")
+DATABASE_RETRY_SECONDS = 60
+
+
+async def database_unavailable_handler(request: Request, exc: Exception):
+    logger.error("request_id=%s database unavailable (%s) on %s %s", getattr(request.state, "request_id", "-"),
+                 type(exc).__name__, request.method, request.url.path)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=ErrorResponse(success=False, error=ErrorDetail(
+            code="DATABASE_UNAVAILABLE", message=DATABASE_BUSY, details={"retry_after_seconds": DATABASE_RETRY_SECONDS},
+        )).model_dump(mode="json"),
+        headers={"Retry-After": str(DATABASE_RETRY_SECONDS), "X-Request-ID": getattr(request.state, "request_id", "-")},
+    )
+
+
+from app.firestore_db.fsutil import DATABASE_DOWN  # noqa: E402
+
+for _exc in DATABASE_DOWN:
+    app.add_exception_handler(_exc, database_unavailable_handler)
+
+
 def safe_traceback(exc: BaseException) -> str:
     """The stack (file, line, function) of an error and of what caused it, without any message text."""
     import traceback
