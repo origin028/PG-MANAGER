@@ -535,7 +535,8 @@ def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Op
     """Never raises: an alert failing must not fail the action that triggered it.
 
     Alerts sharing a dedupe_key are kept as one unread alert, moved back to the top with a count, so
-    one person repeating an action cannot bury the owner's other alerts."""
+    one person repeating an action cannot bury the owner's other alerts. Owners' phones get a push for
+    a new alert, sent in the background; repeats of one still unread do not buzz the phone again."""
     try:
         col = db().collection("notifications")
         batch, earlier = db().batch(), 0
@@ -554,6 +555,11 @@ def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Op
         batch.commit()
     except Exception as exc:  # noqa: BLE001
         logger.error(f"[notifications] owner alert '{kind}' was not saved: {type(exc).__name__}")
+        return
+    if not earlier:
+        from app.firestore_db.push import push_owners_later
+
+        push_owners_later(company_id, title, body, link)
 
 
 def _inbox_query(company_id: str, user_id: str, is_owner: bool):
@@ -648,8 +654,21 @@ def save_device_token(user_id: str, token: str, platform: str, device_name: Opti
     doc_id = hashlib.sha256(f"{user_id}:{token}".encode()).hexdigest()[:40]
     doc = {"user_id": user_id, "device_token": token, "platform": platform, "device_name": device_name,
            "is_active": True, "last_seen_at": now_iso()}
-    db().collection("device_tokens").document(doc_id).set(doc)
+    col = db().collection("device_tokens")
+    for other in col.where("device_token", "==", token).stream():  # a phone alerts only whoever signed in on it last
+        if other.id != doc_id:
+            other.reference.delete()
+    col.document(doc_id).set(doc)
     return {"id": doc_id, **doc}
+
+
+def forget_device_token(token: str) -> int:
+    """Sign-out: this phone gets no more alerts. Knowing the token is enough, so it works after the session expired."""
+    n = 0
+    for s in db().collection("device_tokens").where("device_token", "==", token).stream():
+        s.reference.delete()
+        n += 1
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -731,7 +750,10 @@ def _shift(month: str, by: int) -> str:
 
 def finance_report(company_id: str, property_id: Optional[str], month: str, months: int) -> dict:
     """Definitions follow finance_service.month_summary. A home that was switched off keeps its history here."""
+    from app.firestore_db import expenses
+
     props = [_with_id(d) for d in db().collection("properties").where("company_id", "==", company_id).stream()]
+    spent_in = expenses.spent_by_month([p["id"] for p in props if not property_id or p["id"] == property_id])
     payments, residents, charges, deposits, beds = [], [], [], [], 0
     for p in props:
         if property_id and p["id"] != property_id:
@@ -785,10 +807,14 @@ def finance_report(company_id: str, property_id: Optional[str], month: str, mont
             unpaid += sum(max(0.0, rent_billed(r, m) - rent_paid.get((r["id"], m), 0.0)) for r in residents if r["id"] not in left_on)
         moved = {t: round(sum(float(e["amount"]) for e in deposits if e["type"] == t and to_local(e["created_at"])[:7] == m), 2)
                  for t in ("DEPOSIT_RECEIVED", "DEPOSIT_REFUNDED")}
+        by_category = spent_in.get(m, {})  # whole paise
+        spent = sum(by_category.values()) / 100
+        profit = round(collected - spent, 2)
         return {
             "month": m, "is_current": m == current, "collected": collected, "collected_by_mode": by_mode,
-            "payment_count": len(paid), "spent": 0.0, "spent_by_category": {}, "profit": collected,
-            "margin_percent": 100.0 if collected else None, "billed": billed, "billed_paid": billed_paid,
+            "payment_count": len(paid), "spent": spent,
+            "spent_by_category": {k: v / 100 for k, v in sorted(by_category.items(), key=lambda x: -x[1])},
+            "profit": profit, "margin_percent": round(profit / collected * 100, 1) if collected else None, "billed": billed, "billed_paid": billed_paid,
             "collection_rate_percent": round(min(billed_paid, billed) / billed * 100, 1) if billed else None,
             "unpaid_now": round(unpaid, 2), "residents": n, "joined": joined, "left": left, "net_growth": joined - left,
             "beds": beds, "occupancy_percent": round(min(n, beds) / beds * 100, 1) if beds else None,

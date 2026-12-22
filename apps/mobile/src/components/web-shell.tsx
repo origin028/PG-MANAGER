@@ -3,15 +3,16 @@ import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
-  Megaphone, QrCode, SignOut, User, UserPlus, Users, Wallet,
+  Megaphone, QrCode, Receipt, SignOut, User, UserPlus, Users, Wallet,
 } from "phosphor-react-native";
 import { Brand } from "@/components/brand";
 import { confirmAction } from "@/components/kit";
+import { useFeatures } from "@/lib/features";
 import { useSession, type Role } from "@/lib/session";
 import { color, radius, space, type } from "@/lib/theme";
 import { fx } from "@/lib/fx";
 
-type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean };
+type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean; feature?: "attendance" };
 const OWNER: { group?: string; items: Item[] }[] = [
   { items: [
     { href: "/owner", label: "Home", icon: House },
@@ -21,6 +22,7 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/owner/money", label: "Payments", icon: Wallet, match: ["/manage/confirm-payments"] },
     { href: "/manage/properties", label: "Properties", icon: Buildings },
     { href: "/manage/finance", label: "Finance", icon: ChartBar },
+    { href: "/manage/expenses", label: "Expenses", icon: Receipt },
     { href: "/manage/reports", label: "Reports", icon: ChartLineUp },
   ] },
   { group: "Day to day", items: [
@@ -29,7 +31,7 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/manage/announcements", label: "Announcements", icon: Megaphone },
     { href: "/manage/leads", label: "Leads", icon: UserPlus },
     { href: "/manage/staff", label: "Staff", icon: IdentificationBadge },
-    { href: "/manage/attendance", label: "Attendance", icon: Fingerprint },
+    { href: "/manage/attendance", label: "Attendance", icon: Fingerprint, feature: "attendance" },
   ] },
   { group: "Setup", items: [
     { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
@@ -66,6 +68,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
   const { me, signOut } = useSession();
   const nav = mode === "owner" ? OWNER : mode === "kitchen" ? KITCHEN : RESIDENT;
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
+  const features = useFeatures();
 
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
@@ -77,7 +80,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
           {nav.map((g, gi) => (
             <View key={gi} style={{ marginBottom: space(3) }}>
               {g.group ? <Text style={[type.small, { color: color.ink3, fontWeight: "600", paddingHorizontal: space(3), marginBottom: space(1) }]}>{g.group}</Text> : null}
-              {g.items.map((it) => {
+              {g.items.filter((it) => !it.feature || features[it.feature]).map((it) => {
                 const on = !it.disabled && isActive(path, it);
                 const Icon = it.icon;
                 return (
