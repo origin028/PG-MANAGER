@@ -177,6 +177,12 @@ class Settings(BaseSettings):
     MEAL_DEMO_OPEN: bool = False  # development only: some meal is always "being served" so scanning can be demoed at any hour  # scanning allowed this long before/after the menu's serving window  # rent is due on this day of the billing month
 
     LOG_LEVEL: str = "INFO"
+    # Optional crash reporting. Off unless set, and only if the sentry-sdk package is installed (it is not in
+    # requirements.txt by default). No request bodies, headers, cookies or user details are ever sent.
+    SENTRY_DSN: str = ""
+    # GET /api/v1/health/deep (reads Firestore once) accepts this in an X-Health-Key header, for an uptime
+    # monitor. Empty: only a signed-in owner can call it. Use 32+ random characters.
+    HEALTH_CHECK_KEY: str = ""
 
     # ---- Derived helpers ---------------------------------------------------
     @property

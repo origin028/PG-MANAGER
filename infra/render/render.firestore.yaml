@@ -1,0 +1,140 @@
+# Render Blueprint - the LIVE setup: API on Render, data in Google Firestore (DATA_BACKEND=firestore).
+# render.yaml next to this file is the older PostgreSQL setup; do not sync both.
+# Create in the COMPANY Render account: New > Blueprint > pick this repo > this file path.
+# Step-by-step guide: docs/DEPLOY.md ("Render with Firestore"). Never put secret values in git.
+#
+# Before the first sync, create an Environment Group named "pg-firestore-secrets" with:
+#   SECRET_KEY                  >= 32 random characters (JWT signing key)
+#   ENCRYPTION_KEY              Fernet key; encrypts ID photos. Losing or changing it makes them unreadable.
+#   ADMIN_REGISTRATION_SUPER_KEY random; production refuses the published dev value
+#   ATTENDANCE_DEVICE_KEY       random (fingerprint machine bridge), optional
+#   BREVO_API_KEY, BREVO_FROM_EMAIL  (or the SMTP_*/RESEND_*/MAILJET_* set matching EMAIL_PROVIDER below)
+#   CORS_ORIGINS                exact web app and landing site addresses, comma separated, never "*"
+#   APP_URL                     the resident/owner web app address (links in emails)
+#   STAFF_APP_URL               the staff web app address, if separate (empty: APP_URL)
+#   GOOGLE_CLOUD_PROJECT        the Firebase/Google Cloud project id that holds the Firestore database
+#   UPI_PAYEE_VPA, UPI_PAYEE_NAME   the business's one UPI ID and the name residents see (required, no default)
+#   RENT_BILLING_START_MONTH    YYYY-MM: first month whose unpaid rent stays owed (required in production)
+#   OWNER_INVITE_EMAIL          the owner's own email address (sends the "create your password" link once)
+#   HEALTH_CHECK_KEY            optional: lets an uptime monitor call /api/v1/health/deep
+#   SENTRY_DSN                  optional crash reports; also needs sentry-sdk in requirements.txt
+# and, in the same group, a Secret File named  firestore-service-account.json  holding the JSON key of a
+# Google service account with the "Cloud Datastore User" role on that project. Render mounts it at
+# /etc/secrets/firestore-service-account.json; GOOGLE_APPLICATION_CREDENTIALS below points there.
+#
+# Plan names/prices change - confirm on render.com/pricing before syncing.
+
+services:
+  - type: web
+    name: pg-api
+    runtime: docker
+    region: singapore
+    plan: starter            # paid and always on. The free plan sleeps and drops scheduled work: not for rent data.
+    numInstances: 1          # one process: rate limits and sign-in lockouts are kept in memory (see Dockerfile)
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    healthCheckPath: /api/v1/health   # answers without any Firestore read, so health pings cost nothing
+    autoDeploy: false        # deploys are deliberate: trigger after CI is green
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: DATA_BACKEND
+        value: firestore
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firestore-service-account.json
+      - key: EMAIL_PROVIDER
+        value: BREVO           # Render blocks SMTP on some plans; Brevo, Resend and Mailjet send over HTTPS
+      - key: PUSH_PROVIDER
+        value: EXPO
+      - key: PAYMENT_GATEWAY_PROVIDER
+        value: AUTO
+      - key: LICENSE_ENFORCED
+        value: "false"
+      - key: PG_TIMEZONE
+        value: Asia/Kolkata
+      - key: LOG_LEVEL
+        value: INFO
+      - key: FORWARDED_ALLOW_IPS
+        # Trust only Render's private proxy network. Never "*": uvicorn would then take the
+        # left-most X-Forwarded-For entry, which the visitor controls, and per-IP rate limits
+        # could be dodged. After the first deploy, check that request logs show real visitor
+        # IPs (ip=...) and not a 10.x address for everyone (see docs/DEPLOY.md).
+        value: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1"
+      - fromGroup: pg-firestore-secrets
+
+  # Daily jobs, 09:00-09:20 IST (Render cron times are UTC). Each one is safe to run twice; a resident
+  # gets at most one email a day from all of them together. The commands must match the job names in
+  # apps/api/app/tasks/firestore_jobs.py (`python -m app.tasks.firestore_jobs daily` runs all three in order).
+  - type: cron
+    name: pg-kyc-deadlines
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    schedule: "30 3 * * *"   # 09:00 IST: tell residents (and the owner) whose app access paused at the KYC deadline
+    dockerCommand: python -m app.tasks.firestore_jobs kyc-deadlines
+    envVars:               # written out in full: Render blueprints don't reliably support YAML anchors
+      - key: ENVIRONMENT
+        value: production
+      - key: DATA_BACKEND
+        value: firestore
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firestore-service-account.json
+      - key: EMAIL_PROVIDER
+        value: BREVO
+      - key: PUSH_PROVIDER
+        value: EXPO
+      - key: PG_TIMEZONE
+        value: Asia/Kolkata
+      - fromGroup: pg-firestore-secrets
+
+  - type: cron
+    name: pg-kyc-reminders
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    schedule: "40 3 * * *"   # 09:10 IST: "please finish your KYC", 2 days before the deadline
+    dockerCommand: python -m app.tasks.firestore_jobs kyc-reminders
+    envVars:               # written out in full: Render blueprints don't reliably support YAML anchors
+      - key: ENVIRONMENT
+        value: production
+      - key: DATA_BACKEND
+        value: firestore
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firestore-service-account.json
+      - key: EMAIL_PROVIDER
+        value: BREVO
+      - key: PUSH_PROVIDER
+        value: EXPO
+      - key: PG_TIMEZONE
+        value: Asia/Kolkata
+      - fromGroup: pg-firestore-secrets
+
+  - type: cron
+    name: pg-rent-reminders
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    schedule: "50 3 * * *"   # 09:20 IST: rent and bills due within 3 days, or overdue
+    dockerCommand: python -m app.tasks.firestore_jobs rent-reminders
+    envVars:               # written out in full: Render blueprints don't reliably support YAML anchors
+      - key: ENVIRONMENT
+        value: production
+      - key: DATA_BACKEND
+        value: firestore
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firestore-service-account.json
+      - key: EMAIL_PROVIDER
+        value: BREVO
+      - key: PUSH_PROVIDER
+        value: EXPO
+      - key: PG_TIMEZONE
+        value: Asia/Kolkata
+      - fromGroup: pg-firestore-secrets

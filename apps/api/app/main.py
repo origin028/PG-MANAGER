@@ -8,6 +8,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.router import api_router
+from app.core import error_reporting
 from app.core.config import settings
 from app.core.exceptions import ConflictError, PGException
 from app.core.http import BodySizeLimitMiddleware, RequestContextMiddleware
@@ -20,6 +21,8 @@ async def lifespan(app: FastAPI):
     # Startup lifecycle
     setup_logging()
     logger.info(f"Starting {settings.PROJECT_NAME} v{settings.VERSION} [{settings.ENVIRONMENT}]")
+    if error_reporting.init():
+        logger.info("Crash reporting is on (SENTRY_DSN).")
 
     if settings.DATA_BACKEND.strip().lower() == "firestore":
         logger.info("DATA_BACKEND=firestore: skipping Postgres connectivity check and role bootstrap.")
@@ -176,12 +179,27 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
         "This was already saved, or it clashes with another record. Refresh and check before trying again."))
 
 
+def safe_traceback(exc: BaseException) -> str:
+    """The stack (file, line, function) of an error and of what caused it, without any message text."""
+    import traceback
+
+    lines, seen = [], set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        lines.append(f"{type(exc).__module__}.{type(exc).__name__}")
+        lines += [f"  {f.filename}:{f.lineno} in {f.name}" for f in traceback.extract_tb(exc.__traceback__)]
+        exc = exc.__cause__ or exc.__context__
+    return "\n".join(lines)
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(
-        "request_id=%s unhandled error on %s %s", getattr(request.state, "request_id", "-"),
-        request.method, request.url.path, exc_info=True,
-    )
+    request_id = getattr(request.state, "request_id", "-")
+    # Where it broke and what kind of error, but not the error's message or values: those can hold a
+    # resident's phone number, email or ID details, and logs are kept and shared with the host.
+    logger.error("request_id=%s unhandled %s on %s %s\n%s", request_id, type(exc).__name__,
+                 request.method, request.url.path, safe_traceback(exc))
+    error_reporting.capture(exc, request_id)
     res = JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=ErrorResponse(
@@ -192,6 +210,8 @@ async def global_exception_handler(request: Request, exc: Exception):
                 details=None,
             ),
         ).model_dump(mode="json"),
+        # This response skips the request middleware, so add the id here: it is what a resident reads out to support.
+        headers={"X-Request-ID": request_id},
     )
     return res
 
