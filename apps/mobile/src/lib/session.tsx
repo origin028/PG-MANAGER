@@ -31,10 +31,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       setMe(await api<Me>("/auth/me"));
     } catch (e) {
-      setMe(null);
-      // No signal or a struggling server is not a signed-out user: the tokens are still good.
+      // Only 401/403 mean signed out. No signal, a struggling server or anything else unexpected
+      // keeps the tokens and shows Retry (the Gate's loadError screen).
       const s = e instanceof ApiError ? e.status : 0;
-      if (s === 0 || s === 408 || s === 429 || s >= 500) throw e;
+      if (s !== 401 && s !== 403) throw e;
+      await tokenStore.clear();
+      await clearLocalUserData();
+      setMe(null);
     }
   }, []);
 

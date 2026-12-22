@@ -72,13 +72,7 @@ function Gate() {
       </View>
     );
   }
-  if (!ready) {
-    return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: color.bg }}>
-        <ActivityIndicator color={color.ink} />
-      </View>
-    );
-  }
+  if (!ready) return <Starting />;
   const stack = (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg }, animation: "fade" }}>
       <Stack.Screen name="new-complaint" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
@@ -89,6 +83,26 @@ function Gate() {
   );
   // Desktop browsers get a sidebar dashboard; phones keep the app layout.
   return wide && mode ? <WebShell mode={mode}>{stack}</WebShell> : stack;
+}
+
+/** First load. The server sleeps when nobody has used it for a while and can take up to a minute
+ * to wake, so after a few seconds say so instead of showing a spinner that looks stuck. */
+function Starting() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: space(3), padding: space(6), backgroundColor: color.bg }}>
+      <ActivityIndicator color={color.ink} />
+      {slow ? (
+        <Text accessibilityLiveRegion="polite" style={[type.body, { color: color.ink3, textAlign: "center", maxWidth: 320 }]}>
+          Waking up the server. This can take up to a minute the first time.
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 /** Remounted by `key={mode}` so every screen re-reads the freshly mutated `color.*` tokens. */

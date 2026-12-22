@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import complaint_photos, kyc, meals, ops, repo
+from app.firestore_db import complaint_photos, kyc, meals, ops, privacy, repo
 from app.firestore_db.auth_deps import FSUser, require_active_resident
 from app.schemas.common import APIResponse
 
@@ -255,6 +255,7 @@ async def submit_my_kyc(request: Request, current_user: FSUser = Depends(require
         kyc.check_birth_date(patch["date_of_birth"])
 
     photos = await kyc.read_photos(form)
+    patch.update(privacy.consent_fields(form.get("consent_version")))  # the "I agree" box ticked before sending
     ops.submit_kyc(r["id"], patch, photos)
     ops.notify_owners(r["company_id"], title=f"KYC to check: {r.get('full_name')}",
                       body=f"{r.get('full_name')} uploaded their ID documents. Review and verify them.",

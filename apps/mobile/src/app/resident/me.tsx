@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Alert, Platform, Text, View } from "react-native";
 import { router } from "expo-router";
-import { CaretRight, DoorOpen, HandCoins, Moon, Phone, Sun } from "phosphor-react-native";
+import { CaretRight, DoorOpen, HandCoins, Moon, Phone, ShieldCheck, Sun, Trash } from "phosphor-react-native";
 import { Avatar, confirmAction } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { api } from "@/lib/api";
+import { PRIVACY_URL, openLegal } from "@/lib/legal";
 import { useProtectedImage } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
@@ -27,6 +28,7 @@ export default function Me() {
   const [exitBusy, setExitBusy] = useState(false);
   const [exitError, setExitError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [deletion, setDeletion] = useState<{ busy: boolean; sent: boolean; error: string | null }>({ busy: false, sent: false, error: null });
 
   const confirmOut = () => {
     if (Platform.OS === "web") return signOut();
@@ -39,6 +41,13 @@ export default function Me() {
       const r = await api<{ status: string }>("/resident/exit-request", { method: "POST" });
       setStatus(r.status);
     } catch (e) { setExitError((e as Error).message); } finally { setExitBusy(false); }
+  }
+  async function requestDeletion() {
+    setDeletion({ busy: true, sent: false, error: null });
+    try {
+      await api("/resident/deletion-request", { method: "POST", json: {} });
+      setDeletion({ busy: false, sent: true, error: null });
+    } catch (e) { setDeletion({ busy: false, sent: false, error: (e as Error).message }); }
   }
   const residentStatus = status ?? p.data?.status;
   const avatarUri = useProtectedImage(p.data?.avatar_url);
@@ -106,6 +115,31 @@ export default function Me() {
               <Body>Exit requested. Your PG will reach out about your move-out.</Body>
             </Card>
           ) : null}
+
+          <H2>Privacy</H2>
+          {PRIVACY_URL ? (
+            <Card onPress={() => openLegal(PRIVACY_URL)} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+              <ShieldCheck size={20} color={color.ink} />
+              <Text style={[type.label, { color: color.ink, flex: 1 }]}>Privacy Policy and Terms</Text>
+              <CaretRight size={18} color={color.ink3} />
+            </Card>
+          ) : null}
+          <Card style={{ marginTop: space(3), gap: space(2) }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+              <Trash size={20} color={color.ink} />
+              <Text style={[type.label, { color: color.ink }]}>Delete my account</Text>
+            </View>
+            {deletion.sent ? (
+              <Body>Request sent. Your PG will contact you before anything is deleted. Payment records they must keep by law stay.</Body>
+            ) : (
+              <>
+                <Body muted>Ask your PG to delete your account and personal data. Rent and payment records may have to be kept.</Body>
+                {deletion.error ? <ErrorBox message={deletion.error} /> : null}
+                <Button title="Request deletion" variant="secondary" loading={deletion.busy}
+                  onPress={() => confirmAction("Ask to delete your account?", "Your PG will be told and will contact you. Nothing is deleted until they do.", "Send request", requestDeletion)} />
+              </>
+            )}
+          </Card>
         </>
       )}
       <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />

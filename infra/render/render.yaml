@@ -1,4 +1,5 @@
-# Render Blueprint - Origin PG Management API.
+# Render Blueprint - Origin PG Management API, PostgreSQL setup (NOT the live one).
+# The live API uses Firestore: see render.firestore.yaml next to this file.
 # Create in the COMPANY Render account: New > Blueprint > pick this repo > this file path.
 #
 # Before the first sync, create an Environment Group named "pg-secrets" in the Render dashboard with:

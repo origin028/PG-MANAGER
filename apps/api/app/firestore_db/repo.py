@@ -1006,6 +1006,7 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
         "date_of_birth": extra.get("date_of_birth"), "gender": extra.get("gender"), "occupation": extra.get("occupation"),
         "emergency_contact_name": extra.get("emergency_contact"), "id_proof_type": id_proof_type(photos),
         **{k: extra.get(k) for k in ("house_flat_no", "street", "landmark", "city", "state", "pincode")},
+        **{k: extra[k] for k in ("kyc_consent_version", "kyc_consent_at") if extra.get(k)},
         "created_at": now_iso(), "updated_at": now_iso(),
     }
 

@@ -3,6 +3,9 @@
  * owner/kitchen login path. See eas.json for the build profiles that set this. */
 const isAdmin = process.env.EXPO_PUBLIC_APP_VARIANT === "admin";
 
+// Production builds stop here if the server address is missing or local, or demo mode is on.
+require("./build-env").checkBuildEnv();
+
 module.exports = {
   expo: {
     name: isAdmin ? "Smart Group Admin" : "Smart Group PG's",
@@ -30,12 +33,14 @@ module.exports = {
       },
       predictiveBackGestureEnabled: false,
       package: isAdmin ? "com.originliving.admin" : "com.originliving.app",
+      // No microphone: the app never records audio or video. blockedPermissions also strips it if
+      // any library's own manifest asks for it (expo-camera/expo-image-picker would by default).
       permissions: [
-        "android.permission.RECORD_AUDIO",
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT",
         "android.permission.CAMERA",
       ],
+      blockedPermissions: ["android.permission.RECORD_AUDIO"],
     },
     web: {
       favicon: "./assets/favicon.png",
@@ -48,12 +53,17 @@ module.exports = {
       ["expo-image-picker", {
         photosPermission: "Choose ID documents and complaint photos.",
         cameraPermission: "Take photos of your ID documents and complaints.",
+        microphonePermission: false,
       }],
       ["expo-local-authentication", { faceIDPermission: "Unlock the owner dashboard with Face ID." }],
       "expo-status-bar",
       "expo-image",
       "expo-font",
-      ["expo-camera", { cameraPermission: "Scan resident meal passes and take photos of documents." }],
+      ["expo-camera", {
+        cameraPermission: "Scan resident meal passes and take photos of documents.",
+        microphonePermission: false,
+        recordAudioAndroid: false,
+      }],
       "expo-sharing",
       ["expo-notifications", { color: "#2f6b47" }],
       "./plugins/withUpiAndroidQueries",

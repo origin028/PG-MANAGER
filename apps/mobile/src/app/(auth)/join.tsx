@@ -2,9 +2,11 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ArrowLeft, Clock } from "phosphor-react-native";
+import { ConsentBox } from "@/components/consent";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Body, Button, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { POLICY_VERSION } from "@/lib/legal";
 import { goBack } from "@/lib/nav";
 import { color, space, type } from "@/lib/theme";
 
@@ -18,6 +20,7 @@ export default function Join() {
   const { home } = useLocalSearchParams<{ home?: string }>();
   const [step, setStep] = useState(0);
   const [later, setLater] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [homes, setHomes] = useState<Home[]>([]);
   const [f, setF] = useState({
     full_name: "", date_of_birth: "", gender: "Female", occupation: "", primary_phone: "", email: "", emergency_contact: "",
@@ -53,7 +56,7 @@ export default function Join() {
     try {
       const form = new FormData();
       Object.entries({ ...f, primary_phone: f.primary_phone.replace(/\D/g, "").slice(-10), verification_method: skipDocs ? "LATER" : method }).forEach(([k, v]) => form.append(k, v));
-      if (!skipDocs) await appendDocs(form, method, docs);
+      if (!skipDocs) { form.append("consent_version", POLICY_VERSION); await appendDocs(form, method, docs); }
       const d = await api<{ email_masked?: string }>("/auth/resident/register/otp/request", { method: "POST", body: form, auth: false });
       setSentTo(d.email_masked ?? f.email);
       setStep(3);
@@ -131,8 +134,9 @@ export default function Join() {
         <>
           <Title sub="Clear photos, all four corners visible. Stored encrypted; only the owner can see them.">Your ID</Title>
           <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} />
+          <ConsentBox checked={agreed} onChange={setAgreed} />
           {error ? <View style={{ marginTop: space(4) }}><ErrorBox message={error} /></View> : null}
-          <Button title="Submit and verify email" onPress={() => submit(false)} loading={busy && !later} disabled={!valid[2] || busy} style={{ marginTop: space(6) }} />
+          <Button title="Submit and verify email" onPress={() => submit(false)} loading={busy && !later} disabled={!valid[2] || !agreed || busy} style={{ marginTop: space(6) }} />
           <Pressable onPress={() => submit(true)} disabled={busy} style={{ marginTop: space(5), alignSelf: "center", opacity: busy ? 0.4 : 1 }} accessibilityRole="button">
             <Text style={[type.label, { color: color.ink }]}>{busy && later ? "Sending..." : "Add ID photos later"}</Text>
           </Pressable>

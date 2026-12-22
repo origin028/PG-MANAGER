@@ -44,6 +44,10 @@ if FIRESTORE:
     from app.api.v1.firestore_endpoints import audit_logs as fs_audit_logs
 
     audit_logs_router = fs_audit_logs.router
+    from app.api.v1.firestore_endpoints import privacy as privacy_module
+
+    resident_mobile.router.include_router(privacy_module.resident_router)
+    public_router.include_router(privacy_module.public_router)
 else:
     from app.api.v1.endpoints import (
         attendance, auth, beds, complaints, deposits, food_menus, kitchen, notifications,
