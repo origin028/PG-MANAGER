@@ -4,16 +4,17 @@ import { Text, View } from "react-native";
 import { Bed, Plus } from "phosphor-react-native";
 import { PropertyPicker, Header, NoPropertyState, SmallButton } from "@/components/kit";
 import { Reveal } from "@/components/motion";
-import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, StatStrip, tap } from "@/components/ui";
+import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } from "@/components/ui";
 import { useWide } from "@/lib/layout";
 import { useProperties } from "@/lib/owner";
 import { roomTypeLabel } from "@/lib/rooms";
-import { color, rupees, space, type } from "@/lib/theme";
+import { brandBlack, color, onBrandBlack, radius, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Room = { id: string; room_number: string; floor_number: number; room_type: string; base_rent: number; total_beds: number; occupied_beds: number; available_beds: number; is_active: boolean };
 type Floor = { floor_number: number; rooms: Room[]; total_rooms: number; total_beds: number; occupied_beds: number; available_beds: number };
 type Capacity = { total_capacity: number; used_beds: number; remaining_beds: number };
+type HomeOverview = { homes: { id: string; residents: number }[] };
 
 function BedDots({ total, occupied }: { total: number; occupied: number }) {
   return (
@@ -31,9 +32,11 @@ export default function RoomsTab() {
   const currentProp = props.find((p) => p.id === current);
   const fw = useData<{ floors: Floor[] }>(current ? `/rooms/floor-wise?property_id=${current}` : null);
   const cap = useData<Capacity>("/company/bed-capacity");
+  const ov = useData<HomeOverview>("/reports/homes");
   const reload = fw.reload;
   const reloadCap = cap.reload;
-  useFocusEffect(useCallback(() => { reloadProps(); reload(); reloadCap(); }, [reloadProps, reload, reloadCap]));
+  const reloadOv = ov.reload;
+  useFocusEffect(useCallback(() => { reloadProps(); reload(); reloadCap(); reloadOv(); }, [reloadProps, reload, reloadCap, reloadOv]));
 
   // Archived rooms (deleted with history) are kept for records but not shown on the floor plan.
   const floors = (fw.data?.floors ?? []).map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.is_active) })).filter((f) => f.rooms.length)
@@ -43,19 +46,45 @@ export default function RoomsTab() {
   const totals = floors.reduce((a, f) => ({ beds: a.beds + f.total_beds, occ: a.occ + f.occupied_beds }), { beds: 0, occ: 0 });
   const allRooms = floors.flatMap((f) => f.rooms);
   const totalRoomsCount = allRooms.length;
+  const freeBedsCount = Math.max(0, totals.beds - totals.occ);
   const emptyRoomsCount = allRooms.filter((r) => r.occupied_beds === 0).length;
+  const occupancyPct = totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0;
+  const homeMatch = current ? ov.data?.homes?.find((h) => h.id === current) : undefined;
+  const residentsCount = homeMatch ? homeMatch.residents : totals.occ;
+
+  const statItems: { label: string; value: string | number; highlight?: string }[] = [
+    { label: "Total Rooms", value: totalRoomsCount },
+    { label: "Total Beds", value: totals.beds },
+    { label: "Beds Filled", value: totals.occ },
+    { label: "Beds Free", value: freeBedsCount, highlight: "#9fd9b8" },
+    { label: "Empty Rooms", value: emptyRoomsCount },
+    { label: "Occupancy", value: `${occupancyPct}%`, highlight: "#9fd9b8" },
+    { label: "Residents", value: residentsCount },
+  ];
 
   return (
-    <Screen onRefresh={() => { fw.reload(); cap.reload(); }} refreshing={fw.refreshing}>
+    <Screen onRefresh={() => { fw.reload(); cap.reload(); ov.reload(); }} refreshing={fw.refreshing}>
       <Header back={false} title="Rooms" sub={props.length > 1 ? undefined : currentProp?.name}
         action={current ? <SmallButton label="Add room" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} /> : undefined} />
       <PropertyPicker props={props} value={current} onChange={setCurrent} />
-      {floors.length ? (
-        <StatStrip tone="brand" style={{ marginBottom: space(4) }} items={[
-          { label: `of ${totals.beds} beds free`, value: totals.beds - totals.occ },
-          { label: `of ${totalRoomsCount} rooms empty`, value: emptyRoomsCount },
-          { label: "occupied", value: `${totals.beds ? Math.round((totals.occ / totals.beds) * 100) : 0}%` },
-        ]} />
+      {cap.data ? (
+        <Card tone="cream" style={{ marginBottom: space(4) }}>
+          <Body>Bed capacity on your plan: {cap.data.used_beds} of {cap.data.total_capacity} used ({cap.data.remaining_beds} left).</Body>
+        </Card>
+      ) : null}
+      {current && floors.length ? (
+        <View style={{ backgroundColor: brandBlack, borderRadius: radius.lg, padding: space(4), marginBottom: space(4), gap: space(3) }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(3) }}>
+            {statItems.map((st) => (
+              <View key={st.label} style={{ width: wide ? "25%" : "33.33%", paddingRight: space(2) }}>
+                <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.5, color: st.highlight ?? onBrandBlack, fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit>
+                  {st.value}
+                </Text>
+                <Text style={[type.small, { color: "#ffffffb8" }]} numberOfLines={1}>{st.label}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
       ) : null}
       {floors.length ? (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(4) }}>
@@ -92,7 +121,7 @@ export default function RoomsTab() {
                         <Text style={[type.small, { fontWeight: "600", color: r.available_beds ? color.ok : color.ink3 }]}>{r.available_beds ? `${r.available_beds} free` : "Full"}</Text>
                       </View>
                       <BedDots total={r.total_beds} occupied={r.occupied_beds} />
-                      <Body muted style={{ fontSize: 13 }}>{roomTypeLabel(r.room_type)}, {rupees(r.base_rent)}</Body>
+                      <Body muted style={{ fontSize: 13 }}>{roomTypeLabel(r.room_type)}</Body>
                     </Card>
                   </Reveal>
                 ))}
@@ -108,11 +137,6 @@ export default function RoomsTab() {
           action={<Button title="Add room" onPress={() => router.push({ pathname: "/manage/room/new", params: { property: current } })} />}
         />
       )}
-      {cap.data ? (
-        <Card tone="cream" style={{ marginTop: space(2) }}>
-          <Body>Bed capacity on your plan: {cap.data.used_beds} of {cap.data.total_capacity} used ({cap.data.remaining_beds} left).</Body>
-        </Card>
-      ) : null}
     </Screen>
   );
 }

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
+import { DatePickerField } from "@/components/date-picker-field";
 import { PropertyPicker, Header, NoPropertyState, digits, goBack } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Screen } from "@/components/ui";
@@ -26,7 +27,7 @@ export default function AddResident() {
   const { props, current, setCurrent, loading } = useProperties();
   const company = useData<{ kyc_deadline_days?: number; deposit_refund_percent?: number }>("/settings/company");
   const days = company.data?.kyc_deadline_days ?? 7;
-  const [f, setF] = useState({ full_name: "", phone: "", email: "", monthly_rent: "", security_deposit: "" });
+  const [f, setF] = useState({ full_name: "", phone: "", email: "", check_in_date: localToday(), monthly_rent: "", security_deposit: "" });
   const [withBed, setWithBed] = useState(false);
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,7 +42,7 @@ export default function AddResident() {
         method: "POST",
         json: {
           full_name: f.full_name.trim(), phone: digits(f.phone).slice(-10), email: f.email.trim().toLowerCase(), property_id: current,
-          check_in_date: localToday(),
+          check_in_date: f.check_in_date || localToday(),
           ...(withBed && bed ? { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(f.monthly_rent), security_deposit: Number(f.security_deposit || 0) } : {}),
         },
       });
@@ -70,6 +71,7 @@ export default function AddResident() {
         <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" />
         <Field label="Mobile" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
         <Field label="Email" value={f.email} onChangeText={set("email")} autoCapitalize="none" keyboardType="email-address" error={f.email.trim() && !emailOk ? "Check the email address." : null} />
+        <DatePickerField label="Joining date" value={f.check_in_date} onChange={set("check_in_date")} minDate="1990-01-01" maxDate={localToday()} />
       </Card>
 
       <Card tone="cream" style={{ marginTop: space(3), gap: space(3) }}>

@@ -560,6 +560,9 @@ def request_resident_registration_otp(
         raise NotFoundError("The specified PG property does not exist or is currently inactive.")
 
     norm_phone = normalize_phone(fields["primary_phone"])
+    emergency_digits = "".join(ch for ch in str(fields.get("emergency_contact", "")) if ch.isdigit())
+    if len(emergency_digits) >= 10 and len(norm_phone) >= 10 and emergency_digits[-10:] == norm_phone[-10:]:
+        raise BadRequestError("Emergency mobile number must be different from the main mobile number.")
     norm_email = fields["email"].lower()
     otp_service = OTPService(db)
     otp_service.check_registration_allowed(norm_phone, norm_email)

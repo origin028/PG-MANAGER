@@ -68,7 +68,7 @@ function Gate() {
       <View style={{ flex: 1, justifyContent: "center", alignSelf: "center", width: "100%", maxWidth: 420, padding: space(6), gap: space(3) }}>
         <ErrorBox message={loadError} />
         <Button title="Try again" loading={retrying} onPress={() => { setRetrying(true); retry().finally(() => setRetrying(false)); }} />
-        <Button title="Sign out" variant="ghost" onPress={signOut} />
+        <Button title={IS_ADMIN_APP || mode === "owner" || mode === "kitchen" ? "Logout" : "Sign out"} variant="ghost" onPress={signOut} />
       </View>
     );
   }

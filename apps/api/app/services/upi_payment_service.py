@@ -273,6 +273,16 @@ class UpiPaymentService:
         if outstanding <= Decimal("0.00"):
             raise ConflictError("Invoice has no outstanding balance.")
 
+        pending_cash = self.db.scalar(
+            sa.select(Payment.id).where(
+                Payment.invoice_id == invoice.id,
+                Payment.payment_mode == "CASH",
+                Payment.status == "PENDING_VERIFICATION",
+            ).limit(1)
+        )
+        if pending_cash:
+            raise ConflictError("A cash payment is already pending confirmation for this bill.")
+
         now = datetime.now(timezone.utc)
 
         # 4. Check idempotency: reuse existing payment if same idempotency key provided

@@ -2,12 +2,14 @@ import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Switch, Text, View } from "react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
+import { DatePickerField } from "@/components/date-picker-field";
 import { Divider, Header, confirmAction, digits, goBack, money, nice } from "@/components/kit";
+import { toast } from "@/components/motion";
 import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Row, Screen, Segmented, statusTone } from "@/components/ui";
 import { KycDoc } from "@/components/kyc-doc";
 import { newFormKey } from "@/lib/form-key";
 import { api } from "@/lib/api";
-import { fmtDate } from "@/lib/dates";
+import { fmtDate, fmtDateDMY, localToday } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -27,19 +29,26 @@ type Detail = {
   expected_check_out_date?: string | null;
   actual_check_out_date?: string | null;
   monthly_rent: number;
+  rent_due_day?: number | null;
   security_deposit?: number;
   status: string;
   kyc_status?: string;
-  id_proof_type?: string;
-  id_proof_number_masked?: string;
-  date_of_birth?: string;
-  gender?: string;
-  occupation?: string;
-  emergency_contact_name?: string;
-  emergency_contact_phone?: string;
-  permanent_address?: string;
-  pincode?: string;
-  address?: string;
+  id_proof_type?: string | null;
+  id_proof_number_masked?: string | null;
+  date_of_birth?: string | null;
+  gender?: string | null;
+  occupation?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  house_flat_no?: string | null;
+  street?: string | null;
+  landmark?: string | null;
+  city?: string | null;
+  state?: string | null;
+  permanent_address?: string | null;
+  pincode?: string | null;
+  address?: string | null;
+  biometric_id?: string | null;
   verified_at?: string;
   created_at?: string;
   updated_at?: string;
@@ -68,6 +77,83 @@ const DOCS = [
   ["resident_selfie", "Selfie"],
 ] as const;
 
+const ID_TYPES = [
+  { value: "", label: "None" },
+  { value: "AADHAAR", label: "Aadhaar" },
+  { value: "PAN", label: "PAN" },
+  { value: "PASSPORT", label: "Passport" },
+  { value: "DRIVING_LICENSE", label: "DL" },
+  { value: "VOTER_ID", label: "Voter ID" },
+] as const;
+
+type EditForm = {
+  full_name: string;
+  phone: string;
+  email: string;
+  date_of_birth: string;
+  gender: string;
+  occupation: string;
+  emergency_contact_name: string;
+  emergency_contact_phone: string;
+  house_flat_no: string;
+  street: string;
+  landmark: string;
+  city: string;
+  state: string;
+  pincode: string;
+  check_in_date: string;
+  expected_check_out_date: string;
+  monthly_rent: string;
+  rent_due_day: string;
+  security_deposit: string;
+  biometric_id: string;
+  id_proof_type: string;
+  id_proof_number: string;
+};
+
+const EMPTY_FORM: EditForm = {
+  full_name: "", phone: "", email: "", date_of_birth: "", gender: "", occupation: "",
+  emergency_contact_name: "", emergency_contact_phone: "", house_flat_no: "", street: "",
+  landmark: "", city: "", state: "", pincode: "", check_in_date: "", expected_check_out_date: "",
+  monthly_rent: "", rent_due_day: "", security_deposit: "", biometric_id: "", id_proof_type: "", id_proof_number: "",
+};
+
+const isIsoDate = (v: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const dt = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === v;
+};
+
+const datePart = (v?: string | null) => (v ? String(v).slice(0, 10) : "");
+
+const formFromDetail = (d: Detail): EditForm => {
+  const hasDiscreteAddress = !!(d.house_flat_no || d.street || d.landmark || d.city || d.state);
+  return {
+    full_name: d.full_name || "",
+    phone: d.phone || "",
+    email: d.email ?? "",
+    date_of_birth: datePart(d.date_of_birth),
+    gender: d.gender ?? "",
+    occupation: d.occupation ?? "",
+    emergency_contact_name: d.emergency_contact_name ?? "",
+    emergency_contact_phone: d.emergency_contact_phone ?? "",
+    house_flat_no: d.house_flat_no ?? "",
+    street: hasDiscreteAddress ? (d.street ?? "") : (d.permanent_address ?? d.address ?? ""),
+    landmark: d.landmark ?? "",
+    city: d.city ?? "",
+    state: d.state ?? "",
+    pincode: d.pincode ?? "",
+    check_in_date: datePart(d.check_in_date),
+    expected_check_out_date: datePart(d.expected_check_out_date),
+    monthly_rent: String(d.monthly_rent ?? ""),
+    rent_due_day: d.rent_due_day != null ? String(d.rent_due_day) : "",
+    security_deposit: String(d.security_deposit ?? ""),
+    biometric_id: d.biometric_id ?? "",
+    id_proof_type: (d.id_proof_type ?? "").toUpperCase(),
+    id_proof_number: "",
+  };
+};
+
 export default function ResidentDetail() {
   const { id, invite } = useLocalSearchParams<{ id: string; invite?: string }>();
   const r = useData<Detail>(`/residents/${id}`);
@@ -88,20 +174,33 @@ export default function ResidentDetail() {
       : null,
   );
   const [newPassword, setNewPassword] = useState("");
-  const [form, setForm] = useState({
-    full_name: "",
-    phone: "",
-    email: "",
-    monthly_rent: "",
-    security_deposit: "",
-  });
+  const [form, setForm] = useState<EditForm>(EMPTY_FORM);
+  const [initialForm, setInitialForm] = useState<EditForm>(EMPTY_FORM);
+  const [editBed, setEditBed] = useState<FreeBed | null>(null);
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [amount, setAmount] = useState("");
   const [depositKey, setDepositKey] = useState("");
   const [damage, setDamage] = useState("");
   const [reason, setReason] = useState("");
-  const [missingDocs, setMissingDocs] = useState(0);
-  const onMissing = useCallback(() => setMissingDocs((m) => m + 1), []);
+  const [docStatus, setDocStatus] = useState<{
+    residentId?: string;
+    loaded: string[];
+    missing: string[];
+  }>({ loaded: [], missing: [] });
+  const markDocLoaded = useCallback((residentId: string, doc: string) => {
+    setDocStatus((prev) => {
+      const base = prev.residentId === residentId ? prev : { residentId, loaded: [], missing: [] };
+      if (base.loaded.includes(doc)) return prev;
+      return { residentId, loaded: [...base.loaded, doc], missing: base.missing.filter((x) => x !== doc) };
+    });
+  }, []);
+  const markDocMissing = useCallback((residentId: string, doc: string) => {
+    setDocStatus((prev) => {
+      const base = prev.residentId === residentId ? prev : { residentId, loaded: [], missing: [] };
+      if (base.missing.includes(doc)) return prev;
+      return { residentId, loaded: base.loaded.filter((x) => x !== doc), missing: [...base.missing, doc] };
+    });
+  }, []);
   const refresh = () => {
     r.reload();
     dep.reload();
@@ -111,14 +210,10 @@ export default function ResidentDetail() {
     setError(null);
     setNotice(null);
     if (p === "edit" && r.data) {
-      const d = r.data;
-      setForm({
-        full_name: d.full_name || "",
-        phone: d.phone || "",
-        email: d.email ?? "",
-        monthly_rent: String(d.monthly_rent ?? ""),
-        security_deposit: String(d.security_deposit ?? ""),
-      });
+      const snap = formFromDetail(r.data);
+      setForm(snap);
+      setInitialForm(snap);
+      setEditBed(null);
     }
     setPanel(panel === p ? null : p);
   };
@@ -139,20 +234,77 @@ export default function ResidentDetail() {
     }
   }
 
-  const save = () =>
+  const save = () => {
+    const cleanName = form.full_name.trim();
+    const cleanPhone = digits(form.phone).slice(-10);
+    const cleanEmail = form.email.trim().toLowerCase();
+    const cleanPin = form.pincode.trim();
+    const cleanEmPhone = form.emergency_contact_phone.trim();
+    const cleanDob = form.date_of_birth.trim();
+    const cleanCheckIn = form.check_in_date.trim();
+    const cleanCheckOut = form.expected_check_out_date.trim();
+    const cleanDueDay = form.rent_due_day.trim();
+    const rentNum = Number(form.monthly_rent);
+    const depNum = form.security_deposit.trim() === "" ? undefined : Number(form.security_deposit);
+
+    if (cleanName.length < 2) { setError("Enter the resident's full name."); return; }
+    if (cleanPhone.length < 10) { setError("Enter a valid 10-digit mobile number."); return; }
+    if (cleanEmail && !/^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(cleanEmail)) { setError("Check the email address."); return; }
+    if (cleanDob && !isIsoDate(cleanDob)) { setError("Date of birth must be a valid YYYY-MM-DD date."); return; }
+    if (cleanDob && cleanDob > new Date().toISOString().slice(0, 10)) { setError("Date of birth cannot be in the future."); return; }
+    if (cleanCheckIn && !isIsoDate(cleanCheckIn)) { setError("Joining date must be a valid date."); return; }
+    if (cleanCheckIn && cleanCheckIn > localToday()) { setError("Joining date cannot be in the future."); return; }
+    if (cleanCheckOut && !isIsoDate(cleanCheckOut)) { setError("Expected check-out date must be a valid YYYY-MM-DD date."); return; }
+    if (cleanEmPhone && digits(cleanEmPhone).length < 10) { setError("Emergency contact phone must be 10 digits."); return; }
+    if (cleanPin && !/^\d{6}$/.test(cleanPin)) { setError("PIN code must be 6 digits."); return; }
+    if (!Number.isFinite(rentNum) || rentNum < 0) { setError("Enter a valid monthly rent."); return; }
+    if (depNum !== undefined && (!Number.isFinite(depNum) || depNum < 0)) { setError("Enter a valid security deposit."); return; }
+    if (cleanDueDay && (!/^\d+$/.test(cleanDueDay) || Number(cleanDueDay) < 1 || Number(cleanDueDay) > 28)) { setError("Rent due day must be between 1 and 28."); return; }
+
+    const payload: Record<string, unknown> = {};
+    if (cleanName !== initialForm.full_name.trim()) payload.full_name = cleanName;
+    if (cleanPhone !== digits(initialForm.phone).slice(-10)) payload.phone = cleanPhone;
+    if (cleanEmail !== initialForm.email.trim().toLowerCase()) payload.email = cleanEmail;
+    if (cleanDob !== initialForm.date_of_birth.trim()) payload.date_of_birth = cleanDob || null;
+    if (form.gender.trim() !== initialForm.gender.trim()) payload.gender = form.gender.trim() || null;
+    if (form.occupation.trim() !== initialForm.occupation.trim()) payload.occupation = form.occupation.trim() || null;
+    if (form.emergency_contact_name.trim() !== initialForm.emergency_contact_name.trim()) payload.emergency_contact_name = form.emergency_contact_name.trim() || null;
+    if (cleanEmPhone !== initialForm.emergency_contact_phone.trim()) payload.emergency_contact_phone = cleanEmPhone ? digits(cleanEmPhone).slice(-10) : null;
+    if (form.house_flat_no.trim() !== initialForm.house_flat_no.trim()) payload.house_flat_no = form.house_flat_no.trim() || null;
+    if (form.street.trim() !== initialForm.street.trim()) payload.street = form.street.trim() || null;
+    if (form.landmark.trim() !== initialForm.landmark.trim()) payload.landmark = form.landmark.trim() || null;
+    if (form.city.trim() !== initialForm.city.trim()) payload.city = form.city.trim() || null;
+    if (form.state.trim() !== initialForm.state.trim()) payload.state = form.state.trim() || null;
+    if (cleanPin !== initialForm.pincode.trim()) payload.pincode = cleanPin || null;
+    if (cleanCheckIn && cleanCheckIn !== initialForm.check_in_date.trim()) payload.check_in_date = cleanCheckIn;
+    if (cleanCheckOut !== initialForm.expected_check_out_date.trim()) payload.expected_check_out_date = cleanCheckOut || null;
+    if (form.monthly_rent.trim() !== initialForm.monthly_rent.trim()) payload.monthly_rent = rentNum;
+    if (cleanDueDay !== initialForm.rent_due_day.trim()) payload.rent_due_day = cleanDueDay ? Number(cleanDueDay) : null;
+    if (active && depNum !== undefined && form.security_deposit.trim() !== initialForm.security_deposit.trim()) payload.security_deposit = depNum;
+    if (form.biometric_id.trim() !== initialForm.biometric_id.trim()) payload.biometric_id = form.biometric_id.trim() || null;
+    if (form.id_proof_type !== initialForm.id_proof_type) payload.id_proof_type = form.id_proof_type || null;
+    if (form.id_proof_number.trim()) payload.id_proof_number = form.id_proof_number.trim();
+    if (active && editBed) {
+      payload.room_id = editBed.room_id;
+      payload.bed_id = editBed.id;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setPanel(null);
+      setEditBed(null);
+      setNotice("No changes to save.");
+      return;
+    }
+
     run(
-      () =>
-        api(`/residents/${id}`, {
-          method: "PATCH",
-          json: {
-            ...form,
-            phone: digits(form.phone).slice(-10),
-            monthly_rent: Number(form.monthly_rent),
-            security_deposit: form.security_deposit ? Number(form.security_deposit) : undefined,
-          },
-        }),
+      async () => {
+        await api(`/residents/${id}`, { method: "PATCH", json: payload });
+        setEditBed(null);
+        toast("Resident details updated");
+      },
       "Details saved.",
     );
+  };
 
   const move = () =>
     bed &&
@@ -274,7 +426,7 @@ export default function ResidentDetail() {
               <Divider />
               <Row label="Security deposit" value={rupees(Number(d.security_deposit || 0))} />
               <Divider />
-              <Row label="Living here since" value={fmtDate(d.check_in_date)} />
+              <Row label="Living here since" value={fmtDateDMY(d.check_in_date)} />
               {d.expected_check_out_date ? (
                 <>
                   <Divider />
@@ -289,23 +441,66 @@ export default function ResidentDetail() {
               ) : null}
             </Card>
 
-            {active ? (
+            {d.status !== "PENDING_APPROVAL" && d.status !== "REJECTED" ? (
               <View style={{ flexDirection: "row", gap: space(2), marginTop: space(3) }}>
                 <Button title="Edit details" variant="secondary" onPress={() => open("edit")} style={{ flex: 1, paddingHorizontal: 0 }} />
-                <Button title={d.room_number ? "Move bed" : "Assign bed"} variant="secondary" onPress={() => open("move")} style={{ flex: 1, paddingHorizontal: 0 }} />
-                <Button title="Check out" variant="danger" onPress={() => open("checkout")} style={{ flex: 1, paddingHorizontal: 0 }} />
+                {active ? (
+                  <>
+                    <Button title={d.room_number ? "Move bed" : "Assign bed"} variant="secondary" onPress={() => open("move")} style={{ flex: 1, paddingHorizontal: 0 }} />
+                    <Button title="Check out" variant="danger" onPress={() => open("checkout")} style={{ flex: 1, paddingHorizontal: 0 }} />
+                  </>
+                ) : null}
               </View>
             ) : null}
 
             {panel === "edit" ? (
               <Card style={{ marginTop: space(3) }}>
+                <Text style={[type.label, { color: color.ink, marginBottom: space(3), fontSize: 16 }]}>Edit resident details</Text>
                 <Field label="Full name" value={form.full_name} onChangeText={(t) => setForm({ ...form, full_name: t })} />
                 <Field label="Mobile" value={form.phone} onChangeText={(t) => setForm({ ...form, phone: t })} keyboardType="phone-pad" />
                 <Field label="Email" value={form.email} onChangeText={(t) => setForm({ ...form, email: t })} autoCapitalize="none" keyboardType="email-address" />
+                <Field label="Date of birth" value={form.date_of_birth} onChangeText={(t) => setForm({ ...form, date_of_birth: t })} placeholder="YYYY-MM-DD" />
+                <Field label="Gender" value={form.gender} onChangeText={(t) => setForm({ ...form, gender: t })} placeholder="e.g. Male, Female, Other" />
+                <Field label="Occupation" value={form.occupation} onChangeText={(t) => setForm({ ...form, occupation: t })} />
+                <Field label="Emergency contact name" value={form.emergency_contact_name} onChangeText={(t) => setForm({ ...form, emergency_contact_name: t })} />
+                <Field label="Emergency contact phone" value={form.emergency_contact_phone} onChangeText={(t) => setForm({ ...form, emergency_contact_phone: t })} keyboardType="phone-pad" />
+                <Divider />
+                <View style={{ height: space(3) }} />
+                <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Permanent address</Text>
+                <Field label="House / Flat no." value={form.house_flat_no} onChangeText={(t) => setForm({ ...form, house_flat_no: t })} />
+                <Field label="Street" value={form.street} onChangeText={(t) => setForm({ ...form, street: t })} />
+                <Field label="Landmark" value={form.landmark} onChangeText={(t) => setForm({ ...form, landmark: t })} />
+                <Field label="City" value={form.city} onChangeText={(t) => setForm({ ...form, city: t })} />
+                <Field label="State" value={form.state} onChangeText={(t) => setForm({ ...form, state: t })} />
+                <Field label="PIN code" value={form.pincode} onChangeText={(t) => setForm({ ...form, pincode: digits(t).slice(0, 6) })} keyboardType="number-pad" />
+                <Divider />
+                <View style={{ height: space(3) }} />
+                <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Stay & billing</Text>
+                <DatePickerField label="Joining date" value={form.check_in_date} onChange={(v) => setForm({ ...form, check_in_date: v })} minDate="1990-01-01" maxDate={localToday()} />
+                <Field label="Expected check-out date" value={form.expected_check_out_date} onChangeText={(t) => setForm({ ...form, expected_check_out_date: t })} placeholder="YYYY-MM-DD (optional)" />
                 <Field label="Monthly rent (₹)" value={form.monthly_rent} onChangeText={(t) => setForm({ ...form, monthly_rent: money(t) })} keyboardType="decimal-pad" hint="Applies from the next rent bill." />
-                <Field label="Security deposit (₹)" value={form.security_deposit} onChangeText={(t) => setForm({ ...form, security_deposit: money(t) })} keyboardType="decimal-pad" />
-                <Body muted style={{ fontSize: 13, marginBottom: space(3) }}>Occupation, gender, date of birth, address and emergency contact come from the resident's own KYC and can't be edited here.</Body>
-                <Button title="Save details" onPress={save} loading={busy} disabled={form.full_name.trim().length < 2 || digits(form.phone).length < 10} />
+                <Field label="Rent due day (1-28)" value={form.rent_due_day} onChangeText={(t) => setForm({ ...form, rent_due_day: digits(t).slice(0, 2) })} keyboardType="number-pad" placeholder="Leave blank for default" />
+                {active ? <Field label="Security deposit (₹)" value={form.security_deposit} onChangeText={(t) => setForm({ ...form, security_deposit: money(t) })} keyboardType="decimal-pad" /> : null}
+                <Field label="Biometric ID" value={form.biometric_id} onChangeText={(t) => setForm({ ...form, biometric_id: t })} placeholder="Optional" />
+                {active ? (
+                  <View style={{ marginBottom: space(4), gap: space(2) }}>
+                    <Text style={[type.label, { color: color.ink }]}>Room / bed{d.room_number ? ` (currently Room ${d.room_number}, bed ${d.bed_number})` : ""}</Text>
+                    <BedPicker propertyId={d.property_id} value={editBed?.id ?? ""} onChange={setEditBed} />
+                    {editBed ? <Body muted style={{ fontSize: 13 }}>Will move to Room {editBed.room_number}, bed {editBed.bed_number}.</Body> : null}
+                  </View>
+                ) : null}
+                <Divider />
+                <View style={{ height: space(3) }} />
+                <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>ID document details</Text>
+                <View style={{ marginBottom: space(3) }}>
+                  <Segmented value={form.id_proof_type} onChange={(v) => setForm({ ...form, id_proof_type: v })} options={[...ID_TYPES]} />
+                </View>
+                <Field label="ID proof number" value={form.id_proof_number} onChangeText={(t) => setForm({ ...form, id_proof_number: t })} placeholder={d.id_proof_number_masked ? `Leave blank to keep ${d.id_proof_number_masked}` : "Optional"} autoCapitalize="characters" hint="Stored masked for security." />
+                {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
+                <View style={{ flexDirection: "row", gap: space(2) }}>
+                  <Button title="Save details" onPress={save} loading={busy} style={{ flex: 1 }} />
+                  <Button title="Cancel" variant="secondary" onPress={() => { setPanel(null); setEditBed(null); setError(null); }} disabled={busy} />
+                </View>
               </Card>
             ) : null}
 
@@ -362,6 +557,18 @@ export default function ResidentDetail() {
               <Row label="ID proof type" value={d.id_proof_type ? nice(d.id_proof_type) : "-"} />
               <Divider />
               <Row label="ID proof number" value={d.id_proof_number_masked || "-"} />
+              {d.rent_due_day != null ? (
+                <>
+                  <Divider />
+                  <Row label="Rent due day" value={`Day ${d.rent_due_day}`} />
+                </>
+              ) : null}
+              {d.biometric_id ? (
+                <>
+                  <Divider />
+                  <Row label="Biometric ID" value={d.biometric_id} />
+                </>
+              ) : null}
             </Card>
 
             <H2>Security deposit</H2>
@@ -414,42 +621,69 @@ export default function ResidentDetail() {
               </Card>
             ) : null}
 
-            {/* KYC & ID Documents moved to very bottom */}
-            <H2>ID documents (KYC)</H2>
-            <Card style={{ gap: space(2), marginBottom: space(3) }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Body style={{ fontWeight: "600" }}>KYC verification</Body>
-                <View style={{ flexDirection: "row", gap: space(1), alignItems: "center" }}>
-                  <Badge label={d.kyc_status === "SUBMITTED" ? "Ready to check" : nice(d.kyc_status ?? "PENDING")} tone={statusTone(d.kyc_status)} />
-                  {d.kyc_days_left != null ? <Badge label={d.kyc_days_left > 0 ? `${d.kyc_days_left}d left` : "Overdue"} tone={d.kyc_days_left <= 2 ? (d.kyc_days_left > 0 ? "warn" : "bad") : "neutral"} /> : null}
-                </View>
-              </View>
-              <Divider />
-              <Row label="Document type" value={d.id_proof_type ? nice(d.id_proof_type) : "-"} />
-              <Divider />
-              <Row label="Document number" value={d.id_proof_number_masked || "-"} />
-              {d.verified_at ? (
-                <>
-                  <Divider />
-                  <Row label="Verified on" value={fmtDate(d.verified_at)} />
-                </>
-              ) : null}
-            </Card>
-
-            {d.kyc_status === "PENDING" && !d.kyc_submitted ? (
-              <Body muted style={{ marginBottom: space(3), fontSize: 14 }}>
-                Waiting for {d.full_name.split(" ")[0]} to upload ID documents in the resident app.
-              </Body>
-            ) : null}
-
             {(() => {
-              const docs = d.kyc_documents ? DOCS.filter(([doc]) => d.kyc_documents!.includes(doc)) : DOCS;
+              const hasServerDocs = Array.isArray(d.kyc_documents);
+              const rawServerDocs = hasServerDocs
+                ? Array.from(
+                    new Set(
+                      d.kyc_documents!
+                        .filter((doc): doc is string => typeof doc === "string" && doc.trim().length > 0)
+                        .map((doc) => doc.trim()),
+                    ),
+                  )
+                : [];
+              const docs = hasServerDocs ? DOCS.filter(([doc]) => rawServerDocs.includes(doc)) : DOCS;
+              const currentLoaded = docStatus.residentId === d.id ? docStatus.loaded : [];
+              const currentMissing = docStatus.residentId === d.id ? docStatus.missing : [];
+              const missingCount = docs.filter(([doc]) => currentMissing.includes(doc)).length;
+              const uploadedDocNames = hasServerDocs
+                ? [
+                    ...DOCS.filter(([doc]) => rawServerDocs.includes(doc)).map(([, label]) => label),
+                    ...rawServerDocs.filter((doc) => !DOCS.some(([key]) => key === doc)).map((doc) => nice(doc)),
+                  ]
+                : DOCS.filter(([doc]) => currentLoaded.includes(doc)).map(([, label]) => label);
+
               return (
                 <>
+                  {/* KYC & ID Documents moved to very bottom */}
+                  <H2>ID documents (KYC)</H2>
+                  <Card style={{ gap: space(2), marginBottom: space(3) }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <Body style={{ fontWeight: "600" }}>KYC verification</Body>
+                      <View style={{ flexDirection: "row", gap: space(1), alignItems: "center" }}>
+                        <Badge label={d.kyc_status === "SUBMITTED" ? "Ready to check" : nice(d.kyc_status ?? "PENDING")} tone={statusTone(d.kyc_status)} />
+                        {d.kyc_days_left != null ? <Badge label={d.kyc_days_left > 0 ? `${d.kyc_days_left}d left` : "Overdue"} tone={d.kyc_days_left <= 2 ? (d.kyc_days_left > 0 ? "warn" : "bad") : "neutral"} /> : null}
+                      </View>
+                    </View>
+                    <Divider />
+                    <Row label="Document type" value={uploadedDocNames.length ? uploadedDocNames.join(", ") : "-"} />
+                    {d.verified_at ? (
+                      <>
+                        <Divider />
+                        <Row label="Verified on" value={fmtDate(d.verified_at)} />
+                      </>
+                    ) : null}
+                  </Card>
+
+                  {d.kyc_status === "PENDING" && !d.kyc_submitted ? (
+                    <Body muted style={{ marginBottom: space(3), fontSize: 14 }}>
+                      Waiting for {d.full_name.split(" ")[0]} to upload ID documents in the resident app.
+                    </Body>
+                  ) : null}
+
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space(3) }}>
-                    {docs.map(([doc, label]) => <KycDoc key={doc} residentId={d.id} doc={doc} label={label} onMissing={onMissing} />)}
+                    {docs.map(([doc, label]) => (
+                      <KycDoc
+                        key={`${d.id}-${doc}`}
+                        residentId={d.id}
+                        doc={doc}
+                        label={label}
+                        onLoaded={() => markDocLoaded(d.id, doc)}
+                        onMissing={() => markDocMissing(d.id, doc)}
+                      />
+                    ))}
                   </ScrollView>
-                  {docs.length === 0 || missingDocs >= docs.length ? <Body muted style={{ marginTop: space(2) }}>No document photos uploaded yet.</Body> : null}
+                  {docs.length === 0 || missingCount >= docs.length ? <Body muted style={{ marginTop: space(2) }}>No document photos uploaded yet.</Body> : null}
                 </>
               );
             })()}

@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { View } from "react-native";
-import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, Receipt, UserPlus } from "phosphor-react-native";
+import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, Receipt } from "phosphor-react-native";
 import { Divider, Header, ListRow } from "@/components/kit";
 import { Card, H2, Screen } from "@/components/ui";
 import { useFeatures } from "@/lib/features";
@@ -28,12 +28,10 @@ export default function More() {
     { title: "Day to day", items: [
       { icon: <ChatCircleDots {...ICON} />, title: "Complaints", sub: "Assign and resolve issues", href: "/manage/complaints" },
       { icon: <Megaphone {...ICON} />, title: "Announcements", sub: "Notices to residents", href: "/manage/announcements" },
-      { icon: <UserPlus {...ICON} />, title: "Leads", sub: "Website enquiries and visits", href: "/manage/leads" },
       ...(features.attendance ? [{ icon: <Fingerprint {...ICON} />, title: "Attendance", sub: "Who is in and out today", href: "/manage/attendance" }] : []),
     ] },
     { title: "System", items: [
-      { icon: <CookingPot {...ICON} />, title: "Kitchen & meal passes", sub: "Turn on, kitchen logins", href: "/manage/kitchen" },
-      { icon: <Gear {...ICON} />, title: "Settings", sub: "Company details, password, sign out", href: "/manage/settings" },
+      { icon: <Gear {...ICON} />, title: "Settings", sub: "Company details, password, logout", href: "/manage/settings" },
     ] },
   ];
 

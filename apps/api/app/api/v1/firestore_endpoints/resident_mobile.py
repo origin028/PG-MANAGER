@@ -4,7 +4,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -42,8 +42,9 @@ def get_dashboard(current_user: FSUser = Depends(require_active_resident)):
     due = ops.amount_due(bills)
     due_dates = [b["due_date"] for b in bills if b["status"] != "PAID"]
     room = (repo.get_room(r["room_id"]) if r.get("room_id") else None) or {}
+    has_selfie = bool(repo.get_kyc_document(r["id"], "resident_selfie"))
     return APIResponse(success=True, message="Dashboard.", data={
-        "resident_info": {"full_name": r.get("full_name")},
+        "resident_info": {"full_name": r.get("full_name"), "avatar_url": "/resident/selfie" if has_selfie else None},
         "stay_details": {"property_name": r.get("property_name"), "room_number": r.get("room_number"),
                           "bed_number": r.get("bed_number"), "monthly_rent": r.get("monthly_rent", 0),
                           "floor_number": room.get("floor"), "living_since": r.get("check_in_date")},
@@ -161,13 +162,33 @@ def upload_complaint_photo(photo: UploadFile = File(...), current_user: FSUser =
     return APIResponse(success=True, message="Photo uploaded.", data={"photo_path": photo_id, "filename": photo.filename})
 
 
+@router.get("/selfie", status_code=status.HTTP_200_OK)
+def get_my_selfie(current_user: FSUser = Depends(require_active_resident)):
+    """Returns the authenticated resident's own uploaded selfie bytes (raw image)."""
+    r = _my_resident(current_user)
+    doc = repo.get_kyc_document(r["id"], "resident_selfie")
+    if not doc:
+        raise NotFoundError("No selfie uploaded yet.")
+    content = repo.open_photo(doc)
+    kind = "image/png" if content.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+    return Response(content=content, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+
+
+class ResidentProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    occupation: Optional[str] = Field(default=None, max_length=100)
+    emergency_contact_name: Optional[str] = Field(default=None, max_length=150)
+    emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
+
+
 @router.get("/profile", status_code=status.HTTP_200_OK)
 def get_my_profile(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
     prop = repo.get_property(r["property_id"]) or {}
+    has_selfie = bool(repo.get_kyc_document(r["id"], "resident_selfie"))
     return APIResponse(success=True, message="Profile.", data={
         "full_name": r.get("full_name", ""), "phone": r.get("phone", ""), "email": r.get("email"),
-        "avatar_url": None, "status": r.get("status", "ACTIVE"), "occupation": r.get("occupation"),
+        "avatar_url": "/resident/selfie" if has_selfie else None, "status": r.get("status", "ACTIVE"), "occupation": r.get("occupation"),
         "emergency_contact_name": r.get("emergency_contact_name"), "emergency_contact_phone": r.get("emergency_contact_phone"),
         "stay_details": {
             "property_name": r.get("property_name", ""), "property_address": prop.get("address_line1"),
@@ -175,6 +196,27 @@ def get_my_profile(current_user: FSUser = Depends(require_active_resident)):
             "check_in_date": r.get("check_in_date"), "monthly_rent": r.get("monthly_rent", 0),
         },
     })
+
+
+@router.patch("/profile", status_code=status.HTTP_200_OK)
+def update_my_profile(payload: ResidentProfileUpdateRequest, current_user: FSUser = Depends(require_active_resident)):
+    r = _my_resident(current_user)
+    patch: dict = {}
+    if payload.full_name is not None:
+        patch["full_name"] = payload.full_name.strip()
+    if payload.occupation is not None:
+        patch["occupation"] = payload.occupation.strip() or None
+    if payload.emergency_contact_name is not None:
+        patch["emergency_contact_name"] = payload.emergency_contact_name.strip() or None
+    if payload.emergency_contact_phone is not None:
+        digits = "".join(ch for ch in payload.emergency_contact_phone if ch.isdigit())[-10:]
+        my_digits = "".join(ch for ch in str(r.get("phone") or "") if ch.isdigit())[-10:]
+        if digits and my_digits and digits == my_digits:
+            raise BadRequestError("Emergency mobile number must be different from the main mobile number.")
+        patch["emergency_contact_phone"] = digits or None
+    if patch:
+        repo.update_resident(r["id"], patch)
+    return get_my_profile(current_user)
 
 
 @router.get("/deposit", status_code=status.HTTP_200_OK)
@@ -200,18 +242,34 @@ def request_exit(current_user: FSUser = Depends(require_active_resident)):
 @router.get("/settings", status_code=status.HTTP_200_OK)
 def get_my_settings(current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    return APIResponse(success=True, message="Settings.", data={"dark_mode": bool(r.get("dark_mode", False))})
+    return APIResponse(success=True, message="Settings.", data={
+        "dark_mode": bool(r.get("dark_mode", False)),
+        "rent_notifications": bool(r.get("rent_notifications", True)),
+        "admin_notices": bool(r.get("admin_notices", True)),
+        "complaint_solved": bool(r.get("complaint_solved", True)),
+    })
 
 
 class SettingsUpdateRequest(BaseModel):
-    dark_mode: bool
+    dark_mode: Optional[bool] = None
+    rent_notifications: Optional[bool] = None
+    admin_notices: Optional[bool] = None
+    complaint_solved: Optional[bool] = None
 
 
 @router.patch("/settings", status_code=status.HTTP_200_OK)
 def update_my_settings(payload: SettingsUpdateRequest, current_user: FSUser = Depends(require_active_resident)):
     r = _my_resident(current_user)
-    repo.update_resident(r["id"], {"dark_mode": payload.dark_mode})
-    return APIResponse(success=True, message="Settings updated.", data={"dark_mode": payload.dark_mode})
+    patch = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
+    if patch:
+        repo.update_resident(r["id"], patch)
+    fresh = repo.get_resident(r["id"]) or r
+    return APIResponse(success=True, message="Settings updated.", data={
+        "dark_mode": bool(fresh.get("dark_mode", False)),
+        "rent_notifications": bool(fresh.get("rent_notifications", True)),
+        "admin_notices": bool(fresh.get("admin_notices", True)),
+        "complaint_solved": bool(fresh.get("complaint_solved", True)),
+    })
 
 
 @router.get("/kyc", status_code=status.HTTP_200_OK)
@@ -278,9 +336,22 @@ def get_property_contacts(current_user: FSUser = Depends(require_active_resident
     manager = next((s for s in staff if (s.get("role") or "").upper() in ("MANAGER", "PROPERTY_MANAGER")), None)
     caretaker = next((s for s in staff if (s.get("role") or "").upper() in ("SECURITY", "CARETAKER", "NIGHT_CARETAKER")), None)
     others = [s for s in staff if s is not manager and s is not caretaker]
+    company = repo.get_company(current_user.company_id) or {}
+    owner_phone = (company.get("phone") or "").strip() or None
+    owner_contact = None
+    if owner_phone:
+        owner_contact = {
+            "id": str(company.get("id") or current_user.company_id),
+            "name": company.get("name") or "Property Owner",
+            "role": "OWNER",
+            "phone": owner_phone,
+            "availability_hours": None,
+            "is_emergency": False,
+        }
     return APIResponse(success=True, message="Contacts.", data={
         "property_name": prop.get("name", ""), "property_phone": prop.get("contact_phone"),
         "property_manager": _contact(manager) if manager else None,
+        "owner_contact": owner_contact,
         "night_caretaker_security": _contact(caretaker) if caretaker else None,
         "staff_contacts": [_contact(s) for s in others],
     })

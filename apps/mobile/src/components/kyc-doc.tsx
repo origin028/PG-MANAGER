@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { X } from "phosphor-react-native";
 import { Body, Skeleton } from "@/components/ui";
@@ -9,12 +9,30 @@ import { color, radius, space } from "@/lib/theme";
 /** One KYC document, fetched with the owner's token and decrypted server-side. Hidden if not
  * uploaded. Tap the thumbnail for a full-size view -- a 220x150 crop is too small to actually
  * read an ID card's text, which defeats the point of a verification screen. */
-export function KycDoc({ residentId, doc, label, onMissing }: { residentId: string; doc: string; label: string; onMissing: () => void }) {
+export function KycDoc({ residentId, doc, label, onMissing, onLoaded }: { residentId: string; doc: string; label: string; onMissing: () => void; onLoaded?: () => void }) {
   const [uri, setUri] = useState<string | null | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const onMissingRef = useRef(onMissing);
+  const onLoadedRef = useRef(onLoaded);
   useEffect(() => {
-    loadProtectedImage(`/residents/${residentId}/kyc-document/${doc}`).then(setUri).catch(() => { setUri(null); onMissing(); });
-  }, [residentId, doc, onMissing]);
+    onMissingRef.current = onMissing;
+    onLoadedRef.current = onLoaded;
+  });
+  useEffect(() => {
+    let live = true;
+    loadProtectedImage(`/residents/${residentId}/kyc-document/${doc}`)
+      .then((u) => {
+        if (!live) return;
+        setUri(u);
+        onLoadedRef.current?.();
+      })
+      .catch(() => {
+        if (!live) return;
+        setUri(null);
+        onMissingRef.current();
+      });
+    return () => { live = false; };
+  }, [residentId, doc]);
   if (uri === null) return null; // not provided for this verification method
   return (
     <View style={{ width: 220, gap: space(2) }}>

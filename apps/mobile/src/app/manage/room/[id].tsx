@@ -7,7 +7,7 @@ import { toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, H2, LoadingCards, Screen, Segmented, pretty } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ROOM_TYPES, roomTypeLabel } from "@/lib/rooms";
-import { color, rupees, space, type } from "@/lib/theme";
+import { color, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type BedS = {
@@ -52,7 +52,6 @@ export default function RoomDetail() {
   };
 
   const r = room.data;
-  const rent = r?.base_monthly_rent ?? r?.base_rent ?? 0;
 
   // Merge authoritative resident allocation from RoomRead.beds (`resident_id`, `resident_name`)
   // with `/beds/rooms/:id/beds` so cross-property room/bed numbers never collide.
@@ -143,7 +142,7 @@ export default function RoomDetail() {
     <Screen onRefresh={reload} refreshing={room.refreshing || beds.refreshing}>
       <Header
         title={r ? `Room ${r.room_number}` : "Room"}
-        sub={r ? `${r.floor_number === 0 ? "Ground floor" : `Floor ${r.floor_number}`}, ${roomTypeLabel(r.room_type).toLowerCase()}, ${rupees(rent)} per bed` : undefined}
+        sub={r ? `${r.floor_number === 0 ? "Ground floor" : `Floor ${r.floor_number}`}, ${roomTypeLabel(r.room_type).toLowerCase()}` : undefined}
         action={r && !r.is_active ? <Badge label="Archived" /> : undefined}
       />
 
@@ -194,7 +193,7 @@ export default function RoomDetail() {
 
           {panel === "add" && r.is_active ? (
             <Card style={{ marginTop: space(3) }}>
-              <Field label="How many beds to add?" value={addCount} onChangeText={(t) => setAddCount(digits(t).slice(0, 1))} keyboardType="number-pad" hint="Each new bed gets this room's rent." />
+              <Field label="How many beds to add?" value={addCount} onChangeText={(t) => setAddCount(digits(t).slice(0, 1))} keyboardType="number-pad" hint="New beds are added as available." />
               <Button title={`Add ${addCount || 0} ${Number(addCount) === 1 ? "bed" : "beds"}`} onPress={addBeds} loading={busy} disabled={busy || Number(addCount) < 1} />
             </Card>
           ) : null}
@@ -214,7 +213,7 @@ export default function RoomDetail() {
                 const sub = residentName
                   ? residentName
                   : statusUpper === "AVAILABLE"
-                  ? `Free, ${rupees(b.monthly_rent ?? rent)}`
+                  ? "Free"
                   : pretty(statusUpper);
                 return (
                   <ListRow

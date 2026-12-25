@@ -14,7 +14,7 @@ export default function KitchenToday() {
   const { signOut, me } = useSession();
   const { props, current, setCurrent, loading: propsLoading, reload: reloadProps } = useProperties();
   const { data, error, isEmptyError, loading, refreshing, reload } = useData<Today>(current ? `/kitchen/today?property_id=${current}` : null);
-  const out = () => (Platform.OS === "web" ? signOut() : Alert.alert("Sign out?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Sign out", style: "destructive", onPress: signOut }]));
+  const out = () => (Platform.OS === "web" ? signOut() : Alert.alert("Logout?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Logout", style: "destructive", onPress: signOut }]));
 
   return (
     <Screen onRefresh={() => { reloadProps(); reload(); }} refreshing={refreshing}>
@@ -50,7 +50,7 @@ export default function KitchenToday() {
           ) : <Body muted>No one served yet today.</Body>}
         </>
       )}
-      <Button title="Sign out" variant="danger" icon={<SignOut size={18} color={color.bad} />} onPress={out} style={{ marginTop: space(8) }} />
+      <Button title="Logout" variant="danger" icon={<SignOut size={18} color={color.bad} />} onPress={out} style={{ marginTop: space(8) }} />
     </Screen>
   );
 }

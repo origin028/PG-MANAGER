@@ -1182,6 +1182,8 @@ def admin_settle_upi_payment(
         raise NotFoundError("Payment not found.")
 
     verify_property_access(payment.property_id, current_user, db)
+    if (payment.payment_mode or "").upper() == "CASH":
+        raise BadRequestError("Cash payments must be confirmed through the cash confirmation workflow.")
 
     service = UpiPaymentService(db)
     payment, receipt, newly_settled = service.settle_trusted_payment(
@@ -1219,6 +1221,8 @@ def admin_reconcile_upi_payment(
         raise NotFoundError("Payment not found.")
 
     verify_property_access(payment.property_id, current_user, db)
+    if (payment.payment_mode or "").upper() == "CASH":
+        raise BadRequestError("Cash payments must be confirmed or rejected through the cash confirmation workflow.")
     service = UpiPaymentService(db)
 
     if payload.action == "REJECT":
@@ -1313,6 +1317,405 @@ def bank_direct_upi_webhook(
     if result.payment:
         body["payment_number"] = result.payment.payment_number
     return body
+
+
+# --- CASH PAYMENT WORKFLOW (MANUAL ADMIN CONFIRMATION ONLY) ---
+
+from pydantic import BaseModel as _BaseModel, Field as _Field  # noqa: E402
+
+
+class _CashInitiateBody(_BaseModel):
+    invoice_id: uuid.UUID
+    notes: Optional[str] = _Field(default=None, max_length=500)
+    idempotency_key: Optional[str] = _Field(default=None, max_length=128)
+
+
+class _CashActionBody(_BaseModel):
+    notes: Optional[str] = _Field(default=None, max_length=500)
+
+
+class _CashAdminRequestBody(_BaseModel):
+    property_id: uuid.UUID
+    resident_id: uuid.UUID
+    amount: Decimal = _Field(gt=0, max_digits=10, decimal_places=2)
+    due_date: str = _Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+    invoice_type: str = _Field(default="RENT", max_length=50)
+    payment_mode: str = _Field(default="CASH", max_length=20)
+    notes: Optional[str] = _Field(default=None, max_length=500)
+    idempotency_key: Optional[str] = _Field(default=None, max_length=128)
+
+
+@router.post("/cash/request", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_201_CREATED)
+def admin_request_cash_payment(
+    payload: _CashAdminRequestBody,
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
+    db: Session = Depends(get_db),
+):
+    """Admin Collect Cash flow (Rent only): records a CASH payment as PENDING_VERIFICATION
+    for manual confirmation, linked to the resident's RENT invoice for the billing month."""
+    from datetime import date as _date
+    from app.services.alert_service import notify_home
+    from app.services.audit_service import record_audit_log
+    from app.services.payment_state import lock_invoice
+
+    verify_property_access(payload.property_id, current_user, db)
+    if (payload.invoice_type or "").strip().upper() != "RENT":
+        raise BadRequestError("Collect Cash only supports Rent.")
+    if (payload.payment_mode or "").strip().upper() != "CASH":
+        raise BadRequestError("Collect Cash only supports CASH payments.")
+    try:
+        parsed_due = _date.fromisoformat(payload.due_date)
+    except ValueError:
+        raise BadRequestError("Enter a valid date (YYYY-MM-DD).")
+
+    resident = db.get(Resident, payload.resident_id)
+    if not resident or resident.property_id != payload.property_id:
+        raise NotFoundError("Resident not found in the specified property.")
+
+    amount = payload.amount
+    if not amount.is_finite() or amount <= Decimal("0.00"):
+        raise BadRequestError("Amount must be greater than zero.")
+
+    billing_month = parsed_due.isoformat()[:7]
+    idem_key = payload.idempotency_key.strip() if payload.idempotency_key and payload.idempotency_key.strip() else None
+    if idem_key:
+        existing_key = db.scalar(
+            sa.select(Payment).where(
+                Payment.resident_id == resident.id,
+                Payment.idempotency_key == idem_key,
+            )
+        )
+        if existing_key:
+            return APIResponse(
+                success=True,
+                message="Cash payment already recorded and awaiting confirmation.",
+                data=_build_upi_status_read(db, existing_key),
+            )
+
+    invoice = db.scalar(
+        sa.select(Invoice).where(
+            Invoice.resident_id == resident.id,
+            Invoice.billing_month == billing_month,
+            Invoice.invoice_type == "RENT",
+        ).with_for_update()
+    )
+    if invoice and invoice.status != "CANCELLED":
+        invoice = lock_invoice(db, invoice.id) or invoice
+        outstanding = Decimal(str(invoice.amount)) - Decimal(str(invoice.paid_amount))
+        if invoice.status == "PAID" or outstanding <= Decimal("0.00"):
+            raise ConflictError(f"Rent invoice for {billing_month} is already fully paid.")
+        if amount > outstanding:
+            raise ConflictError(f"Cash amount INR {amount} exceeds remaining rent balance INR {outstanding}.")
+        existing_waiting = db.scalar(
+            sa.select(Payment).where(
+                Payment.invoice_id == invoice.id,
+                Payment.status == "PENDING_VERIFICATION",
+            ).limit(1)
+        )
+        if existing_waiting:
+            if (existing_waiting.payment_mode or "").upper() == "CASH":
+                return APIResponse(
+                    success=True,
+                    message="Cash payment is already pending confirmation for this rent bill.",
+                    data=_build_upi_status_read(db, existing_waiting),
+                )
+            raise ConflictError("A UPI payment is already pending verification for this rent bill.")
+    else:
+        invoice = invoice or Invoice()
+        for field, value in dict(
+            property_id=payload.property_id,
+            resident_id=resident.id,
+            invoice_number=f"INV-{billing_month.replace('-', '')}-{uuid.uuid4().hex[:8].upper()}",
+            billing_month=billing_month,
+            invoice_type="RENT",
+            amount=float(amount),
+            paid_amount=0.00,
+            due_date=parsed_due,
+            status="PENDING",
+            notes=(payload.notes or "").strip() or None,
+        ).items():
+            setattr(invoice, field, value)
+        db.add(invoice)
+        db.flush()
+
+    payment = Payment(
+        property_id=payload.property_id,
+        invoice_id=invoice.id,
+        resident_id=resident.id,
+        payment_number=f"PAY-CSH-{uuid.uuid4().hex[:16].upper()}",
+        idempotency_key=idem_key,
+        amount=amount,
+        payment_mode="CASH",
+        gateway_order_id=f"CASH-{uuid.uuid4().hex[:12].upper()}",
+        status="PENDING_VERIFICATION",
+        verification_status="PENDING",
+        notes=(payload.notes or "").strip() or None,
+    )
+    db.add(payment)
+    db.flush()
+    record_audit_log(
+        db=db,
+        action="CASH_PAYMENT_REQUESTED",
+        resource_type="payment",
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_role=current_user.role.name if current_user.role else None,
+        property_id=payload.property_id,
+        resource_id=str(payment.id),
+        details={"invoice_id": str(invoice.id), "invoice_type": "RENT", "amount": float(amount), "payment_mode": "CASH"},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(payment)
+    notify_home(
+        db,
+        payload.property_id,
+        "PAYMENT",
+        f"Cash payment to confirm: {resident.full_name or 'Resident'}",
+        f"Cash rent payment of INR {float(amount):,.0f} is pending confirmation.",
+        "/manage/confirm-payments",
+    )
+    return APIResponse(
+        success=True,
+        message="Cash payment recorded and awaiting manual confirmation.",
+        data=_build_upi_status_read(db, payment),
+    )
+
+
+@router.post("/cash/initiate", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_201_CREATED)
+def initiate_cash_payment(
+    payload: _CashInitiateBody,
+    active_resident: Resident = Depends(get_current_active_resident),
+    db: Session = Depends(get_db),
+):
+    """Records a resident-reported cash payment as PENDING_VERIFICATION until admin confirms it."""
+    from app.services.alert_service import notify_home
+    from app.services.audit_service import record_audit_log
+    from app.services.payment_state import lock_invoice
+
+    invoice = lock_invoice(db, payload.invoice_id)
+    if not invoice:
+        raise NotFoundError("Invoice not found.")
+    if invoice.resident_id != active_resident.id:
+        raise PermissionDeniedError("Residents can only pay their own invoices.")
+    if invoice.property_id != active_resident.property_id:
+        raise PermissionDeniedError("Invoice does not belong to resident's allocated property.")
+    if invoice.status in ("PAID", "CANCELLED"):
+        raise ConflictError(f"Invoice is not eligible for payment (current status: '{invoice.status}').")
+
+    outstanding = Decimal(str(invoice.amount)) - Decimal(str(invoice.paid_amount))
+    if outstanding <= Decimal("0.00"):
+        raise ConflictError("Invoice has no outstanding balance.")
+
+    idem_key = payload.idempotency_key.strip() if payload.idempotency_key and payload.idempotency_key.strip() else None
+    if idem_key:
+        existing_key = db.scalar(
+            sa.select(Payment).where(Payment.invoice_id == invoice.id, Payment.idempotency_key == idem_key)
+        )
+        if existing_key:
+            return APIResponse(
+                success=True,
+                message="Cash payment request already recorded.",
+                data=_build_upi_status_read(db, existing_key),
+            )
+
+    existing_waiting = db.scalar(
+        sa.select(Payment).where(
+            Payment.invoice_id == invoice.id,
+            Payment.status == "PENDING_VERIFICATION",
+        ).limit(1)
+    )
+    if existing_waiting:
+        if (existing_waiting.payment_mode or "").upper() == "CASH":
+            return APIResponse(
+                success=True,
+                message="Cash payment is already pending admin confirmation.",
+                data=_build_upi_status_read(db, existing_waiting),
+            )
+        raise ConflictError("A UPI payment is already pending verification for this bill.")
+
+    payment = Payment(
+        property_id=invoice.property_id,
+        invoice_id=invoice.id,
+        resident_id=active_resident.id,
+        payment_number=f"PAY-CSH-{uuid.uuid4().hex[:16].upper()}",
+        idempotency_key=idem_key,
+        amount=outstanding,
+        payment_mode="CASH",
+        gateway_order_id=f"CASH-{uuid.uuid4().hex[:12].upper()}",
+        status="PENDING_VERIFICATION",
+        verification_status="PENDING",
+        notes=(payload.notes or "").strip() or None,
+    )
+    db.add(payment)
+    db.flush()
+    record_audit_log(
+        db=db,
+        action="CASH_PAYMENT_REQUESTED",
+        resource_type="payment",
+        user_id=active_resident.user_id,
+        user_role="RESIDENT",
+        property_id=invoice.property_id,
+        resource_id=str(payment.id),
+        details={"invoice_id": str(invoice.id), "amount": float(outstanding), "payment_mode": "CASH"},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(payment)
+    notify_home(
+        db,
+        invoice.property_id,
+        "PAYMENT",
+        f"Cash payment to confirm: {active_resident.full_name or 'Resident'}",
+        f"{active_resident.full_name or 'Resident'} reported paying INR {float(outstanding):,.0f} in cash. Confirm or reject in Payments.",
+        "/manage/confirm-payments",
+    )
+    return APIResponse(
+        success=True,
+        message="Cash payment submitted and awaiting admin confirmation.",
+        data=_build_upi_status_read(db, payment),
+    )
+
+
+@router.post("/cash/{payment_id}/confirm", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_200_OK)
+def confirm_cash_payment(
+    payment_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    payload: _CashActionBody = _CashActionBody(),
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
+    db: Session = Depends(get_db),
+):
+    """Manually confirms a pending CASH payment (no UTR required). Strictly refuses non-CASH payments."""
+    from app.services.audit_service import record_audit_log
+    from app.services.payment_state import FINAL_STATUSES, lock_invoice_and_payment, transition_payment
+
+    invoice, payment = lock_invoice_and_payment(db, payment_id)
+    if not payment:
+        raise NotFoundError("Payment not found.")
+    verify_property_access(payment.property_id, current_user, db)
+    if (payment.payment_mode or "").upper() != "CASH":
+        raise BadRequestError("Only cash payments can be confirmed manually here.")
+
+    existing_receipt = db.scalar(sa.select(Receipt).where(Receipt.payment_id == payment.id))
+    if payment.status in FINAL_STATUSES or existing_receipt:
+        if payment.status not in FINAL_STATUSES:
+            transition_payment(payment, "PAID")
+            db.commit()
+        return APIResponse(
+            success=True,
+            message="Cash payment already confirmed.",
+            data=_build_upi_status_read(db, payment, existing_receipt),
+        )
+    if payment.status != "PENDING_VERIFICATION":
+        raise BadRequestError(f"Cash payment cannot be confirmed from status '{payment.status}'.")
+    if not invoice or invoice.property_id != payment.property_id:
+        raise NotFoundError("Invoice associated with payment not found.")
+    if invoice.status == "CANCELLED":
+        raise ConflictError("Cannot confirm payment against a cancelled invoice.")
+
+    current_paid = Decimal(str(invoice.paid_amount))
+    invoice_total = Decimal(str(invoice.amount))
+    amount = Decimal(str(payment.amount))
+    if invoice.status == "PAID" or current_paid >= invoice_total:
+        raise ConflictError("Invoice has already been fully settled.")
+    if current_paid + amount > invoice_total:
+        raise ConflictError(f"Payment amount {amount} exceeds invoice outstanding balance {invoice_total - current_paid}.")
+
+    now = datetime.now(timezone.utc)
+    transition_payment(payment, "PAID")
+    payment.paid_at = now
+    payment.verification_status = "VERIFIED"
+    payment.verified_by = current_user.id
+    payment.verified_at = now
+    payment.rejection_reason = None
+    if not payment.gateway_payment_id:
+        payment.gateway_payment_id = f"CASH-{payment.payment_number}"
+    if payload.notes and payload.notes.strip():
+        payment.notes = payload.notes.strip()
+
+    new_paid = current_paid + amount
+    invoice.paid_amount = float(new_paid)
+    invoice.status = "PAID" if new_paid >= invoice_total else "PARTIALLY_PAID"
+
+    receipt = Receipt(
+        payment_id=payment.id,
+        invoice_id=invoice.id,
+        receipt_number=f"RCT-CSH-{now.strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}",
+        amount=amount,
+        issued_at=now,
+        whatsapp_status="PENDING",
+        whatsapp_attempts=0,
+    )
+    db.add(receipt)
+    record_audit_log(
+        db=db,
+        action="CASH_PAYMENT_CONFIRMED",
+        resource_type="payment",
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_role=current_user.role.name if current_user.role else None,
+        property_id=payment.property_id,
+        resource_id=str(payment.id),
+        details={"amount": float(amount), "invoice_id": str(invoice.id), "receipt_number": receipt.receipt_number},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(payment)
+    db.refresh(receipt)
+    schedule_receipt_delivery(background_tasks, db, receipt)
+    return APIResponse(
+        success=True,
+        message="Cash payment confirmed and receipt issued.",
+        data=_build_upi_status_read(db, payment, receipt),
+    )
+
+
+@router.post("/cash/{payment_id}/reject", response_model=APIResponse[UpiPaymentStatusRead], status_code=status.HTTP_200_OK)
+def reject_cash_payment(
+    payment_id: uuid.UUID,
+    payload: _CashActionBody = _CashActionBody(),
+    current_user: User = Depends(require_roles("SUPER_ADMIN", "PROPERTY_MANAGER")),
+    db: Session = Depends(get_db),
+):
+    """Rejects a pending CASH payment. Strictly refuses non-CASH and already settled payments."""
+    from app.services.audit_service import record_audit_log
+    from app.services.payment_state import FINAL_STATUSES, lock_invoice_and_payment, transition_payment
+
+    _, payment = lock_invoice_and_payment(db, payment_id)
+    if not payment:
+        raise NotFoundError("Payment not found.")
+    verify_property_access(payment.property_id, current_user, db)
+    if (payment.payment_mode or "").upper() != "CASH":
+        raise BadRequestError("Only cash payments can be rejected here.")
+    existing_receipt = db.scalar(sa.select(Receipt).where(Receipt.payment_id == payment.id))
+    if payment.status in FINAL_STATUSES or existing_receipt:
+        raise ConflictError("Cannot reject an already settled payment.")
+
+    reason = (payload.notes or "").strip() or "Cash payment rejected by admin."
+    transition_payment(payment, "FAILED")
+    payment.verification_status = "REJECTED"
+    payment.verified_by = current_user.id
+    payment.verified_at = datetime.now(timezone.utc)
+    payment.rejection_reason = reason
+    record_audit_log(
+        db=db,
+        action="CASH_PAYMENT_REJECTED",
+        resource_type="payment",
+        user_id=current_user.id,
+        user_email=current_user.email,
+        user_role=current_user.role.name if current_user.role else None,
+        property_id=payment.property_id,
+        resource_id=str(payment.id),
+        details={"reason": reason},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(payment)
+    return APIResponse(
+        success=True,
+        message="Cash payment rejected.",
+        data=_build_upi_status_read(db, payment),
+    )
 
 
 # How long an identical entry on the same bill counts as a double tap rather than more money.

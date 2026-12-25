@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router";
-import { ChatCircleDots, ForkKnife, House, User, Wallet } from "phosphor-react-native";
+import { ChatCircleDots, ForkKnife, House, UserCircle, Wallet } from "phosphor-react-native";
 import { tabIcon, tabLabel, useTabBarBase } from "@/components/tab-icon";
 import { useWide } from "@/lib/layout";
 import { color } from "@/lib/theme";
@@ -23,7 +23,7 @@ export default function ResidentTabs() {
       <Tabs.Screen name="pay" options={{ title: "Rent", tabBarIcon: tabIcon(Wallet), tabBarLabel: tabLabel("Rent") }} />
       <Tabs.Screen name="food" options={{ title: "Food", tabBarIcon: tabIcon(ForkKnife), tabBarLabel: tabLabel("Food") }} />
       <Tabs.Screen name="help" options={{ title: "Help", tabBarIcon: tabIcon(ChatCircleDots), tabBarLabel: tabLabel("Help") }} />
-      <Tabs.Screen name="me" options={{ title: "Me", tabBarIcon: tabIcon(User), tabBarLabel: tabLabel("Me") }} />
+      <Tabs.Screen name="me" options={{ title: "Profile", tabBarIcon: tabIcon(UserCircle), tabBarLabel: tabLabel("Profile") }} />
     </Tabs>
   );
 }

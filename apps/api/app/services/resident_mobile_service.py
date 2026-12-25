@@ -294,6 +294,15 @@ class ResidentMobileService:
         query = query.order_by(Invoice.due_date.desc())
 
         invoices = self.db.scalars(query).all()
+        pending_cash_ids = set(
+            self.db.scalars(
+                sa.select(Payment.invoice_id).where(
+                    Payment.resident_id == active_resident.id,
+                    Payment.payment_mode == "CASH",
+                    Payment.status == "PENDING_VERIFICATION",
+                )
+            ).all()
+        )
         return [
             ResidentInvoiceListItem(
                 id=inv.id,
@@ -305,8 +314,8 @@ class ResidentMobileService:
                 balance_amount=float(inv.balance_amount),
                 outstanding_balance=float(inv.balance_amount),
                 due_date=inv.due_date,
-                status=inv.status,
-                can_pay=(inv.status not in ("PAID", "CANCELLED") and inv.balance_amount > 0),
+                status="PENDING_VERIFICATION" if (inv.id in pending_cash_ids and inv.status not in ("PAID", "CANCELLED")) else inv.status,
+                can_pay=(inv.id not in pending_cash_ids and inv.status not in ("PAID", "CANCELLED") and inv.balance_amount > 0),
                 notes=inv.notes,
                 created_at=inv.created_at,
             )
@@ -711,6 +720,27 @@ class ResidentMobileService:
                 is_emergency=True,
             )
 
+        from app.models.property import Company
+        company = self.db.get(Company, prop.company_id)
+        owner_user = self.db.scalar(
+            sa.select(User)
+            .join(User.role)
+            .where(User.company_id == prop.company_id, User.is_active == True, User.role.has(name="SUPER_ADMIN"))
+        )
+        owner_phone = (owner_user.phone if owner_user and owner_user.phone else None) or (company.phone if company and company.phone else None)
+        owner_contact = (
+            StaffContactItem(
+                id=(owner_user.id if owner_user else prop.company_id),
+                name=(owner_user.full_name if owner_user and owner_user.full_name else (company.name if company else "Property Owner")),
+                role="OWNER",
+                phone=owner_phone,
+                availability_hours=None,
+                is_emergency=False,
+            )
+            if owner_phone
+            else None
+        )
+
         return PropertyContactsResponse(
             property_id=prop.id,
             property_name=prop.name,
@@ -718,6 +748,7 @@ class ResidentMobileService:
             property_phone=prop.contact_phone,
             property_email=prop.contact_email,
             property_manager=manager_item,
+            owner_contact=owner_contact,
             night_caretaker_security=caretaker_item,
             staff_contacts=other_staff,
         )

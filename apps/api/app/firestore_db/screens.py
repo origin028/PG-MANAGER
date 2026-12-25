@@ -59,6 +59,15 @@ def rent_due(h: S.Home) -> float:
     return amount_due(rent_bills(h) + open_bills(h))
 
 
+def _waiting_counts(pid: str) -> dict:
+    waiting = [
+        s.to_dict() or {}
+        for s in db().collection("payments").where("property_id", "==", pid).where("status", "==", "PENDING_VERIFICATION").stream()
+    ]
+    cash = sum(1 for p in waiting if (p.get("method") or "").upper() == "CASH")
+    return {"upi_to_confirm": len(waiting) - cash, "cash_to_confirm": cash}
+
+
 def home_card(prop: dict, h: S.Home) -> dict:
     from app.firestore_db.repo import _with_portal
 
@@ -77,7 +86,7 @@ def home_card(prop: dict, h: S.Home) -> dict:
         "signups_waiting": sum(1 for r in h.residents if r.get("status") == "PENDING_APPROVAL"),
         "kyc_to_verify": sum(1 for r in active if r.get("kyc_status") == "SUBMITTED"),
         "access_paused": sum(1 for r in active if not _with_portal(dict(r)).get("portal_enabled", True)),
-        "upi_to_confirm": count(db().collection("payments").where("property_id", "==", pid).where("status", "==", "PENDING_VERIFICATION")),
+        **_waiting_counts(pid),
     }
 
 

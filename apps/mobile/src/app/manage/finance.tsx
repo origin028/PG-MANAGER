@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { ArrowRight, CaretLeft, CaretRight, TrendUp } from "phosphor-react-native";
 import { AreaChart, Chip, Donut, FlowBars, Ring, compact, useTween, type Unit } from "@/components/charts";
-import { Header, NoPropertyState, nice } from "@/components/kit";
+import { Header, NoPropertyState, PropertyPicker, nice } from "@/components/kit";
 import { ProgressBar } from "@/components/motion";
 import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Screen } from "@/components/ui";
 import { useWide } from "@/lib/layout";
@@ -65,21 +65,18 @@ function Kpi({ title, value, d, upIsGood, unit, vs, hint, width }: { title: stri
 
 export default function Finance() {
   const wide = useWide();
-  const { props, current, loading: propsLoading } = useProperties();
+  const { props, current, setCurrent, loading: propsLoading } = useProperties();
   const thisMonth = ym(new Date());
   const [month, setMonth] = useState(thisMonth);
   const [range, setRange] = useState<6 | 12>(6);
-  // The owner already focused one PG from Home ("Your PGs" -> tap a card); this screen just
-  // follows that choice instead of offering its own separate property switcher.
-  const scope = current ?? "all";
   const [metric, setMetric] = useState<keyof Point>("profit");
   const [focus, setFocus] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const { data, error, isEmptyError, loading, refreshing, reload } = useData<Report>(
-    `/reports/finance?month=${month}&months=${range}${scope !== "all" ? `&property_id=${scope}` : ""}`,
+    current ? `/reports/finance?month=${month}&months=${range}&property_id=${current}` : null,
   );
-  const progress = useTween(`${data?.current.month}-${range}-${scope}-${metric}-${data ? 1 : 0}`);
-  const ringsIn = useTween(`${data?.current.month}-${scope}-${data ? 1 : 0}`, 900);
+  const progress = useTween(`${data?.current.month}-${range}-${current ?? "none"}-${metric}-${data ? 1 : 0}`);
+  const ringsIn = useTween(`${data?.current.month}-${current ?? "none"}-${data ? 1 : 0}`, 900);
 
   const c = data?.current, ch = data?.change ?? {};
   const vs = data ? label(data.previous.month, true) : "last month";
@@ -99,7 +96,16 @@ export default function Finance() {
 
   return (
     <Screen onRefresh={reload} refreshing={refreshing}>
-      <Header title="Finance" sub="Every month compared with the month before." />
+      <Header title="Finance" />
+      <PropertyPicker
+        props={props}
+        value={current}
+        onChange={(id) => { setFocus(null); setHover(null); setCurrent(id); }}
+        variant="drawer"
+        alwaysShow
+        placeholder="Choose PG"
+        drawerTitle="Choose PG"
+      />
 
       {/* Controls */}
       <View style={{ flexDirection: wide ? "row" : "column", gap: space(3), marginBottom: space(4), alignItems: wide ? "center" : "stretch" }}>
@@ -112,11 +118,6 @@ export default function Finance() {
           <Chip on={range === 6} onPress={() => setRange(6)}>6 months</Chip>
           <Chip on={range === 12} onPress={() => setRange(12)}>12 months</Chip>
         </View>
-        {props.length > 1 && !current ? (
-          <Text style={[type.label, { color: color.ink3 }]}>All homes</Text>
-        ) : props.length > 1 ? (
-          <Text style={[type.label, { color: color.ink }]}>{props.find((p) => p.id === current)?.name}</Text>
-        ) : null}
       </View>
 
       {propsLoading || (loading && !data) ? <LoadingCards /> : !props.length ? (
@@ -146,7 +147,7 @@ export default function Finance() {
                 <Text style={[type.label, { color: diff === 0 ? color.ink3 : (diff > 0) === m.good ? color.ok : color.bad }]}>
                   {diff === 0 ? "Same as" : diff > 0 ? "▲" : "▼"} {diff === 0 ? "" : `${m.unit === "percent" ? `${Math.abs(diff).toFixed(1)} pts` : m.unit === "money" ? rupees(Math.abs(diff)) : Math.abs(diff)} vs `}{label(trend[fi - 1].month, true)}
                 </Text>
-              ) : <Text style={[type.small, { color: color.ink3 }]}>Tap a month on the chart to compare it.</Text>}
+              ) : null}
             </View>
             <AreaChart
               points={trend.map((t) => ({ key: t.month, label: label(t.month, true), value: t[m.key] as number | null }))}
@@ -215,7 +216,6 @@ export default function Finance() {
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: space(2) }}>
               <View style={{ flexShrink: 1 }}>
                 <Text style={[type.h2, { color: color.ink, fontSize: 18 }]}>Residents joining and leaving</Text>
-                <Body muted style={{ fontSize: 13 }}>Green joined, red moved out. Tap a month.</Body>
               </View>
               {(() => {
                 const t = trend.find((x) => x.month === focusMonth);
@@ -242,9 +242,6 @@ export default function Finance() {
             <Kpi width={w} title="Revenue per resident" value={c.revenue_per_resident !== null ? rupees(c.revenue_per_resident) : "-"} d={ch.revenue_per_resident} vs={vs} />
             <Kpi width={w} title="Deposits received" value={rupees(c.deposits_received)} d={ch.deposits_received} vs={vs} hint={c.deposits_refunded ? `${rupees(c.deposits_refunded)} refunded` : undefined} />
           </View>
-          <Body muted style={{ marginTop: space(5), fontSize: 13 }}>
-            Collected counts payments received in the month. Rent collected % is how much of that month&apos;s rent bills has been paid. Residents are counted at month end ({c.is_current ? "today for this month" : "or today"}).
-          </Body>
         </>
       )}
     </Screen>

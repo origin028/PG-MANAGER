@@ -20,7 +20,7 @@ class RoomCreateRequest(BaseModel):
     room_number: str = Field(min_length=1)
     floor_number: int = Field(default=0, ge=0)
     room_type: str = "DOUBLE_SHARING"
-    base_monthly_rent: float = Field(gt=0, le=99_999_999, allow_inf_nan=False)
+    base_monthly_rent: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
     deposit_amount: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
     auto_create_beds: bool = True
     bed_count: int = Field(default=2, ge=1, le=8)
@@ -113,7 +113,7 @@ class RoomUpdateRequest(BaseModel):
     room_number: Optional[str] = None
     floor_number: Optional[int] = Field(default=None, ge=0)
     room_type: Optional[str] = None
-    base_monthly_rent: Optional[float] = Field(default=None, gt=0, le=99_999_999, allow_inf_nan=False)
+    base_monthly_rent: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
     deposit_amount: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
     add_beds: Optional[int] = Field(default=None, ge=1, le=9)  # the app's box takes one digit
 

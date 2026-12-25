@@ -17,6 +17,29 @@ export function toMinutes(t?: string | null): number | null {
 
 export const mealName = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
 
+/** Scheduled meal slot based strictly on the device's local clock. */
+export type MealSlot = {
+  mealType: "BREAKFAST" | "LUNCH" | "DINNER";
+  label: "Breakfast" | "Lunch" | "Dinner";
+  window: string;
+  isCurrent: boolean;
+};
+
+export function scheduledMealSlot(at = new Date()): MealSlot {
+  const mins = at.getHours() * 60 + at.getMinutes();
+  if (mins >= 6 * 60 && mins < 11 * 60) {
+    return { mealType: "BREAKFAST", label: "Breakfast", window: "6:00 AM – 11:00 AM", isCurrent: true };
+  }
+  if (mins >= 11 * 60 && mins < 17 * 60) {
+    return { mealType: "LUNCH", label: "Lunch", window: "11:00 AM – 5:00 PM", isCurrent: true };
+  }
+  if (mins >= 17 * 60 && mins < 23 * 60) {
+    return { mealType: "DINNER", label: "Dinner", window: "5:00 PM – 11:00 PM", isCurrent: true };
+  }
+  // Between 11:00 PM and 6:00 AM, show the next upcoming meal (Breakfast)
+  return { mealType: "BREAKFAST", label: "Breakfast", window: "6:00 AM – 11:00 AM", isCurrent: false };
+}
+
 /** Which of today's meals is being served now, and which comes next. */
 export function mealNow<T extends MealLike>(meals: T[], at = new Date()): { now: T | null; next: T | null } {
   const mins = at.getHours() * 60 + at.getMinutes();

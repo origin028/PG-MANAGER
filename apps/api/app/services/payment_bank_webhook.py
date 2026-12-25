@@ -74,6 +74,9 @@ def process_bank_notification(db: Session, payload: Dict[str, Any], raw_body: by
         review("Several payments share this transaction reference.")
         raise ConflictError("Transaction reference matches more than one payment.")
     payment = matches[0]
+    if (payment.payment_mode or "").upper() == "CASH":
+        review("Cash payments cannot be settled via bank UPI webhook.", payment.id, money_claimed=False)
+        raise _unprocessable("Cash payments cannot be settled via bank UPI webhook.")
 
     not_credit = _non_credit_reason(payload)
     if not_credit:

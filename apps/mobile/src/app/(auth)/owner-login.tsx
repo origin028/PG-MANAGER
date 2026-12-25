@@ -51,6 +51,7 @@ export default function OwnerLogin() {
       <Pressable onPress={() => router.push({ pathname: "/create-password", params: email.trim() ? { email: email.trim() } : {} })} style={{ marginTop: space(5), alignSelf: "center" }}>
         <Text style={[type.label, { color: color.ink }]}>Forgot password?</Text>
       </Pressable>
+      <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(6) }]}>Developed by Origin</Text>
     </Screen>
   );
 }

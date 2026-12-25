@@ -17,7 +17,7 @@ export default function NewRoom() {
   const propertyId = paramProp || current || "";
   const selectedProp = props.find((p) => p.id === propertyId);
 
-  const [f, setF] = useState({ room_number: "", floor_number: "1", room_type: "DOUBLE_SHARING", rent: "", deposit: "" });
+  const [f, setF] = useState({ room_number: "", floor_number: "1", room_type: "DOUBLE_SHARING" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const beds = ROOM_TYPES.find((t) => t.value === f.room_type)?.beds ?? 2;
@@ -37,8 +37,8 @@ export default function NewRoom() {
           room_number: f.room_number.trim(),
           floor_number: Number(f.floor_number || 0),
           room_type: f.room_type,
-          base_monthly_rent: Number(f.rent),
-          deposit_amount: Number(f.deposit || 0),
+          base_monthly_rent: 0,
+          deposit_amount: 0,
           auto_create_beds: true,
           bed_count: beds,
         },
@@ -80,12 +80,10 @@ export default function NewRoom() {
             <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Sharing</Text>
             <Segmented value={f.room_type} onChange={(v) => setF({ ...f, room_type: v })} options={ROOM_TYPES.map((t) => ({ value: t.value, label: t.label }))} />
             <View style={{ height: space(4) }} />
-            <Field label="Rent per bed (₹ / month)" value={f.rent} onChangeText={(t) => { setError(null); setF({ ...f, rent: digits(t) }); }} keyboardType="number-pad" />
-            <Field label="Deposit per bed (₹)" value={f.deposit} onChangeText={(t) => { setError(null); setF({ ...f, deposit: digits(t) }); }} keyboardType="number-pad" />
             <Body muted>{beds} {beds === 1 ? "bed" : "beds"} will be created. You can add or remove beds later.</Body>
           </Card>
           {error ? <View style={{ marginTop: space(3) }}><ErrorBox message={error} /></View> : null}
-          <Button title="Create room" onPress={save} loading={busy} disabled={!propertyId || !f.room_number.trim() || Number(f.rent) <= 0} style={{ marginTop: space(5) }} />
+          <Button title="Create room" onPress={save} loading={busy} disabled={!propertyId || !f.room_number.trim()} style={{ marginTop: space(5) }} />
         </>
       )}
     </Screen>

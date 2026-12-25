@@ -50,7 +50,7 @@ export default function Me() {
     } catch (e) { setDeletion({ busy: false, sent: false, error: (e as Error).message }); }
   }
   const residentStatus = status ?? p.data?.status;
-  const avatarUri = useProtectedImage(p.data?.avatar_url);
+  const avatarUri = useProtectedImage(p.data?.avatar_url ?? "/resident/selfie");
 
   return (
     <Screen onRefresh={() => { p.reload(); dep.reload(); }} refreshing={p.refreshing}>
@@ -144,6 +144,7 @@ export default function Me() {
       )}
       <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
       <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Smart Group PGs</Body>
+      <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(1) }]}>Developed by Origin</Text>
     </Screen>
   );
 }

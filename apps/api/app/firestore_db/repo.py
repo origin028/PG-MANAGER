@@ -1264,9 +1264,26 @@ def set_resident_access(resident_id: str, enabled: bool, *, actor: Optional[dict
     return get_resident(resident_id) or {}
 
 
+def _mask_kyc_number(num: str) -> str:
+    clean = str(num).strip()
+    if len(clean) >= 4:
+        return "X" * (len(clean) - 4) + clean[-4:]
+    return "****"
+
+
+EDIT_CLEARABLE_FIELDS = (
+    "date_of_birth", "gender", "occupation", "emergency_contact_name", "emergency_contact_phone",
+    "house_flat_no", "street", "landmark", "city", "state", "pincode",
+    "expected_check_out_date", "rent_due_day", "biometric_id", "id_proof_type",
+)
+
+
 def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None) -> dict:
     """The owner's edit form: details, sign-in phone/email, bed move and deposit correction, all or nothing."""
-    patch = {k: v for k, v in patch.items() if v is not None}
+    from datetime import date as _date
+    from google.cloud.firestore import DELETE_FIELD
+
+    patch = {k: v for k, v in patch.items() if v is not None or k in EDIT_CLEARABLE_FIELDS}
 
     def run(txn):
         ref, r = _resident_in_txn(txn, resident_id)
@@ -1291,6 +1308,77 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
             email, phone = fields.get("email", r.get("email")), fields.get("phone", r.get("phone"))
             if r.get("status") in LIVE_STATUSES:
                 ops += _plan_identifier_change(txn, r["user_id"], email=email, phone=phone)
+        if "date_of_birth" in fields:
+            raw_dob = str(fields["date_of_birth"]).strip() if fields["date_of_birth"] is not None else ""
+            if raw_dob:
+                try:
+                    dob = _date.fromisoformat(raw_dob[:10])
+                except ValueError:
+                    raise BadRequestError("Check the date of birth. Use YYYY-MM-DD.")
+                if not (_date(1900, 1, 1) <= dob <= _date.fromisoformat(today_iso())):
+                    raise BadRequestError("Please check the date of birth.")
+                fields["date_of_birth"] = dob.isoformat()
+            else:
+                fields["date_of_birth"] = DELETE_FIELD
+        if "check_in_date" in fields:
+            raw_ci = str(fields["check_in_date"]).strip() if fields["check_in_date"] is not None else ""
+            if raw_ci:
+                try:
+                    fields["check_in_date"] = _date.fromisoformat(raw_ci[:10]).isoformat()
+                except ValueError:
+                    raise BadRequestError("Check the joining date. Use YYYY-MM-DD.")
+            else:
+                fields.pop("check_in_date", None)
+        if "expected_check_out_date" in fields:
+            raw_co = str(fields["expected_check_out_date"]).strip() if fields["expected_check_out_date"] is not None else ""
+            if raw_co:
+                try:
+                    fields["expected_check_out_date"] = _date.fromisoformat(raw_co[:10]).isoformat()
+                except ValueError:
+                    raise BadRequestError("Check the expected check-out date. Use YYYY-MM-DD.")
+            else:
+                fields["expected_check_out_date"] = DELETE_FIELD
+        if "pincode" in fields:
+            raw_pin = str(fields["pincode"]).strip() if fields["pincode"] is not None else ""
+            if raw_pin:
+                if not re.fullmatch(r"\d{6}", raw_pin):
+                    raise BadRequestError("PIN code must be 6 digits.")
+                fields["pincode"] = raw_pin
+            else:
+                fields["pincode"] = DELETE_FIELD
+        if "emergency_contact_phone" in fields:
+            raw_ecp = str(fields["emergency_contact_phone"]).strip() if fields["emergency_contact_phone"] is not None else ""
+            if raw_ecp:
+                norm_ecp = normalize_phone(raw_ecp)
+                if not norm_ecp:
+                    raise BadRequestError("Enter a valid 10-digit emergency contact phone.")
+                fields["emergency_contact_phone"] = norm_ecp
+            else:
+                fields["emergency_contact_phone"] = DELETE_FIELD
+        if "rent_due_day" in fields:
+            if fields["rent_due_day"] is None or str(fields["rent_due_day"]).strip() == "":
+                fields["rent_due_day"] = DELETE_FIELD
+            else:
+                due_day = int(fields["rent_due_day"])
+                if not 1 <= due_day <= 28:
+                    raise BadRequestError("Rent due day must be between 1 and 28.")
+                fields["rent_due_day"] = due_day
+        if "id_proof_type" in fields:
+            raw_type = str(fields["id_proof_type"]).strip().upper() if fields["id_proof_type"] is not None else ""
+            if raw_type:
+                if raw_type not in {"AADHAAR", "PAN", "PASSPORT", "DRIVING_LICENSE", "VOTER_ID"}:
+                    raise BadRequestError("Invalid ID proof type.")
+                fields["id_proof_type"] = raw_type
+            else:
+                fields["id_proof_type"] = DELETE_FIELD
+        if "id_proof_number" in fields:
+            raw_num = str(fields.pop("id_proof_number") or "").strip()
+            if raw_num:
+                fields["id_proof_number_masked"] = _mask_kyc_number(raw_num)
+        for txt in ("gender", "occupation", "emergency_contact_name", "house_flat_no", "street", "landmark", "city", "state", "biometric_id"):
+            if txt in fields:
+                val = str(fields[txt]).strip() if fields[txt] is not None else ""
+                fields[txt] = val if val else DELETE_FIELD
         if bed_id and bed_id != r.get("bed_id"):
             if r.get("status") not in LIVE_STATUSES:
                 raise BadRequestError("Only a current resident can be given a bed.")
@@ -1309,7 +1397,7 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
                 write_audit("DEPOSIT_CORRECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
                             details={"from": r.get("security_deposit"), "to": held["security_deposit"]}, txn=txn)
         change = {**fields, "updated_at": now_iso()}
-        _apply(txn, ops + [("update", ref, change), *summaries.resident_ops(r, {**r, **change})])
+        _apply(txn, ops + [("update", ref, change), *summaries.resident_ops(r, summaries.merged(r, change))])
 
     run_txn(run)
     return get_resident(resident_id) or {}
@@ -1547,6 +1635,8 @@ def homes_overview_slow(company_id: str, only: Optional[set] = None) -> dict:
         beds, rooms = list_beds_by_property(p["id"]), list_rooms(p["id"])
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
         waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
+        cash_waiting = sum(1 for pay in waiting if (pay.get("method") or "").upper() == "CASH")
+        upi_waiting = len(waiting) - cash_waiting
         collected = round(collected_by_property.get(p["id"], 0), 2)
         due = amount_due(property_invoices(p["id"], active))
         room_ids = {r["id"] for r in rooms}
@@ -1561,7 +1651,8 @@ def homes_overview_slow(company_id: str, only: Optional[set] = None) -> dict:
             "open_complaints": open_by_property.get(p["id"], 0), "signups_waiting": len(pending),
             "kyc_to_verify": sum(1 for r in active if r.get("kyc_status") == "SUBMITTED"),
             "access_paused": sum(1 for r in active if not _with_portal(r).get("portal_enabled", True)),
-            "upi_to_confirm": len(waiting),
+            "upi_to_confirm": upi_waiting,
+            "cash_to_confirm": cash_waiting,
         })
     return _overview(homes)
 
@@ -1577,7 +1668,7 @@ def _overview(homes: list[dict]) -> dict:
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
             "on_notice": total("on_notice"), "collected_this_month": round(total("collected_this_month"), 2), "rent_due": round(total("rent_due"), 2),
             "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"), "kyc_to_verify": total("kyc_to_verify"),
-            "access_paused": total("access_paused"), "upi_to_confirm": total("upi_to_confirm"),
+            "access_paused": total("access_paused"), "upi_to_confirm": total("upi_to_confirm"), "cash_to_confirm": total("cash_to_confirm"),
         },
         "capacity": None,
     }

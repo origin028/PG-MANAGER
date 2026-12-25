@@ -72,7 +72,7 @@ export default function Settings() {
         <Field label="New password" value={pw.new_password} onChangeText={(t) => setPw({ ...pw, new_password: t })} secureTextEntry hint="At least 10 characters. Not your name, email, phone number or the PG's name." />
         <Button title="Change password" onPress={savePw} loading={busy} disabled={!pw.current_password || pw.new_password.length < 10} />
       </Card>
-      <Button title="Sign out" variant="danger" icon={<SignOut size={18} color={color.bad} />} onPress={() => confirmAction("Sign out?", "", "Sign out", signOut)} style={{ marginTop: space(8) }} />
+      <Button title="Logout" variant="danger" icon={<SignOut size={18} color={color.bad} />} onPress={() => confirmAction("Logout?", "", "Logout", signOut)} style={{ marginTop: space(8) }} />
     </Screen>
   );
 }

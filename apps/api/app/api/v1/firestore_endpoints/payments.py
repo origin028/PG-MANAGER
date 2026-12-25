@@ -3,11 +3,14 @@ the resident app's UPI pay flow (initiate a payment, come back from the UPI app,
 Bank-side auto-verification, Razorpay and receipts/CSV export are out of scope for the demo path
 (see CHANGES_SUMMARY follow-up) — the owner confirms receipt by eye and settles manually, which
 is what "mark the payment as done" needs."""
+import hashlib
+import hmac
+import json
 import re
 from typing import Annotated, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
@@ -55,7 +58,12 @@ def _out(p: dict) -> dict:
     return {
         "id": p["id"], "payment_number": p["id"][:8].upper(), "amount": p["amount"], "status": p["status"],
         "payment_mode": p.get("method"), "resident_name": p.get("resident_name"), "invoice_number": p.get("invoice_number"),
-        "transaction_ref": p.get("bank_reference"), "created_at": p.get("created_at"),
+        "transaction_ref": p.get("bank_reference") or p.get("txn_ref"),
+        "bank_reference": p.get("bank_reference"),
+        "utr_number": p.get("bank_reference"),
+        "notes": p.get("notes"),
+        "rejection_reason": p.get("reconcile_notes"),
+        "created_at": p.get("created_at"),
         "is_settled": p["status"] == "SUCCESS", "paid_at": p.get("paid_at"), "billing_month": p.get("billing_month"),
         "receipt_id": p["id"] if p["status"] == "SUCCESS" else None,
         "receipt_number": f"RCPT-{p['id'][:8].upper()}" if p["status"] == "SUCCESS" else None,
@@ -288,7 +296,9 @@ class ReconcileRequest(BaseModel):
 
 @router.post("/upi/{payment_id}/reconcile", status_code=status.HTTP_200_OK)
 def reconcile_upi_payment(payment_id: str, payload: ReconcileRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_payment(payment_id, current_user)
+    p_cur = _own_payment(payment_id, current_user)
+    if (p_cur.get("method") or "UPI").upper() == "CASH":
+        raise BadRequestError("Cash payments must be confirmed or rejected through the cash confirmation workflow.")
     if payload.action == "APPROVE":
         if not (payload.bank_reference or "").strip():
             raise BadRequestError("Enter the bank reference (UTR) to confirm.")
@@ -315,13 +325,178 @@ def return_from_upi_app(payment_id: str, current_user: FSUser = Depends(require_
 
 @router.post("/upi/{payment_id}/admin-settle", status_code=status.HTTP_200_OK)
 def admin_settle_upi_payment(payment_id: str, payload: SettleRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_payment(payment_id, current_user)
+    p_cur = _own_payment(payment_id, current_user)
+    if (p_cur.get("method") or "UPI").upper() == "CASH":
+        raise BadRequestError("Cash payments must be confirmed through the cash confirmation workflow.")
     if not payload.bank_reference.strip():
         raise BadRequestError("Enter the bank reference (UTR) to confirm.")
     p, newly_settled = ops.settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
     if newly_settled:
         _audit("PAYMENT_CONFIRMED", p, current_user)
     return APIResponse(success=True, message="Payment marked as paid." if newly_settled else "This payment was already confirmed.", data=_out(p))
+
+
+@router.post("/upi/webhook/bank", status_code=status.HTTP_200_OK)
+async def bank_direct_upi_webhook(request: Request):
+    """Signed bank UPI credit notification webhook (same HMAC contract as the Postgres backend)."""
+    if not settings.UPI_BANK_WEBHOOK_SECRET:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Bank webhook secret is not configured.")
+    sig = request.headers.get("X-Bank-Signature")
+    if not sig:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing X-Bank-Signature header.")
+    raw_body = await request.body()
+    expected = hmac.new(settings.UPI_BANK_WEBHOOK_SECRET.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig.removeprefix("sha256=").strip().encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid bank webhook signature.")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON payload.")
+    txn_ref = str(payload.get("transaction_ref") or payload.get("tr") or "").strip()
+    bank_utr = str(payload.get("bank_reference") or payload.get("utr") or payload.get("rrn") or "").strip()
+    event_id = str(payload.get("event_id") or f"upi_bank_{txn_ref}_{bank_utr}").strip()
+    st_val = str(payload.get("status") or payload.get("txnStatus") or payload.get("transactionStatus") or "").strip().upper()
+    event_val = str(payload.get("event") or payload.get("eventType") or payload.get("type") or "").strip().upper()
+    non_credit = ("REVERS", "REFUND", "DEBIT", "CHARGEBACK", "FAIL", "DECLIN", "PENDING", "EXPIR", "CANCEL")
+    if st_val not in ("SUCCESS", "SUCCESSFUL", "CREDITED", "COMPLETED", "PAID") or any(w in event_val for w in non_credit):
+        return {"status": "recorded_for_review", "message": f"Notification is not a completed credit (status '{st_val[:40]}')."}
+    currency = str(payload.get("currency") or payload.get("cu") or "INR").strip().upper()
+    if currency != "INR":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Unsupported currency '{currency[:10]}'.")
+    if not txn_ref or not bank_utr:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Missing transaction_ref or bank_reference.")
+    raw_amount = payload.get("amount", payload.get("am"))
+    try:
+        import math
+        amount = float(str(raw_amount).strip())
+        if not math.isfinite(amount) or amount <= 0:
+            raise ValueError("non-positive")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid amount format.")
+    p, newly_settled = ops.settle_upi_webhook_payment(txn_ref=txn_ref, bank_reference=bank_utr, event_id=event_id, confirmed_amount=amount)
+    return {
+        "status": "ok",
+        "message": "UPI payment settled via direct bank webhook." if newly_settled else "Payment already settled.",
+        "payment_number": p["id"][:8].upper(),
+    }
+
+
+class CashInitiateRequest(BaseModel):
+    invoice_id: str = Field(max_length=100)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class CashActionRequest(BaseModel):
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class CashAdminRequest(BaseModel):
+    property_id: str
+    resident_id: str
+    amount: Money
+    due_date: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+    invoice_type: str = Field(default="RENT", max_length=50)
+    payment_mode: str = Field(default="CASH", max_length=20)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    idempotency_key: RepeatKey = None
+
+
+@router.post("/cash/request", status_code=status.HTTP_201_CREATED)
+def admin_request_cash_payment(payload: CashAdminRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    from datetime import date as _date
+
+    _own_property(payload.property_id, current_user)
+    if (payload.invoice_type or "").strip().upper() != "RENT":
+        raise BadRequestError("Collect Cash only supports Rent.")
+    if (payload.payment_mode or "").strip().upper() != "CASH":
+        raise BadRequestError("Collect Cash only supports CASH payments.")
+    try:
+        parsed_due = _date.fromisoformat(payload.due_date)
+    except ValueError:
+        raise BadRequestError("Enter a valid date (YYYY-MM-DD).")
+    resident = repo.get_resident(payload.resident_id)
+    if not resident or resident.get("property_id") != payload.property_id:
+        raise NotFoundError("Resident not found in this PG.")
+    billing_month = parsed_due.isoformat()[:7]
+    p, created = ops.open_admin_cash_payment(
+        resident,
+        billing_month=billing_month,
+        amount=payload.amount,
+        notes=payload.notes,
+        key=payload.idempotency_key,
+    )
+    if created:
+        _audit("CASH_PAYMENT_REQUESTED", p, current_user, invoice_type="RENT")
+    return APIResponse(
+        success=True,
+        message="Cash payment recorded and awaiting manual confirmation." if created else "Cash payment is already pending confirmation.",
+        data=_out(p),
+    )
+
+
+@router.post("/cash/initiate", status_code=status.HTTP_201_CREATED)
+def initiate_cash_payment(payload: CashInitiateRequest, current_user: FSUser = Depends(require_active_resident)):
+    resident = repo.get_resident_by_user_id(current_user.id)
+    if not resident:
+        raise NotFoundError("Resident profile not found for this account.")
+    if payload.invoice_id.startswith("chg_"):
+        bill = ops.get_charge(payload.invoice_id)
+        if not bill or bill.get("resident_id") != resident["id"]:
+            raise NotFoundError("Invoice not found.")
+    else:
+        resident_id, billing_month = _parse_invoice_id(payload.invoice_id)
+        if resident_id != resident["id"]:
+            raise NotFoundError("Invoice not found.")
+        if billing_month not in ops.payable_months():
+            raise BadRequestError("This month's rent cannot be paid here. Refresh your bills and try again.")
+        bill = ops.resolve_bill(payload.invoice_id)
+        if not bill:
+            raise BadRequestError("No rent is due.")
+    p, created = ops.open_cash_payment(resident, bill, notes=payload.notes)
+    if created:
+        ops.notify_owners(
+            resident["company_id"],
+            title=f"Cash payment to confirm: {resident.get('full_name')}",
+            body=f"{resident.get('full_name')} reported paying ₹{float(p['amount']):,.0f} in cash. Confirm or reject in Payments.",
+            kind="PAYMENT",
+            link="/manage/confirm-payments",
+            dedupe_key=f"CASH_PAYMENT:{resident['id']}:{p.get('charge_id') or p.get('billing_month')}",
+            property_id=p.get("property_id") or resident.get("property_id"),
+        )
+    return APIResponse(
+        success=True,
+        message="Cash payment submitted and awaiting admin confirmation." if created else "Cash payment is already pending admin confirmation.",
+        data=_out(p),
+    )
+
+
+@router.post("/cash/{payment_id}/confirm", status_code=status.HTTP_200_OK)
+def confirm_cash_payment(payment_id: str, payload: CashActionRequest = CashActionRequest(),
+                         current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    p_cur = _own_payment(payment_id, current_user)
+    if (p_cur.get("method") or "").upper() != "CASH":
+        raise BadRequestError("Only cash payments can be confirmed manually here.")
+    p, newly_settled = ops.settle_cash_payment(payment_id, notes=payload.notes)
+    if newly_settled:
+        _audit("CASH_PAYMENT_CONFIRMED", p, current_user)
+    return APIResponse(
+        success=True,
+        message="Cash payment confirmed." if newly_settled else "This cash payment was already confirmed.",
+        data=_out(p),
+    )
+
+
+@router.post("/cash/{payment_id}/reject", status_code=status.HTTP_200_OK)
+def reject_cash_payment(payment_id: str, payload: CashActionRequest = CashActionRequest(),
+                        current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    p_cur = _own_payment(payment_id, current_user)
+    if (p_cur.get("method") or "").upper() != "CASH":
+        raise BadRequestError("Only cash payments can be rejected here.")
+    p = ops.reject_payment(payment_id, payload.notes or "Cash payment rejected by admin.")
+    _audit("CASH_PAYMENT_REJECTED", p, current_user)
+    return APIResponse(success=True, message="Cash payment rejected.", data=_out(p))
 
 
 class CollectRequest(BaseModel):

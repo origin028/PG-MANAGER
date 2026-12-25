@@ -2,8 +2,8 @@ import { router, usePathname } from "expo-router";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
-  Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, CookingPot, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
-  Megaphone, QrCode, Receipt, SignOut, User, UserPlus, Users, Wallet,
+  Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
+  Megaphone, QrCode, Receipt, SignOut, User, Users, Wallet,
 } from "phosphor-react-native";
 import { Brand } from "@/components/brand";
 import { confirmAction } from "@/components/kit";
@@ -29,13 +29,11 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/manage/complaints", label: "Complaints", icon: ChatCircleDots },
     { href: "/manage/menu", label: "Food menu", icon: ForkKnife },
     { href: "/manage/announcements", label: "Announcements", icon: Megaphone },
-    { href: "/manage/leads", label: "Leads", icon: UserPlus },
     { href: "/manage/staff", label: "Staff", icon: IdentificationBadge },
     { href: "/manage/attendance", label: "Attendance", icon: Fingerprint, feature: "attendance" },
   ] },
   { group: "Setup", items: [
     { href: "/manage/join-qr", label: "Join QR code", icon: QrCode },
-    { href: "/manage/kitchen", label: "Kitchen", icon: CookingPot },
     { href: "/manage/settings", label: "Settings", icon: Gear },
   ] },
 ];
@@ -68,6 +66,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
   const { me, signOut } = useSession();
   const nav = mode === "owner" ? OWNER : mode === "kitchen" ? KITCHEN : RESIDENT;
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
+  const logoutLabel = mode === "resident" ? "Sign out" : "Logout";
   const features = useFeatures();
 
   return (
@@ -107,7 +106,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
             <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{me?.full_name}</Text>
             <Text style={[type.small, { color: color.ink3 }]} numberOfLines={1}>{me?.email ?? me?.phone}</Text>
           </View>
-          <Pressable onPress={() => confirmAction("Sign out?", "", "Sign out", signOut)} hitSlop={8} accessibilityLabel="Sign out">
+          <Pressable onPress={() => confirmAction(`${logoutLabel}?`, "", logoutLabel, signOut)} hitSlop={8} accessibilityLabel={logoutLabel}>
             <SignOut size={20} color={color.ink2} />
           </Pressable>
         </View>

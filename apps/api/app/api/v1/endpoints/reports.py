@@ -562,7 +562,11 @@ def get_homes_overview(
     )
     upi_waiting = grouped(
         sa.select(Payment.property_id, sa.func.count(Payment.id))
-        .where(Payment.status == "PENDING_VERIFICATION", Payment.property_id.in_(pids)).group_by(Payment.property_id)
+        .where(Payment.status == "PENDING_VERIFICATION", Payment.payment_mode != "CASH", Payment.property_id.in_(pids)).group_by(Payment.property_id)
+    )
+    cash_waiting = grouped(
+        sa.select(Payment.property_id, sa.func.count(Payment.id))
+        .where(Payment.status == "PENDING_VERIFICATION", Payment.payment_mode == "CASH", Payment.property_id.in_(pids)).group_by(Payment.property_id)
     )
     complaints = grouped(
         sa.select(Complaint.property_id, sa.func.count(Complaint.id))
@@ -583,7 +587,7 @@ def get_homes_overview(
             "collected_this_month": float(collected.get(p.id, 0) or 0), "rent_due": float(due.get(p.id, 0) or 0),
             "open_complaints": int(complaints.get(p.id, 0)), "signups_waiting": int(signups.get(p.id, 0)),
             "kyc_to_verify": int(kyc_check.get(p.id, 0)), "access_paused": int(paused.get(p.id, 0)),
-            "upi_to_confirm": int(upi_waiting.get(p.id, 0)),
+            "upi_to_confirm": int(upi_waiting.get(p.id, 0)), "cash_to_confirm": int(cash_waiting.get(p.id, 0)),
         })
     total = lambda k: sum(h[k] or 0 for h in homes)  # noqa: E731
     t_beds, t_occ = total("beds"), total("occupied_beds")
@@ -596,7 +600,8 @@ def get_homes_overview(
             "occupancy_percent": round(t_occ / t_beds * 100, 1) if t_beds else None, "residents": total("residents"),
             "on_notice": total("on_notice"), "collected_this_month": total("collected_this_month"), "rent_due": total("rent_due"),
             "open_complaints": total("open_complaints"), "signups_waiting": total("signups_waiting"),
-            "kyc_to_verify": total("kyc_to_verify"), "access_paused": total("access_paused"), "upi_to_confirm": total("upi_to_confirm"),
+            "kyc_to_verify": total("kyc_to_verify"), "access_paused": total("access_paused"),
+            "upi_to_confirm": total("upi_to_confirm"), "cash_to_confirm": total("cash_to_confirm"),
         },
         "capacity": {"limit": cap["total_capacity"], "used": cap["used_beds"], "remaining": cap["remaining_beds"]} if cap else None,
     })

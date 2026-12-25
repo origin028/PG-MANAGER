@@ -4,9 +4,10 @@
  */
 import { Image as ExpoImage } from "expo-image";
 import { router, usePathname, type Href } from "expo-router";
-import { useState, type ReactNode } from "react";
-import { Alert, Platform, Pressable, Text, View } from "react-native";
-import { ArrowLeft, Buildings, CaretDown, CaretRight, Check } from "phosphor-react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import { Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ArrowLeft, Buildings, CaretDown, CaretRight, Check, X } from "phosphor-react-native";
 import { Sheet } from "@/components/motion";
 import { Body, Button, Empty, ErrorBox, tap } from "@/components/ui";
 import { fx } from "@/lib/fx";
@@ -20,14 +21,14 @@ const TOP_LEVEL = /^\/manage\/(notifications|properties|finance|expenses|reports
 /** Back, or to `home` when there is nothing to go back to (page refreshed, or opened from a link). */
 export const goBack = (home: Href) => (router.canGoBack() ? router.back() : router.replace(home));
 
-export function Header({ title, sub, action, back = true }: { title: string; sub?: string; action?: ReactNode; back?: boolean }) {
+export function Header({ title, sub, action, back = true, onBack }: { title: string; sub?: string; action?: ReactNode; back?: boolean; onBack?: () => void }) {
   const wide = useWide();
   const path = usePathname();
-  const showBack = back && !(wide && TOP_LEVEL.test(path));
+  const showBack = back && (!!onBack || !(wide && TOP_LEVEL.test(path)));
   return (
     <View style={{ marginTop: space(3), marginBottom: space(4), flexDirection: "row", alignItems: "center", gap: space(3) }}>
       {showBack ? (
-        <Pressable {...fx("hover")} onPress={() => goBack(path.startsWith("/manage") || path.startsWith("/approve") ? "/owner" : "/")} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back"
+        <Pressable {...fx("hover")} onPress={() => (onBack ? onBack() : goBack(path.startsWith("/manage") || path.startsWith("/approve") ? "/owner" : "/"))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Back"
           style={{ width: 38, height: 38, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" }}>
           <ArrowLeft size={18} color={color.ink} weight="bold" />
         </Pressable>
@@ -41,28 +42,101 @@ export function Header({ title, sub, action, back = true }: { title: string; sub
   );
 }
 
+/** Side drawer overlay (used for Select PG drawer). Works on Android, iOS, and web. */
+export function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const [anim] = useState(() => new Animated.Value(0));
+  const [mounted, setMounted] = useState(open);
+  const insets = useSafeAreaInsets();
+  if (open && !mounted) setMounted(true);
+  useEffect(() => {
+    if (open) {
+      Animated.timing(anim, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== "web" }).start();
+    } else {
+      Animated.timing(anim, { toValue: 0, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: Platform.OS !== "web" }).start(() => setMounted(false));
+    }
+  }, [open, anim]);
+  if (!mounted) return null;
+  return (
+    <Modal transparent visible onRequestClose={onClose} animationType="none" statusBarTranslucent>
+      <View style={{ flex: 1, flexDirection: "row" }}>
+        <Animated.View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "#0a120d80", opacity: anim }}>
+          <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Close drawer" />
+        </Animated.View>
+        <Animated.View
+          style={{
+            width: 300,
+            maxWidth: "84%",
+            height: "100%",
+            backgroundColor: color.card,
+            borderRightWidth: 1,
+            borderRightColor: color.line,
+            paddingTop: insets.top + space(4),
+            paddingBottom: insets.bottom + space(4),
+            transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-320, 0] }) }],
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space(5), paddingBottom: space(3), borderBottomWidth: 1, borderBottomColor: color.line }}>
+            <Text style={[type.h2, { color: color.ink }]}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close" style={{ width: 34, height: 34, borderRadius: radius.sm, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+              <X size={18} color={color.ink} weight="bold" />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: space(4), paddingVertical: space(2) }}>
+            {children}
+          </ScrollView>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
 /** The PG a screen is showing. Shows only the chosen one; tap to switch. */
-export function PropertyPicker({ props, value, onChange }: { props: { id: string; name: string }[]; value: string | null; onChange: (id: string) => void }) {
+export function PropertyPicker({
+  props,
+  value,
+  onChange,
+  variant = "sheet",
+  alwaysShow = false,
+  placeholder = "Select PG",
+  drawerTitle = "Select PG",
+}: {
+  props: { id: string; name: string }[];
+  value: string | null;
+  onChange: (id: string) => void;
+  variant?: "sheet" | "drawer";
+  alwaysShow?: boolean;
+  placeholder?: string;
+  drawerTitle?: string;
+}) {
   const [open, setOpen] = useState(false);
-  if (props.length < 2) return null;
+  if (!alwaysShow && props.length < 2) return null;
+  if (alwaysShow && props.length === 0) return null;
   const current = props.find((p) => p.id === value);
+  const options = props.map((p, i) => (
+    <Pressable key={p.id} {...fx("row")} onPress={() => { tap(); onChange(p.id); setOpen(false); }} accessibilityRole="button" accessibilityState={{ selected: p.id === value }}
+      style={{ flexDirection: "row", alignItems: "center", gap: space(3), minHeight: 50, paddingHorizontal: variant === "drawer" ? space(2) : 0, borderRadius: radius.sm, backgroundColor: variant === "drawer" && p.id === value ? color.accentSoft : "transparent", borderTopWidth: variant === "drawer" ? 0 : i ? 1 : 0, borderTopColor: color.line }}>
+      <Buildings size={18} color={p.id === value ? color.accent : color.ink3} />
+      <Text style={[type.body, { color: p.id === value && variant === "drawer" ? color.accent : color.ink, flex: 1, fontWeight: p.id === value ? "600" : "400" }]}>{p.name}</Text>
+      {p.id === value ? <Check size={18} color={color.accent} weight="bold" /> : null}
+    </Pressable>
+  ));
   return (
     <View style={{ alignSelf: "flex-start", maxWidth: "100%", marginBottom: space(4) }}>
-      <Pressable {...fx("hover")} onPress={() => { tap(); setOpen(true); }} accessibilityRole="button" accessibilityLabel={`Showing ${current?.name ?? "no PG"}. Change PG`}
+      <Pressable {...fx("hover")} onPress={() => { tap(); setOpen(true); }} accessibilityRole="button" accessibilityLabel={`Showing ${current?.name ?? "no PG"}. ${placeholder}`}
         style={{ flexDirection: "row", alignItems: "center", gap: space(2), height: 40, paddingHorizontal: space(3), borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card }}>
         <Buildings size={18} color={color.accent} />
-        <Text style={[type.label, { color: color.ink, flexShrink: 1 }]} numberOfLines={1}>{current?.name ?? "Choose a PG"}</Text>
+        <Text style={[type.label, { color: color.ink, flexShrink: 1 }]} numberOfLines={1}>{current?.name ?? placeholder}</Text>
         <CaretDown size={14} color={color.ink3} weight="bold" />
       </Pressable>
-      <Sheet open={open} onClose={() => setOpen(false)} title="Choose a PG">
-        {props.map((p, i) => (
-          <Pressable key={p.id} {...fx("row")} onPress={() => { tap(); onChange(p.id); setOpen(false); }} accessibilityRole="button" accessibilityState={{ selected: p.id === value }}
-            style={{ flexDirection: "row", alignItems: "center", gap: space(3), minHeight: 50, borderTopWidth: i ? 1 : 0, borderTopColor: color.line }}>
-            <Text style={[type.body, { color: color.ink, flex: 1, fontWeight: p.id === value ? "600" : "400" }]}>{p.name}</Text>
-            {p.id === value ? <Check size={18} color={color.accent} weight="bold" /> : null}
-          </Pressable>
-        ))}
-      </Sheet>
+      {variant === "drawer" ? (
+        <Drawer open={open} onClose={() => setOpen(false)} title={drawerTitle}>
+          <View style={{ gap: space(1) }}>{options}</View>
+        </Drawer>
+      ) : (
+        <Sheet open={open} onClose={() => setOpen(false)} title="Choose a PG">
+          {options}
+        </Sheet>
+      )}
     </View>
   );
 }

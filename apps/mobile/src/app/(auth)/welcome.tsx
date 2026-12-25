@@ -22,7 +22,7 @@ type GalleryPhoto = {
 const PG_GALLERY_PHOTOS: GalleryPhoto[] = [
   { source: require("../../../assets/images/pg_property_01.jpg"), aspectRatio: 0.72, label: "Smart Group PG building exterior" },
   { source: require("../../../assets/images/pg_property_02.jpg"), aspectRatio: 0.72, label: "Furnished twin-sharing bedroom" },
-  { source: require("../../../assets/images/pg_property_03.jpg"), aspectRatio: 0.72, label: "Attached tiled bathroom" },
+  { source: require("../../../assets/images/pg_property_09.jpg"), aspectRatio: 1.5, label: "Dining area" },
   { source: require("../../../assets/images/pg_property_04.jpg"), aspectRatio: 1.5, label: "Common dining hall" },
   { source: require("../../../assets/images/pg_property_05.jpg"), aspectRatio: 1.5, label: "Twin bedroom with wardrobe" },
   { source: require("../../../assets/images/pg_property_06.jpg"), aspectRatio: 0.68, label: "Reception lobby" },
@@ -226,6 +226,7 @@ export default function Welcome() {
             </Reveal>
             <Reveal index={2}><Actions /></Reveal>
             <LegalLinks />
+            <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>Developed by Origin</Text>
           </View>
         </View>
       </View>
@@ -252,6 +253,7 @@ export default function Welcome() {
         </Reveal>
         <Reveal index={2}><Actions /></Reveal>
         <LegalLinks />
+        <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>Developed by Origin</Text>
       </View>
     </SafeAreaView>
   );

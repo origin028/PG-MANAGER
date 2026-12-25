@@ -1,22 +1,37 @@
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { ArrowRight, Bell, CaretRight, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, UserPlus, Wallet } from "phosphor-react-native";
+import { useCallback, useEffect, useState } from "react";
+import { AppState, Pressable, ScrollView, Text, View } from "react-native";
+import { ArrowRight, Bell, CaretRight, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, Wallet } from "phosphor-react-native";
 import { Image } from "expo-image";
 import { Divider, NoPropertyState, PropertyPicker } from "@/components/kit";
 import { ActionGrid, CountPill, IconTile, ProgressBar, Springy } from "@/components/motion";
-import { Badge, Body, Button, Card, ErrorBox, LoadingCards, Screen, tap } from "@/components/ui";
+import { Badge, Body, Card, ErrorBox, LoadingCards, Screen, statusTone, tap } from "@/components/ui";
+import { api } from "@/lib/api";
 import { fx } from "@/lib/fx";
-import { greeting } from "@/lib/dates";
+import { fmtDate, greeting } from "@/lib/dates";
 import { useWide } from "@/lib/layout";
-import { useProperties } from "@/lib/owner";
+import { listOf, useProperties } from "@/lib/owner";
 import { useSession } from "@/lib/session";
 import { brandBlack, color, onBrandBlack, radius, rupees, space, type, type Tint } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
 type Stats = {
   rooms: number; empty_rooms?: number; beds: number; occupied_beds: number; free_beds: number; occupancy_percent: number | null; residents: number; on_notice: number;
-  collected_this_month: number; rent_due: number; open_complaints: number; signups_waiting: number; kyc_to_verify: number; access_paused: number; upi_to_confirm: number;
+  collected_this_month: number; rent_due: number; open_complaints: number; signups_waiting: number; kyc_to_verify: number; access_paused: number; upi_to_confirm: number; cash_to_confirm?: number;
+};
+type UpiActivity = {
+  id: string;
+  amount: number;
+  status: string;
+  payment_mode?: string;
+  resident_name?: string;
+  invoice_number?: string;
+  billing_month?: string;
+  transaction_ref?: string | null;
+  bank_reference?: string | null;
+  utr_number?: string | null;
+  paid_at?: string | null;
+  created_at?: string | null;
 };
 type HomeRow = Stats & { id: string; name: string; city?: string; property_type?: string };
 type Overview = { homes: HomeRow[]; totals: Stats & { homes: number }; capacity: { limit: number; used: number; remaining: number } | null };
@@ -37,7 +52,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * their own dedicated surface on this same Home screen (the Resident Approvals banner, and the
  * rent-collected progress bar), so repeating them in this list was pure duplication. */
 const TODOS: ToDo[] = [
-  { key: "upi_to_confirm", title: (n) => `${plural(n, "UPI payment", "UPI payments")} to confirm`, href: "/manage/confirm-payments", icon: Wallet, tone: "green" },
+  { key: "cash_to_confirm", title: (n) => `${plural(n, "cash payment", "cash payments")} to confirm`, href: "/manage/confirm-payments", icon: Wallet, tone: "green" },
   { key: "kyc_to_verify", title: (n) => `${n} KYC ${n === 1 ? "is" : "are"} ready to check`, href: "/owner/residents", icon: IdentificationCard, tone: "blue" },
   { key: "open_complaints", title: (n) => `${plural(n, "open complaint", "open complaints")}`, href: "/manage/complaints", icon: ChatCircleDots, tone: "rose" },
   { key: "access_paused", title: (n) => `${plural(n, "resident's", "residents'")} app access paused`, href: "/owner/residents", icon: LockKey, tone: "sand" },
@@ -45,7 +60,7 @@ const TODOS: ToDo[] = [
 
 /** One PG at a glance in "Your PGs". Tapping it focuses the whole app on that PG. */
 function HomeCard({ h, onPress, width, photo }: { h: HomeRow; onPress: () => void; width: number | `${number}%`; photo: number }) {
-  const todo = h.signups_waiting + h.kyc_to_verify + h.upi_to_confirm + h.open_complaints + h.access_paused;
+  const todo = h.signups_waiting + h.kyc_to_verify + (h.cash_to_confirm ?? 0) + h.open_complaints + h.access_paused;
   return (
     <Springy fx="hover" onPress={() => { tap(); onPress(); }} accessibilityLabel={`Open ${h.name}`} scaleTo={0.985}
       style={{ width, backgroundColor: color.card, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: color.line }}>
@@ -88,6 +103,34 @@ function SectionHead({ title, count, action }: { title: string; count?: number; 
   );
 }
 
+async function fetchUpiActivity(ids: string[]): Promise<UpiActivity[]> {
+  if (!ids.length) return [];
+  const batches = await Promise.all(
+    ids.map(async (pid) => {
+      const [histRes, pendRes] = await Promise.all([
+        api<UpiActivity[] | { items: UpiActivity[] }>(`/payments/history?property_id=${pid}&paged=true&page_size=20`).catch(() => []),
+        api<{ items: UpiActivity[] } | UpiActivity[]>(`/payments?property_id=${pid}&page_size=25`).catch(() => []),
+      ]);
+      return [...listOf<UpiActivity>(histRes as never), ...listOf<UpiActivity>(pendRes as never)];
+    }),
+  );
+  const byId = new Map<string, UpiActivity>();
+  for (const p of batches.flat()) {
+    if (!p?.id) continue;
+    if ((p.payment_mode ?? "").toUpperCase() !== "UPI") continue;
+    const st = (p.status ?? "").toUpperCase();
+    if (!["PAID", "SUCCESS", "PENDING_VERIFICATION", "PENDING"].includes(st)) continue;
+    const prev = byId.get(p.id);
+    // Prefer settled state if both lists returned the same payment.
+    if (!prev || (["PAID", "SUCCESS"].includes(st) && !["PAID", "SUCCESS"].includes((prev.status ?? "").toUpperCase()))) {
+      byId.set(p.id, p);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => String(b.paid_at ?? b.created_at ?? "").localeCompare(String(a.paid_at ?? a.created_at ?? "")))
+    .slice(0, 5);
+}
+
 export default function Home() {
   const { me } = useSession();
   const wide = useWide();
@@ -95,11 +138,57 @@ export default function Home() {
   const [scope, setScope] = useState<string>("all");
   const ov = useData<Overview>("/reports/homes");
   const unread = useData<{ unread_count: number }>("/notifications/unread-count");
+  const [upiItems, setUpiItems] = useState<UpiActivity[]>([]);
+  const [upiLoadedKey, setUpiLoadedKey] = useState<string | null>(null);
+  const [upiError, setUpiError] = useState<string | null>(null);
+  const [upiTick, setUpiTick] = useState(0);
   const r1 = ov.reload, r2 = unread.reload;
-  useFocusEffect(useCallback(() => { r1(); r2(); }, [r1, r2]));
 
   const homes = ov.data?.homes ?? [];
   const one = scope === "all" ? null : homes.find((h) => h.id === scope) ?? null;
+  const upiScopeKey = one ? one.id : homes.map((h) => h.id).join(",");
+  const upiLoading = !!upiScopeKey && upiLoadedKey !== upiScopeKey && !upiError;
+
+  useEffect(() => {
+    const ids = upiScopeKey ? upiScopeKey.split(",") : [];
+    if (!ids.length) return;
+    let live = true;
+    fetchUpiActivity(ids)
+      .then((items) => {
+        if (!live) return;
+        setUpiItems(items);
+        setUpiError(null);
+        setUpiLoadedKey(upiScopeKey);
+      })
+      .catch((e) => {
+        if (!live) return;
+        setUpiError((e as Error).message);
+        setUpiLoadedKey(upiScopeKey);
+      });
+    return () => { live = false; };
+  }, [upiScopeKey, upiTick]);
+
+  useFocusEffect(
+    useCallback(() => {
+      r1();
+      r2();
+      setUpiTick((t) => t + 1);
+      const timer = setInterval(() => {
+        if (AppState.currentState === "active") {
+          r1();
+          r2();
+          setUpiTick((t) => t + 1);
+        }
+      }, 30000);
+      return () => clearInterval(timer);
+    }, [r1, r2]),
+  );
+
+  const loadUpiActivity = () => {
+    setUpiError(null);
+    setUpiTick((t) => t + 1);
+  };
+
   const s: Stats | null = one ?? ov.data?.totals ?? null;
   const bells = unread.data?.unread_count ?? 0;
   const focus = (id: string) => { setScope(id); setCurrent(id); };
@@ -113,17 +202,15 @@ export default function Home() {
     return (places.find((h) => h.id === current) ?? places[0])?.id;
   };
 
-  const todos = s ? TODOS.filter((t) => (s[t.key] as number) > 0).map((t) => {
-    const places = one ? [one] : homes.filter((h) => (h[t.key] as number) > 0);
-    return { ...t, n: s[t.key] as number, places };
+  const todos = s ? TODOS.filter((t) => ((s[t.key] as number | undefined) ?? 0) > 0).map((t) => {
+    const places = one ? [one] : homes.filter((h) => ((h[t.key] as number | undefined) ?? 0) > 0);
+    return { ...t, n: (s[t.key] as number | undefined) ?? 0, places };
   }) : [];
   const billed = s ? s.collected_this_month + s.rent_due : 0;
   const collectedPct = billed ? Math.round((s!.collected_this_month / billed) * 100) : 0;
 
-  const onboard = () => go("/manage/add-resident", one?.id);
   const quick = [
-    { icon: Receipt, label: "Record payment", onPress: () => go("/owner/money?tab=dues", one?.id) },
-    { icon: UserPlus, label: "Onboard", onPress: onboard },
+    { icon: Receipt, label: "Collect Cash", onPress: () => go("/owner/money?tab=dues", one?.id) },
     { icon: QrCode, label: "Join QR", onPress: () => go("/manage/join-qr", one?.id) },
     { icon: Megaphone, label: "Notice", onPress: () => go("/manage/announcements", one?.id) },
   ];
@@ -137,7 +224,6 @@ export default function Home() {
         <Text style={[type.small, { color: color.ink3 }]}>{today}</Text>
         <Text style={[type.h1, { color: color.ink }]} accessibilityRole="header" numberOfLines={1}>{greeting()}, {firstName}</Text>
       </View>
-      {wide ? <Button title="Add resident" icon={<UserPlus size={18} color={color.onAccent} weight="bold" />} onPress={onboard} style={{ alignSelf: "center" }} /> : null}
       <Springy fx="hover" onPress={() => { tap(); router.push("/manage/notifications"); }} accessibilityLabel={`Alerts${bells ? `, ${bells} new` : ""}`} scaleTo={0.95}
         style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: color.card, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.line }}>
         <Bell size={20} color={color.ink} />
@@ -157,15 +243,22 @@ export default function Home() {
       <View>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Text style={[type.label, { color: "#ffffffcc" }]}>Beds filled</Text>
-          <Text style={[type.label, { color: "#9fd9b8" }]}>{Math.round(s.occupancy_percent ?? 0)}% full</Text>
+          <Text style={[type.label, { color: "#9fd9b8" }]}>{Math.round(s.occupancy_percent ?? 0)}% occupancy</Text>
         </View>
         <Text style={[big, { color: onBrandBlack }]}>{s.occupied_beds}<Text style={{ fontSize: 22, color: "#ffffff99", letterSpacing: -0.5 }}> of {s.beds}</Text></Text>
       </View>
       <ProgressBar pct={s.occupancy_percent} dark />
-      <View style={{ flexDirection: "row" }}>
-        {([["Beds free", s.free_beds], ["Rooms empty", s.empty_rooms ?? 0], ["Residents", s.residents]] as const).map(([l, v], i) => (
-          <View key={l} style={{ flex: 1, paddingLeft: i ? space(3.5) : 0, borderLeftWidth: i ? 1 : 0, borderLeftColor: "#ffffff26" }}>
-            <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "700", color: onBrandBlack, fontVariant: ["tabular-nums"] }}>{v}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space(3) }}>
+        {([
+          ["Total rooms", s.rooms],
+          ["Total beds", s.beds],
+          ["Beds free", s.free_beds],
+          ["Empty rooms", s.empty_rooms ?? 0],
+          ["Occupancy", `${Math.round(s.occupancy_percent ?? 0)}%`],
+          ["Residents", s.residents],
+        ] as const).map(([l, v], i) => (
+          <View key={l} style={{ width: "33.33%", paddingLeft: i % 3 ? space(3) : 0, borderLeftWidth: i % 3 ? 1 : 0, borderLeftColor: "#ffffff26" }}>
+            <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "700", color: onBrandBlack, fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit>{v}</Text>
             <Text style={[type.small, { color: "#ffffffb8" }]} numberOfLines={1}>{l}</Text>
           </View>
         ))}
@@ -241,8 +334,48 @@ export default function Home() {
     )
   ) : null;
 
+  const upiStatusLabel = (st?: string) => {
+    const upper = (st ?? "").toUpperCase();
+    if (upper === "PAID" || upper === "SUCCESS") return "Verified";
+    return "Pending verification";
+  };
+
+  const recentUpiSection = s ? (
+    <>
+      <SectionHead title="Recent UPI payments" action={{ label: "View all", onPress: () => go("/owner/money?tab=history", one?.id) }} />
+      {upiLoading && !upiItems.length ? <LoadingCards n={1} /> : upiError && !upiItems.length ? <ErrorBox message={upiError} onRetry={loadUpiActivity} /> : upiItems.length ? (
+        <Card style={{ paddingVertical: space(1) }}>
+          {upiItems.map((p, i) => {
+            const ref = p.bank_reference || p.utr_number || p.transaction_ref;
+            return (
+              <View key={p.id}>{i ? <Divider /> : null}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3) }}>
+                  <IconTile icon={Wallet} tone={["PAID", "SUCCESS"].includes((p.status ?? "").toUpperCase()) ? "green" : "sand"} size={36} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[type.label, { color: color.ink, fontSize: 15 }]} numberOfLines={1}>
+                      {rupees(p.amount)} · {p.resident_name ?? "Resident"}
+                    </Text>
+                    <Text style={[type.small, { color: color.ink3 }]} numberOfLines={2}>
+                      {[fmtDate(p.paid_at ?? p.created_at), p.invoice_number, ref ? `Ref ${ref}` : null].filter(Boolean).join(", ")}
+                    </Text>
+                  </View>
+                  <Badge label={upiStatusLabel(p.status)} tone={statusTone(p.status)} />
+                </View>
+              </View>
+            );
+          })}
+        </Card>
+      ) : (
+        <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+          <Wallet size={20} color={color.ink3} />
+          <Body muted style={{ flex: 1 }}>Verified and pending UPI payments appear here automatically.</Body>
+        </Card>
+      )}
+    </>
+  ) : null;
+
   return (
-    <Screen onRefresh={() => { r1(); r2(); }} refreshing={ov.refreshing}>
+    <Screen onRefresh={() => { r1(); r2(); loadUpiActivity(); }} refreshing={ov.refreshing}>
       {header}
 
       {homes.length > 1 ? (
@@ -263,6 +396,7 @@ export default function Home() {
           </View>
           <SectionHead title="Needs your attention" count={todos.length} />
           {attention}
+          {recentUpiSection}
           {pgs ? <><SectionHead title="Your PGs" action={{ label: "Manage", onPress: () => go("/manage/properties") }} />{pgs}</> : null}
         </View>
       )}

@@ -19,11 +19,15 @@ export const DOC_LABEL: Record<DocKey, string> = {
   resident_selfie_file: "Your selfie",
 };
 
-export const neededDocs = (m: Method): DocKey[] =>
-  m === "Aadhaar + PAN" ? ["aadhaar_front_file", "aadhaar_back_file", "pan_card_file", "resident_selfie_file"] : ["passport_file", "resident_selfie_file"];
+export const neededDocs = (m: Method, includeSelfie = true): DocKey[] => {
+  const base: DocKey[] = m === "Aadhaar + PAN" ? ["aadhaar_front_file", "aadhaar_back_file", "pan_card_file"] : ["passport_file"];
+  return includeSelfie ? [...base, "resident_selfie_file"] : base;
+};
 
-export async function appendDocs(form: FormData, method: Method, docs: Docs) {
-  for (const k of neededDocs(method)) await appendFile(form, k, docs[k]!);
+export async function appendDocs(form: FormData, method: Method, docs: Docs, includeSelfie = true) {
+  for (const k of neededDocs(method, includeSelfie)) {
+    if (docs[k]) await appendFile(form, k, docs[k]!);
+  }
 }
 
 /** Our own bottom-sheet source picker, replacing the plain native action sheet. */
@@ -55,8 +59,8 @@ function SourceSheet({ title, onPick, onClose }: { title: string; onPick: (src: 
   );
 }
 
-export function KycDocPicker({ method, onMethod, docs, onDocs, onError }: {
-  method: Method; onMethod: (m: Method) => void; docs: Docs; onDocs: (d: Docs) => void; onError: (msg: string) => void;
+export function KycDocPicker({ method, onMethod, docs, onDocs, onError, includeSelfie = true }: {
+  method: Method; onMethod: (m: Method) => void; docs: Docs; onDocs: (d: Docs) => void; onError: (msg: string) => void; includeSelfie?: boolean;
 }) {
   const [sheetFor, setSheetFor] = useState<DocKey | null>(null);
 
@@ -71,9 +75,9 @@ export function KycDocPicker({ method, onMethod, docs, onDocs, onError }: {
 
   return (
     <>
-      <Segmented value={method} onChange={(v) => { onMethod(v); onDocs({}); }} options={[{ value: "Aadhaar + PAN", label: "Aadhaar + PAN" }, { value: "Passport Only", label: "Passport" }]} />
+      <Segmented value={method} onChange={(v) => { onMethod(v); onDocs(docs.resident_selfie_file && !includeSelfie ? { resident_selfie_file: docs.resident_selfie_file } : {}); }} options={[{ value: "Aadhaar + PAN", label: "Aadhaar + PAN" }, { value: "Passport Only", label: "Passport" }]} />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(3), marginTop: space(5) }}>
-        {neededDocs(method).map((k) => (
+        {neededDocs(method, includeSelfie).map((k) => (
           <Pressable key={k} onPress={() => { tap(); choose(k); }} accessibilityLabel={DOC_LABEL[k]}
             style={{ width: "47.5%", aspectRatio: 1.25, borderRadius: radius.md, overflow: "hidden", backgroundColor: color.card, borderWidth: 1, borderColor: docs[k] ? color.ink : color.line, borderStyle: docs[k] ? "solid" : "dashed" }}>
             {docs[k] ? (

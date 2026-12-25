@@ -102,6 +102,7 @@ def _build_resident_detail(resident: Resident, db: Session) -> ResidentDetailRea
         expected_check_out_date=resident.expected_check_out_date,
         actual_check_out_date=resident.actual_check_out_date,
         monthly_rent=float(resident.monthly_rent or 0.0),
+        rent_due_day=resident.rent_due_day,
         security_deposit=float(resident.security_deposit or 0.0),
         status=resident.status,
         kyc_status=resident.kyc_status or "PENDING",
@@ -114,8 +115,14 @@ def _build_resident_detail(resident: Resident, db: Session) -> ResidentDetailRea
         occupation=resident.occupation,
         emergency_contact_name=resident.emergency_contact_name or resident.emergency_contact,
         emergency_contact_phone=resident.emergency_contact_phone,
+        house_flat_no=resident.house_flat_no,
+        street=resident.street,
+        landmark=resident.landmark,
+        city=resident.city,
+        state=resident.state,
         permanent_address=perm_addr,
         pincode=resident.pincode,
+        biometric_id=resident.biometric_id,
         verified_at=getattr(resident, "verified_at", None),
         created_at=resident.created_at,
         updated_at=resident.updated_at,
@@ -1195,13 +1202,59 @@ def update_resident_details(
             user.phone = clean_p
 
     email_val = update_dict.pop("email", None)
-    if email_val and str(email_val).strip():
+    if email_val is not None and str(email_val).strip():
+        import re as _re
+
         clean_e = str(email_val).strip().lower()
+        if not _re.fullmatch(r"[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+", clean_e):
+            raise BadRequestError("Check the email address.")
         if user and db.scalar(sa.select(User.id).where(sa.func.lower(User.email) == clean_e, User.id != user.id)):
             raise ConflictError("Another account already uses this email address.")
         resident.email = clean_e
         if user:
             user.email = clean_e
+
+    id_proof_type_val = update_dict.pop("id_proof_type", None) if "id_proof_type" in update_dict else ...
+    if id_proof_type_val is not ...:
+        clean_type = str(id_proof_type_val).strip().upper() if id_proof_type_val is not None else ""
+        if clean_type:
+            if clean_type not in {"AADHAAR", "PAN", "PASSPORT", "DRIVING_LICENSE", "VOTER_ID"}:
+                raise BadRequestError("Invalid ID proof type.")
+            resident.id_proof_type = clean_type
+        else:
+            resident.id_proof_type = None
+
+    id_proof_number_val = update_dict.pop("id_proof_number", None)
+    if id_proof_number_val is not None and str(id_proof_number_val).strip():
+        resident.id_proof_number_masked = mask_kyc_number(str(id_proof_number_val).strip())
+
+    if "pincode" in update_dict:
+        import re as _re
+
+        pin_val = update_dict.pop("pincode")
+        clean_pin = str(pin_val).strip() if pin_val is not None else ""
+        if clean_pin:
+            if not _re.fullmatch(r"\d{6}", clean_pin):
+                raise BadRequestError("PIN code must be 6 digits.")
+            resident.pincode = clean_pin
+        else:
+            resident.pincode = None
+
+    if "emergency_contact_phone" in update_dict:
+        ecp_val = update_dict.pop("emergency_contact_phone")
+        clean_ecp = str(ecp_val).strip() if ecp_val is not None else ""
+        resident.emergency_contact_phone = normalize_phone(clean_ecp) if clean_ecp else None
+
+    if "date_of_birth" in update_dict:
+        dob_date = update_dict.pop("date_of_birth")
+        if dob_date is not None and not (date(1900, 1, 1) <= dob_date <= today()):
+            raise BadRequestError("Please check the date of birth.")
+        resident.date_of_birth = dob_date
+
+    if "check_in_date" in update_dict:
+        cid_val = update_dict.pop("check_in_date")
+        if cid_val is not None:
+            resident.check_in_date = cid_val
 
     address_val = update_dict.pop("address", None)
     if address_val and str(address_val).strip():
@@ -1240,6 +1293,8 @@ def update_resident_details(
 
     for f, v in update_dict.items():
         if hasattr(resident, f):
+            if isinstance(v, str):
+                v = v.strip() or None
             setattr(resident, f, v)
 
     record_audit_log(

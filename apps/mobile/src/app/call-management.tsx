@@ -1,40 +1,99 @@
 import { Pressable, Text, View } from "react-native";
-import { ChatCircleText, Phone, UserCircle } from "phosphor-react-native";
+import { Buildings, Phone, UserCircle, WhatsappLogo } from "phosphor-react-native";
 import { Header } from "@/components/kit";
-import { Body, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";
-import { callPhone, openWhatsapp, telUrl, whatsappUrl } from "@/lib/phone";
+import { toast } from "@/components/motion";
+import { Body, Card, ErrorBox, LoadingCards, Screen } from "@/components/ui";
+import { callPhone, cleanPhone, openWhatsapp, telUrl, whatsappUrl } from "@/lib/phone";
 import { color, radius, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
-type Contact = { id: string; name: string; role: string; phone: string; availability_hours?: string; is_emergency?: boolean };
+type Contact = { id: string; name: string; role: string; phone?: string | null; availability_hours?: string | null; is_emergency?: boolean };
 type Contacts = {
-  property_name: string; property_phone?: string | null;
-  property_manager?: Contact | null; night_caretaker_security?: Contact | null; staff_contacts: Contact[];
+  property_name: string;
+  property_phone?: string | null;
+  property_manager?: Contact | null;
+  owner_contact?: Contact | null;
+  night_caretaker_security?: Contact | null;
+  staff_contacts: Contact[];
 };
 
-const greeting = (propertyName: string) => `Hi, I'm a resident at ${propertyName} and wanted to reach out.`;
+function ContactCard({
+  heading,
+  personName,
+  phone,
+  message,
+  icon,
+}: {
+  heading: string;
+  personName?: string | null;
+  phone?: string | null;
+  message: string;
+  icon: React.ReactNode;
+}) {
+  const validPhone = cleanPhone(phone);
+  const canCall = !!telUrl(phone);
+  const canWhatsapp = !!whatsappUrl(phone, message);
+  const displayPhone = validPhone ? `+91 ${validPhone}` : null;
 
-function ContactRow({ c, propertyName }: { c: Contact; propertyName: string }) {
-  const canCall = !!telUrl(c.phone);
-  const canWhatsapp = !!whatsappUrl(c.phone, greeting(propertyName));
   return (
-    <Card style={{ gap: space(3) }}>
+    <Card style={{ gap: space(3.5) }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
-        <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
-          <UserCircle size={24} color={color.ink} weight="light" />
+        <View style={{ width: 46, height: 46, borderRadius: radius.md, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+          {icon}
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{c.name}</Text>
-          <Body muted style={{ fontSize: 13 }}>{c.role}{c.availability_hours ? `, ${c.availability_hours}` : ""}</Body>
+          <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{heading}</Text>
+          {personName ? <Body muted style={{ fontSize: 13 }}>{personName}</Body> : null}
+          <Text style={[type.body, { color: displayPhone ? color.ink2 : color.ink3, fontWeight: displayPhone ? "600" : "400", marginTop: 2, fontVariant: ["tabular-nums"] }]}>
+            {displayPhone ?? "Contact number not available"}
+          </Text>
         </View>
       </View>
-      <View style={{ flexDirection: "row", gap: space(2) }}>
-        <Pressable disabled={!canCall} accessibilityRole="button" accessibilityState={{ disabled: !canCall }} onPress={() => callPhone(c.phone)} style={{ flex: 1, opacity: canCall ? 1 : 0.4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(2), height: 46, borderRadius: radius.pill, backgroundColor: color.ink }}>
-          <Phone size={17} color={color.onAccent} weight="fill" />
-          <Text style={[type.label, { color: color.bg }]}>Call</Text>
+
+      <View style={{ flexDirection: "row", gap: space(2.5) }}>
+        <Pressable
+          disabled={!canCall}
+          accessibilityRole="button"
+          accessibilityLabel={`Call ${heading}`}
+          accessibilityState={{ disabled: !canCall }}
+          onPress={() => callPhone(phone)}
+          style={{
+            flex: 1,
+            opacity: canCall ? 1 : 0.4,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: space(2),
+            height: 46,
+            borderRadius: radius.md,
+            backgroundColor: color.accent,
+          }}
+        >
+          <Phone size={18} color={color.onAccent} weight="fill" />
+          <Text style={[type.label, { color: color.onAccent }]}>Call</Text>
         </Pressable>
-        <Pressable disabled={!canWhatsapp} accessibilityRole="button" accessibilityState={{ disabled: !canWhatsapp }} onPress={() => openWhatsapp(c.phone, greeting(propertyName))} style={{ flex: 1, opacity: canWhatsapp ? 1 : 0.4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(2), height: 46, borderRadius: radius.pill, borderWidth: 1, borderColor: color.line }}>
-          <ChatCircleText size={17} color={color.ink} weight="fill" />
+
+        <Pressable
+          disabled={!canWhatsapp}
+          accessibilityRole="button"
+          accessibilityLabel={`WhatsApp ${heading}`}
+          accessibilityState={{ disabled: !canWhatsapp }}
+          onPress={() => openWhatsapp(phone, message, () => toast("WhatsApp is not installed or could not be opened.", "error"))}
+          style={{
+            flex: 1,
+            opacity: canWhatsapp ? 1 : 0.4,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: space(2),
+            height: 46,
+            borderRadius: radius.md,
+            borderWidth: 1,
+            borderColor: color.line,
+            backgroundColor: color.card,
+          }}
+        >
+          <WhatsappLogo size={20} color={color.ok} weight="fill" />
           <Text style={[type.label, { color: color.ink }]}>WhatsApp</Text>
         </Pressable>
       </View>
@@ -45,20 +104,35 @@ function ContactRow({ c, propertyName }: { c: Contact; propertyName: string }) {
 export default function CallManagement() {
   const c = useData<Contacts>("/resident/property-contacts");
 
+  const mgmtPhone = c.data?.property_manager?.phone || c.data?.property_phone || null;
+  const mgmtName = c.data?.property_manager?.name || c.data?.property_name || null;
+  const ownerPhone = c.data?.owner_contact?.phone || null;
+  const ownerName = c.data?.owner_contact?.name || null;
+
   return (
     <Screen onRefresh={c.reload} refreshing={c.refreshing}>
-      <Header title="Call management" sub={c.data?.property_name} />
-      {c.loading ? <LoadingCards n={2} /> : c.error && !c.isEmptyError ? <ErrorBox message={c.error} onRetry={c.reload} /> : c.data ? (
-        <View style={{ gap: space(3) }}>
-          {c.data.property_manager ? <ContactRow c={c.data.property_manager} propertyName={c.data.property_name} /> : null}
-          {c.data.night_caretaker_security ? <ContactRow c={c.data.night_caretaker_security} propertyName={c.data.property_name} /> : null}
-          {(Array.isArray(c.data.staff_contacts) ? c.data.staff_contacts : []).map((s) => <ContactRow key={s.id} c={s} propertyName={c.data!.property_name} />)}
-          {!c.data.property_manager && !c.data.night_caretaker_security && !(Array.isArray(c.data.staff_contacts) && c.data.staff_contacts.length) ? (
-            <Empty icon={<Phone size={36} color={color.ink} weight="light" />} title="No contacts added yet" body="Your PG hasn't added staff contact numbers." />
-          ) : null}
-        </View>
+      <Header title="Call Management" sub={c.data?.property_name} />
+      {c.loading ? (
+        <LoadingCards n={2} />
+      ) : c.error && !c.isEmptyError ? (
+        <ErrorBox message={c.error} onRetry={c.reload} />
       ) : (
-        <Empty icon={<Phone size={36} color={color.ink} weight="light" />} title="No contacts added yet" body="Your PG hasn't added staff contact numbers." />
+        <View style={{ gap: space(3.5) }}>
+          <ContactCard
+            heading="Contact Property Management"
+            personName={mgmtName}
+            phone={mgmtPhone}
+            message="Hello, I need assistance regarding my PG accommodation."
+            icon={<Buildings size={24} color={color.accent} />}
+          />
+          <ContactCard
+            heading="Contact Owner"
+            personName={ownerName}
+            phone={ownerPhone}
+            message="Hello, I need assistance regarding my PG."
+            icon={<UserCircle size={24} color={color.accent} />}
+          />
+        </View>
       )}
     </Screen>
   );

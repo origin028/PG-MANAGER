@@ -355,6 +355,7 @@ class PropertyContactsResponse(BaseModel):
     property_phone: Optional[str] = None
     property_email: Optional[str] = None
     property_manager: Optional[StaffContactItem] = None
+    owner_contact: Optional[StaffContactItem] = None
     night_caretaker_security: Optional[StaffContactItem] = None
     staff_contacts: List[StaffContactItem] = []
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { Camera, CheckCircle } from "phosphor-react-native";
 import { MealPhoto } from "@/components/meal-photo";
+import { TimePickerField } from "@/components/time-picker-field";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
 import { todayKey } from "@/lib/dates";
@@ -12,6 +13,11 @@ import { useData } from "@/lib/use-data";
 type Item = { id: string; day_of_week: string; meal_type: string; dishes: string[]; start_time?: string; end_time?: string; has_image?: boolean };
 const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 const MEALS = ["BREAKFAST", "LUNCH", "DINNER"];
+const DEFAULT_TIMES: Record<string, [string, string]> = {
+  BREAKFAST: ["07:30 AM", "09:30 AM"],
+  LUNCH: ["12:30 PM", "02:30 PM"],
+  DINNER: ["07:30 PM", "09:30 PM"],
+};
 const nice = (m: string) => m.charAt(0) + m.slice(1).toLowerCase();
 
 function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: string; day: string; meal: string; item?: Item; onSaved: () => void }) {
@@ -56,8 +62,22 @@ function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: stri
       {item?.has_image || photoV ? <View style={{ marginBottom: space(3) }}><MealPhoto menuId={item!.id} version={photoV} /></View> : null}
       <Field label="Dishes (one per line)" value={dishes} onChangeText={(t) => { setDishes(t); setSaved(false); }} multiline placeholder={"Rice\nDal\nRoti"} />
       <View style={{ flexDirection: "row", gap: space(3) }}>
-        <View style={{ flex: 1 }}><Field label="From" value={start} onChangeText={setStart} placeholder="07:30 AM" /></View>
-        <View style={{ flex: 1 }}><Field label="To" value={end} onChangeText={setEnd} placeholder="09:30 AM" /></View>
+        <View style={{ flex: 1 }}>
+          <TimePickerField
+            label="From"
+            value={start}
+            defaultTime={DEFAULT_TIMES[meal]?.[0] ?? "07:30 AM"}
+            onChange={(v) => { setStart(v); setSaved(false); }}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <TimePickerField
+            label="To"
+            value={end}
+            defaultTime={DEFAULT_TIMES[meal]?.[1] ?? "09:30 AM"}
+            onChange={(v) => { setEnd(v); setSaved(false); }}
+          />
+        </View>
       </View>
       {error ? <ErrorBox message={error} /> : null}
       <View style={{ flexDirection: "row", gap: space(2) }}>

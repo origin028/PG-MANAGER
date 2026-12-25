@@ -395,6 +395,9 @@ async def request_resident_registration_otp(request: Request):
         raise BadRequestError("A valid phone number and email are required.")
     if not 2 <= len(data.get("full_name", "")) <= 150 or any(len(v) > 255 for v in data.values()):
         raise BadRequestError("Enter your full name, and keep each answer under 255 characters.")
+    emergency_digits = "".join(ch for ch in str(data.get("emergency_contact", "")) if ch.isdigit())
+    if len(emergency_digits) >= 10 and emergency_digits[-10:] == phone:
+        raise BadRequestError("Emergency mobile number must be different from the main mobile number.")
     if data.get("date_of_birth"):
         kyc.check_birth_date(data["date_of_birth"])
     photos = await kyc.read_photos(form)

@@ -75,18 +75,24 @@ class ResidentUpdateRequest(BaseModel):
     dob: Optional[str] = None
     house_flat_no: Optional[str] = None
     street: Optional[str] = None
+    landmark: Optional[str] = None
     address: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
     pincode: Optional[str] = None
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
+    check_in_date: Optional[date] = None
     monthly_rent: Optional[Rupees] = None
     rent: Optional[Rupees] = None
+    rent_due_day: Optional[int] = Field(default=None, ge=1, le=28)
     security_deposit: Optional[float] = None
     deposit: Optional[float] = None
     status: Optional[str] = None  # ACTIVE, NOTICE_PERIOD, CHECKED_OUT
     expected_check_out_date: Optional[date] = None
+    biometric_id: Optional[str] = Field(default=None, max_length=64)
+    id_proof_type: Optional[str] = Field(default=None, max_length=50)
+    id_proof_number: Optional[str] = Field(default=None, max_length=50)
 
 
 class ResidentRead(ResidentBase):
@@ -129,6 +135,7 @@ class ResidentDetailRead(BaseModel):
     expected_check_out_date: Optional[date] = None
     actual_check_out_date: Optional[date] = None
     monthly_rent: float
+    rent_due_day: Optional[int] = None
     security_deposit: float
     status: str
     kyc_status: Optional[str] = "PENDING"
@@ -141,8 +148,14 @@ class ResidentDetailRead(BaseModel):
     occupation: Optional[str] = None
     emergency_contact_name: Optional[str] = None
     emergency_contact_phone: Optional[str] = None
+    house_flat_no: Optional[str] = None
+    street: Optional[str] = None
+    landmark: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
     permanent_address: Optional[str] = None
     pincode: Optional[str] = None
+    biometric_id: Optional[str] = None
     verified_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

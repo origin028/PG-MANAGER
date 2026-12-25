@@ -331,6 +331,8 @@ def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str]
 
     def body(txn):
         p = _with_id(ref.get(transaction=txn))
+        if (p.get("method") or "UPI").upper() == "CASH":
+            raise BadRequestError("Cash payments must be confirmed through the cash confirmation workflow.")
         if p.get("status") == "SUCCESS":
             return p, False
         if p.get("status") != "PENDING_VERIFICATION":
@@ -477,6 +479,175 @@ def _same_bill(p: dict, charge_id: Optional[str], month: str) -> bool:
     return p.get("charge_id") == charge_id if charge_id else not p.get("charge_id") and p.get("billing_month") == month
 
 
+def settle_cash_payment(payment_id: str, *, notes: Optional[str] = None) -> tuple[dict, bool]:
+    """Owner confirms a pending resident CASH payment (no UTR required). Idempotent if already settled."""
+    ref = db().collection("payments").document(payment_id)
+
+    def body(txn):
+        p = _with_id(ref.get(transaction=txn))
+        if (p.get("method") or "").upper() != "CASH":
+            raise BadRequestError("Only cash payments can be confirmed manually here.")
+        if p.get("status") == "SUCCESS":
+            return p, False
+        if p.get("status") != "PENDING_VERIFICATION":
+            raise BadRequestError("This cash payment was cancelled or rejected.")
+        amount = float(p["amount"])
+        paid, charge, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
+        if charge:
+            total = float(charge["amount"])
+        else:
+            rent = float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0)
+            total = max(rent, amount)
+        if paid + amount > total + 0.005:
+            raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so confirming ₹{amount:,.0f} more would overpay it. "
+                                "Reject this payment if it is a duplicate.")
+        patch = {"status": "SUCCESS", "notes": notes, "paid_at": now_iso(),
+                 **({"charge_id": charge["id"]} if charge else {})}
+        record(round(paid + amount, 2))
+        txn.update(ref, patch)
+        _count_payment(txn, {**p, **patch}, charge, round(paid + amount, 2))
+        return {**p, **patch}, True
+
+    return run_transaction(body)
+
+
+def settle_upi_webhook_payment(
+    *, txn_ref: str, bank_reference: str, event_id: str, confirmed_amount: float
+) -> tuple[dict, bool]:
+    """Atomically settles a UPI payment verified by a signed bank webhook, with replay protection."""
+    clean_utr = normalize_bank_reference(bank_reference)
+    if not clean_utr:
+        raise BadRequestError("Missing bank reference (UTR / RRN).")
+    event_ref = db().collection("processed_webhook_events").document(_doc_key(f"upi_bank_{event_id}"))
+    matches = [_with_id(s) for s in db().collection("payments").where("txn_ref", "==", txn_ref).limit(2).stream()]
+    if not matches:
+        raise NotFoundError("Payment with transaction ref not found.")
+    if len(matches) > 1:
+        raise ConflictError("Transaction reference matches more than one payment.")
+    payment_ref = db().collection("payments").document(matches[0]["id"])
+
+    def body(txn):
+        if event_ref.get(transaction=txn).exists:
+            p = _with_id(payment_ref.get(transaction=txn))
+            return p, False
+        p = _with_id(payment_ref.get(transaction=txn))
+        if (p.get("method") or "UPI").upper() == "CASH":
+            raise BadRequestError("Cash payments cannot be settled via bank UPI webhook.")
+        if p.get("status") == "SUCCESS":
+            txn.set(event_ref, {"provider": "UPI_BANK", "event_id": event_id, "payment_id": p["id"], "created_at": now_iso()})
+            return p, False
+        expected = round(float(p["amount"]), 2)
+        if abs(round(float(confirmed_amount), 2) - expected) > 0.005:
+            raise ConflictError(f"Amount mismatch: received {confirmed_amount}, expected {expected}.")
+        if p.get("status") not in ("PENDING", "PENDING_VERIFICATION", "FAILED", "CANCELLED"):
+            raise ConflictError(f"Payment cannot be settled from status '{p.get('status')}'.")
+        _, claim, claim_doc = _claim_bank_reference(txn, p["company_id"], clean_utr, p["id"], bank_reference)
+        paid, charge, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
+        total = float(charge["amount"]) if charge else max(float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0), expected)
+        if paid + expected > total + 0.005:
+            raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so settling ₹{expected:,.0f} more would overpay it.")
+        patch = {"status": "SUCCESS", "bank_reference": clean_utr, "paid_at": now_iso(), "notes": "Settled via bank UPI webhook",
+                 **({"charge_id": charge["id"]} if charge else {})}
+        record(round(paid + expected, 2))
+        txn.set(claim, claim_doc)
+        txn.set(event_ref, {"provider": "UPI_BANK", "event_id": event_id, "payment_id": p["id"], "created_at": now_iso()})
+        txn.update(payment_ref, patch)
+        _count_payment(txn, {**p, **patch}, charge, round(paid + expected, 2))
+        return {**p, **patch}, True
+
+    return run_transaction(body)
+
+
+def open_cash_payment(resident: dict, bill: dict, *, notes: Optional[str] = None) -> tuple[dict, bool]:
+    """Resident reports a CASH payment: stays PENDING_VERIFICATION until owner confirms it.
+    Returns (payment, created_new)."""
+    charge_id = bill["id"] if bill["id"].startswith("chg_") else None
+    month = bill["billing_month"]
+    remaining = round(float(bill["amount"]) - float(bill.get("paid_amount") or 0), 2)
+    if remaining <= 0:
+        raise BadRequestError("This bill is already paid.")
+    ref = db().collection("payments").document(new_id())
+
+    def body(txn):
+        lock, waiting = _lock_resident_pending(txn, resident["id"])
+        existing = next((p for p in waiting if _same_bill(p, charge_id, month)), None)
+        if existing:
+            if (existing.get("method") or "").upper() == "CASH":
+                return existing, False
+            raise ConflictError("A UPI payment is already pending verification for this bill.")
+        if len(waiting) >= MAX_OPEN_PENDING:
+            raise TooManyRequestsError("You have too many payments waiting for confirmation. Ask your PG to check them first.")
+        doc = payment_doc(
+            company_id=resident["company_id"], property_id=resident["property_id"], resident_id=resident["id"],
+            resident_name=resident.get("full_name"), room_number=resident.get("room_number"), amount=remaining,
+            method="CASH", status="PENDING_VERIFICATION", billing_month=month, invoice_number=bill["invoice_number"],
+            notes=(notes or "").strip() or None, alerted=True,
+            **({"charge_id": charge_id} if charge_id else {}),
+        )
+        txn.set(ref, doc)
+        txn.set(lock, {"updated_at": now_iso()}, merge=True)
+        return {**doc, "id": ref.id}, True
+
+    return run_transaction(body)
+
+
+def open_admin_cash_payment(
+    resident: dict,
+    *,
+    billing_month: str,
+    amount: float,
+    notes: Optional[str] = None,
+    key: Optional[str] = None,
+) -> tuple[dict, bool]:
+    """Admin Collect Cash flow (Rent only): creates a PENDING_VERIFICATION CASH payment
+    linked to the resident's rent record for `billing_month`. Idempotent on `key` and
+    prevents duplicate pending Cash/UPI entries on the same rent bill."""
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise BadRequestError("Amount must be greater than zero.")
+    ref = db().collection("payments").document(new_id())
+    invoice_number = f"INV-{billing_month.replace('-', '')}-{resident['id'][:6].upper()}"
+
+    def body(txn):
+        lock, waiting = _lock_resident_pending(txn, resident["id"])
+        if key:
+            for s in db().collection("payments").where("resident_id", "==", resident["id"]).where("repeat_key", "==", key).limit(1).stream(transaction=txn):
+                return _with_id(s), False
+        existing = next((p for p in waiting if _same_bill(p, None, billing_month)), None)
+        if existing:
+            if (existing.get("method") or "").upper() == "CASH":
+                return existing, False
+            raise ConflictError("A UPI payment is already pending verification for this rent bill.")
+        paid, _, _ = _read_bill(txn, resident_id=resident["id"], month=billing_month, charge_id=None)
+        rent_total = float(resident.get("monthly_rent") or 0)
+        if billing_month == this_month() and rent_total > 0:
+            remaining = round(rent_total - paid, 2)
+            if remaining <= 0:
+                raise ConflictError(f"Rent for {billing_month} is already fully paid.")
+            if amount > remaining + 0.005:
+                raise ConflictError(f"Cash amount {_inr(amount)} exceeds remaining rent balance {_inr(remaining)}.")
+        doc = payment_doc(
+            company_id=resident["company_id"],
+            property_id=resident["property_id"],
+            resident_id=resident["id"],
+            resident_name=resident.get("full_name"),
+            room_number=resident.get("room_number"),
+            amount=amount,
+            method="CASH",
+            status="PENDING_VERIFICATION",
+            billing_month=billing_month,
+            invoice_number=invoice_number,
+            notes=(notes or "").strip() or None,
+            repeat_key=key,
+            alerted=True,
+        )
+        txn.set(ref, doc)
+        txn.set(lock, {"updated_at": now_iso()}, merge=True)
+        return {**doc, "id": ref.id}, True
+
+    return run_transaction(body)
+
+
 def open_upi_payment(resident: dict, bill: dict) -> dict:
     """The resident taps Pay: one waiting payment per bill, for what is still due. A repeat tap gets the same one."""
     charge_id = bill["id"] if bill["id"].startswith("chg_") else None
@@ -491,6 +662,8 @@ def open_upi_payment(resident: dict, bill: dict) -> dict:
         lock, waiting = _lock_resident_pending(txn, resident["id"])
         existing = next((p for p in waiting if _same_bill(p, charge_id, month)), None)
         if existing:
+            if (existing.get("method") or "").upper() == "CASH":
+                raise ConflictError("A cash payment is already pending confirmation for this bill.")
             if existing["amount"] != remaining and not existing.get("alerted"):
                 patch = {"amount": remaining}  # part of the bill was paid in cash meanwhile
                 txn.update(db().collection("payments").document(existing["id"]), patch)

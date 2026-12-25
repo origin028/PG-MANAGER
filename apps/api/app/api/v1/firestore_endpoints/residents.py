@@ -40,14 +40,30 @@ class SetPasswordRequest(BaseModel):
 
 
 class ResidentPatchRequest(BaseModel):
-    """Deliberately narrow allow-list — mirrors the Postgres path's trimmed edit form (Full
-    name/Mobile/Email/Monthly rent/Security deposit). Never accepts company_id, kyc_status,
-    approval_status, or status: those must stay out of a free-form PATCH."""
+    """Allow-list for owner edits of resident profile, stay, bed, rent, deposit, and ID details.
+    Never accepts company_id, kyc_status, approval_status, user_id, or status."""
     full_name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    gender: Optional[str] = Field(default=None, max_length=30)
+    occupation: Optional[str] = Field(default=None, max_length=100)
+    emergency_contact_name: Optional[str] = Field(default=None, max_length=150)
+    emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
+    house_flat_no: Optional[str] = Field(default=None, max_length=100)
+    street: Optional[str] = Field(default=None, max_length=200)
+    landmark: Optional[str] = Field(default=None, max_length=200)
+    city: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=100)
+    pincode: Optional[str] = Field(default=None, max_length=20)
+    check_in_date: Optional[str] = None
+    expected_check_out_date: Optional[str] = None
     monthly_rent: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
+    rent_due_day: Optional[int] = Field(default=None, ge=1, le=28)
     security_deposit: Optional[float] = Field(default=None, ge=0, le=99_999_999, allow_inf_nan=False)
+    biometric_id: Optional[str] = Field(default=None, max_length=64)
+    id_proof_type: Optional[str] = Field(default=None, max_length=50)
+    id_proof_number: Optional[str] = Field(default=None, max_length=50)
     # "Assign bed" / "Move bed": the handler validates the bed and frees the old one.
     room_id: Optional[str] = None
     bed_id: Optional[str] = None
@@ -68,7 +84,7 @@ def _detail(doc: dict) -> ResidentDetailRead:
         composed = ", ".join(p for p in parts if p)
         if composed:
             merged["permanent_address"] = composed
-    for field in ("date_of_birth", "check_in_date"):  # earlier versions stored whatever was typed
+    for field in ("date_of_birth", "check_in_date", "expected_check_out_date"):  # earlier versions stored whatever was typed
         try:
             merged[field] = date.fromisoformat(merged[field][:10]) if merged.get(field) else None
         except ValueError:
@@ -189,7 +205,10 @@ def update_resident_details(resident_id: str, payload: ResidentPatchRequest, cur
     before = _own_resident(resident_id, current_user)
     if payload.monthly_rent is not None:
         ops.carry_resident_rent(before)  # months that have ended keep the rent they had
-    changes = payload.model_dump(exclude_none=True)
+    changes = {
+        k: v for k, v in payload.model_dump(exclude_unset=True).items()
+        if v is not None or k in repo.EDIT_CLEARABLE_FIELDS
+    }
     doc = repo.edit_resident(resident_id, changes, actor=_actor(current_user))
     # Which fields changed, never their values: they include ID numbers.
     repo.write_audit("RESIDENT_EDITED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user),

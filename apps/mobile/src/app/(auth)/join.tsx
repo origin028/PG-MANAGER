@@ -1,38 +1,83 @@
+import { CameraView, useCameraPermissions } from "expo-camera";
+import { File } from "expo-file-system";
+import { Image } from "expo-image";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import { ArrowLeft, Clock } from "phosphor-react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+import { ArrowClockwise, ArrowLeft, Camera, CheckCircle, Clock } from "phosphor-react-native";
 import { ConsentBox } from "@/components/consent";
+import { DatePickerField } from "@/components/date-picker-field";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
-import { Body, Button, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
+import { Body, Button, Card, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { localToday } from "@/lib/dates";
 import { POLICY_VERSION } from "@/lib/legal";
 import { goBack } from "@/lib/nav";
-import { color, space, type } from "@/lib/theme";
+import { color, radius, space, type } from "@/lib/theme";
+import { appendFile, pickImage } from "@/lib/upload";
+import { detectFacesAsync, evaluateFaceInGuide, hasNativeFaceDetectorModule } from "../../../modules/face-detector";
 
-const PHOTO = require("../../../assets/images/pg_property_01.jpg"); // building exterior
+const PHOTO = require("../../../assets/images/pg_property_01.jpg");
 
 type Home = { id: string; name: string; city?: string };
 
-const STEPS = ["About you", "Address", "Documents", "Verify"] as const;
+const STEPS = ["About you", "Address", "ID photos", "Selfie", "Verify"] as const;
+
+const last10Digits = (raw: string) => {
+  const d = raw.replace(/\D/g, "");
+  return d.length >= 10 ? d.slice(-10) : d;
+};
+
+async function compressSelfie(uri: string): Promise<{ uri: string; name: string; type: string }> {
+  const rendered = await ImageManipulator.manipulate(uri).resize({ width: 1000 }).renderAsync();
+  let saved = null;
+  for (const compress of [0.82, 0.65, 0.5, 0.35]) {
+    saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
+    if (((saved.base64?.length ?? 0) * 3) / 4 <= 700_000) break;
+  }
+  return { uri: saved!.uri, name: "selfie.jpg", type: "image/jpeg" };
+}
 
 export default function Join() {
   const { home } = useLocalSearchParams<{ home?: string }>();
   const [step, setStep] = useState(0);
-  const [later, setLater] = useState(false);
+  const [skipIdDocs, setSkipIdDocs] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [homes, setHomes] = useState<Home[]>([]);
   const [f, setF] = useState({
-    full_name: "", date_of_birth: "", gender: "Female", occupation: "", primary_phone: "", email: "", emergency_contact: "",
-    house_flat_no: "", street: "", landmark: "", city: "", state: "", pincode: "", property_id: "",
+    full_name: "",
+    date_of_birth: "",
+    gender: "Female",
+    occupation: "",
+    primary_phone: "",
+    email: "",
+    emergency_name: "",
+    emergency_phone: "",
+    house_flat_no: "",
+    street: "",
+    landmark: "",
+    city: "",
+    state: "",
+    pincode: "",
+    property_id: "",
   });
   const [method, setMethod] = useState<Method>("Aadhaar + PAN");
   const [docs, setDocs] = useState<Docs>({});
   const [otp, setOtp] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+  const [faceReady, setFaceReady] = useState(false);
+  const [faceHint, setFaceHint] = useState("Position your face inside the oval");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const cameraRef = useRef<ComponentRef<typeof CameraView> | null>(null);
+  const inFlightRef = useRef(false);
+  const capturedRef = useRef(false);
+  const nativeFaceReady = Platform.OS === "android" && hasNativeFaceDetectorModule();
 
   useEffect(() => {
     api<Home[]>("/auth/resident/properties", { auth: false }).then((h) => {
@@ -43,42 +88,198 @@ export default function Join() {
   }, [home]);
 
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
-  const needed = neededDocs(method);
 
-  const valid = [
-    f.full_name.trim().length > 1 && /^\d{4}-\d{2}-\d{2}$/.test(f.date_of_birth) && f.primary_phone.replace(/\D/g, "").length >= 10 && /\S+@\S+\.\S+/.test(f.email) && f.emergency_contact.trim().length > 3 && f.occupation.trim().length > 1,
-    !!f.house_flat_no && !!f.street && !!f.city && !!f.state && /^\d{6}$/.test(f.pincode) && !!f.property_id,
-    needed.every((k) => docs[k]),
-  ];
+  const mainDigits = last10Digits(f.primary_phone);
+  const emergencyDigits = last10Digits(f.emergency_phone);
+  const sameMobileError =
+    mainDigits.length === 10 && emergencyDigits.length === 10 && mainDigits === emergencyDigits
+      ? "Emergency mobile number must be different from the main mobile number."
+      : null;
 
-  async function submit(skipDocs = false) {
-    setBusy(true); setError(null); setLater(skipDocs);
+  const idDocsNeeded = neededDocs(method, false);
+  const hasAllIdDocs = idDocsNeeded.every((k) => docs[k]);
+  const hasSelfie = !!docs.resident_selfie_file;
+
+  const validAbout =
+    f.full_name.trim().length > 1 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(f.date_of_birth) &&
+    f.date_of_birth <= localToday() &&
+    mainDigits.length === 10 &&
+    /\S+@\S+\.\S+/.test(f.email) &&
+    f.emergency_name.trim().length >= 2 &&
+    emergencyDigits.length === 10 &&
+    !sameMobileError &&
+    f.occupation.trim().length > 1;
+
+  const validAddress =
+    !!f.house_flat_no.trim() &&
+    !!f.street.trim() &&
+    !!f.city.trim() &&
+    !!f.state.trim() &&
+    /^\d{6}$/.test(f.pincode) &&
+    !!f.property_id;
+
+  // Real on-device ML Kit face detection loop (updates the oval border to green when positioned).
+  // Does NOT auto-capture — resident manually taps Capture once the oval turns green.
+  useEffect(() => {
+    if (step !== 3 || hasSelfie || !camPerm?.granted || !nativeFaceReady) return;
+    let alive = true;
+    capturedRef.current = false;
+
+    const timer = setInterval(async () => {
+      if (!alive || capturedRef.current || inFlightRef.current || !cameraRef.current) return;
+      inFlightRef.current = true;
+      let tempUri: string | null = null;
+      try {
+        const shot = await cameraRef.current.takePictureAsync({ quality: 0.45, shutterSound: false });
+        if (!alive || capturedRef.current || !shot?.uri) return;
+        tempUri = shot.uri;
+        const detection = await detectFacesAsync(shot.uri);
+        if (!alive || capturedRef.current) return;
+        const verdict = evaluateFaceInGuide(detection);
+        setFaceReady(verdict.ready);
+        setFaceHint(verdict.message);
+      } catch {
+        // Keep inactive state on transient camera/low-light errors without breaking the loop
+        if (alive && !capturedRef.current) {
+          setFaceReady(false);
+          setFaceHint("Position your face inside the oval");
+        }
+      } finally {
+        if (tempUri) {
+          try { new File(tempUri).delete(); } catch { /* ignore temp cleanup failure */ }
+        }
+        inFlightRef.current = false;
+      }
+    }, 750);
+
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [step, hasSelfie, camPerm?.granted, nativeFaceReady]);
+
+  async function captureSelfie() {
+    setError(null);
+    if (Platform.OS === "web") {
+      try {
+        setCapturing(true);
+        const picked = await pickImage("library", true, { width: 1000, quality: 0.8 });
+        if (picked) setDocs((prev) => ({ ...prev, resident_selfie_file: picked }));
+      } catch (e) {
+        setError((e as Error).message || "Could not pick selfie.");
+      } finally {
+        setCapturing(false);
+      }
+      return;
+    }
+
+    if (!camPerm?.granted) {
+      const granted = await requestCamPerm();
+      if (!granted.granted) {
+        setError("Camera permission is required to capture your selfie.");
+        return;
+      }
+    }
+    if (!cameraRef.current || capturedRef.current || capturing) return;
+    if (nativeFaceReady && !faceReady) return;
+    setCapturing(true);
+    try {
+      const shot = await cameraRef.current.takePictureAsync({ quality: 0.8, shutterSound: false });
+      if (!shot?.uri) throw new Error("Could not capture photo.");
+      if (nativeFaceReady) {
+        const detection = await detectFacesAsync(shot.uri);
+        const verdict = evaluateFaceInGuide(detection);
+        if (!verdict.ready) {
+          setFaceReady(false);
+          setFaceHint(verdict.message);
+          setError(verdict.message);
+          try { new File(shot.uri).delete(); } catch { /* ignore */ }
+          return;
+        }
+      }
+      capturedRef.current = true;
+      const compressed = await compressSelfie(shot.uri);
+      setDocs((prev) => ({ ...prev, resident_selfie_file: compressed }));
+    } catch (e) {
+      setError((e as Error).message || "Could not capture selfie. Please try again.");
+    } finally {
+      setCapturing(false);
+    }
+  }
+
+  async function submit() {
+    if (sameMobileError) {
+      setError(sameMobileError);
+      setStep(0);
+      return;
+    }
+    if (!docs.resident_selfie_file) {
+      setError("Please capture a clear selfie before submitting.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
     try {
       const form = new FormData();
-      Object.entries({ ...f, primary_phone: f.primary_phone.replace(/\D/g, "").slice(-10), verification_method: skipDocs ? "LATER" : method }).forEach(([k, v]) => form.append(k, v));
-      if (!skipDocs) { form.append("consent_version", POLICY_VERSION); await appendDocs(form, method, docs); }
+      const emergencyContact = `${f.emergency_name.trim()} - ${emergencyDigits}`;
+      const fields = {
+        full_name: f.full_name.trim(),
+        date_of_birth: f.date_of_birth,
+        gender: f.gender,
+        occupation: f.occupation.trim(),
+        primary_phone: mainDigits,
+        email: f.email.trim(),
+        emergency_contact: emergencyContact,
+        house_flat_no: f.house_flat_no.trim(),
+        street: f.street.trim(),
+        landmark: f.landmark.trim(),
+        city: f.city.trim(),
+        state: f.state.trim(),
+        pincode: f.pincode,
+        property_id: f.property_id,
+        verification_method: skipIdDocs ? "LATER" : method,
+        consent_version: POLICY_VERSION,
+      };
+      Object.entries(fields).forEach(([k, v]) => form.append(k, v));
+      if (!skipIdDocs) {
+        await appendDocs(form, method, docs, false);
+      }
+      // Selfie is ALWAYS mandatory and always uploaded with registration.
+      await appendFile(form, "resident_selfie_file", docs.resident_selfie_file);
       const d = await api<{ email_masked?: string }>("/auth/resident/register/otp/request", { method: "POST", body: form, auth: false });
       setSentTo(d.email_masked ?? f.email);
-      setStep(3);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      setStep(4);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function verify() {
-    setBusy(true); setError(null);
+    setBusy(true);
+    setError(null);
     try {
-      await api("/auth/resident/register/otp/verify", { method: "POST", json: { phone: f.primary_phone.replace(/\D/g, "").slice(-10), otp }, auth: false });
+      await api("/auth/resident/register/otp/verify", { method: "POST", json: { phone: mainDigits, otp }, auth: false });
       setDone(true);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (done) {
     return (
       <Screen narrow photo={PHOTO}>
         <View style={{ alignItems: "center", marginTop: space(20), gap: space(3) }}>
-          <Clock size={56} color={color.ink} weight="light" />
-          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>You're in the queue</Text>
+          <Clock size={56} color={color.accent} weight="light" />
+          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>You&apos;re in the queue</Text>
           <Body muted style={{ textAlign: "center", maxWidth: 300 }}>
-            {later ? "The owner will approve you and assign your bed. After that, sign in and add your ID photos under 'Finish your KYC'." : "The owner will check your documents and assign your bed. You can sign in as soon as you're approved."}
+            {skipIdDocs
+              ? "The owner will approve you and assign your bed. After that, sign in and upload your ID documents."
+              : "The owner will check your documents and selfie and assign your bed. You can sign in once approved."}
           </Body>
           <Button title="Back to start" variant="secondary" onPress={() => router.replace("/welcome")} style={{ marginTop: space(6), alignSelf: "stretch" }} />
         </View>
@@ -88,26 +289,41 @@ export default function Join() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step > 0 && step < 3 ? setStep(step - 1) : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step > 0 && step < 4 ? setStep(step - 1) : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <View style={{ flexDirection: "row", gap: 6, marginTop: space(5) }}>
-        {STEPS.map((s, i) => <View key={s} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? color.ink : color.line }} />)}
+        {STEPS.map((s, i) => <View key={s} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= step ? color.accent : color.line }} />)}
       </View>
 
       {step === 0 && (
         <>
-          <Title sub="Takes about two minutes. No photocopies needed.">Join Smart Group PGs</Title>
+          <Title sub="Takes about two minutes.">Join Smart Group PGs</Title>
           <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" textContentType="name" />
-          <Field label="Date of birth" value={f.date_of_birth} onChangeText={set("date_of_birth")} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" maxLength={10} />
+          <DatePickerField
+            label="Date of birth"
+            value={f.date_of_birth}
+            onChange={set("date_of_birth")}
+            minDate="1900-01-01"
+            maxDate={localToday()}
+            placeholder="DD/MM/YYYY"
+          />
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Gender</Text>
           <Segmented value={f.gender} onChange={set("gender")} options={[{ value: "Female", label: "Female" }, { value: "Male", label: "Male" }, { value: "Other", label: "Other" }]} />
           <View style={{ height: space(4) }} />
           <Field label="Occupation" value={f.occupation} onChangeText={set("occupation")} placeholder="Student, software engineer..." />
-          <Field label="Mobile number" value={f.primary_phone} onChangeText={set("primary_phone")} keyboardType="phone-pad" autoComplete="tel" />
-          <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" hint="We'll send your verification code here." />
-          <Field label="Emergency contact" value={f.emergency_contact} onChangeText={set("emergency_contact")} placeholder="Name and mobile number" />
-          <Button title="Continue" onPress={() => setStep(1)} disabled={!valid[0]} />
+          <Field label="Mobile number" value={f.primary_phone} onChangeText={set("primary_phone")} keyboardType="phone-pad" autoComplete="tel" maxLength={15} />
+          <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" hint="Verification code will be sent here." />
+          <Field label="Emergency contact name" value={f.emergency_name} onChangeText={set("emergency_name")} placeholder="Parent or guardian name" />
+          <Field
+            label="Emergency mobile number"
+            value={f.emergency_phone}
+            onChangeText={set("emergency_phone")}
+            keyboardType="phone-pad"
+            maxLength={15}
+            error={sameMobileError}
+          />
+          <Button title="Continue" onPress={() => setStep(1)} disabled={!validAbout} />
         </>
       )}
 
@@ -126,25 +342,119 @@ export default function Join() {
           {home && f.property_id === home ? null : homes.length ? (
             <Segmented value={f.property_id} onChange={set("property_id")} options={homes.map((h) => ({ value: h.id, label: h.name }))} />
           ) : <Body muted>No homes are open for joining right now.</Body>}
-          <Button title="Continue" onPress={() => setStep(2)} disabled={!valid[1]} style={{ marginTop: space(6) }} />
+          <Button title="Continue" onPress={() => setStep(2)} disabled={!validAddress} style={{ marginTop: space(6) }} />
         </>
       )}
 
       {step === 2 && (
         <>
-          <Title sub="Clear photos, all four corners visible. Stored encrypted; only the owner can see them.">Your ID</Title>
-          <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} />
-          <ConsentBox checked={agreed} onChange={setAgreed} />
+          <Title sub="Clear photos with all four corners visible. Next, you'll take a mandatory selfie.">ID documents</Title>
+          <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} includeSelfie={false} />
           {error ? <View style={{ marginTop: space(4) }}><ErrorBox message={error} /></View> : null}
-          <Button title="Submit and verify email" onPress={() => submit(false)} loading={busy && !later} disabled={!valid[2] || !agreed || busy} style={{ marginTop: space(6) }} />
-          <Pressable onPress={() => submit(true)} disabled={busy} style={{ marginTop: space(5), alignSelf: "center", opacity: busy ? 0.4 : 1 }} accessibilityRole="button">
-            <Text style={[type.label, { color: color.ink }]}>{busy && later ? "Sending..." : "Add ID photos later"}</Text>
+          <Button title="Continue to selfie" onPress={() => { setError(null); setSkipIdDocs(false); setStep(3); }} disabled={!hasAllIdDocs} style={{ marginTop: space(6) }} />
+          <Pressable onPress={() => { setError(null); setSkipIdDocs(true); setStep(3); }} style={{ marginTop: space(5), alignSelf: "center" }} accessibilityRole="button">
+            <Text style={[type.label, { color: color.ink }]}>Add ID photos later</Text>
           </Pressable>
-          <Body muted style={{ marginTop: space(2), textAlign: "center", fontSize: 13 }}>You can finish your KYC in the app after approval. You'll have a few days to do it.</Body>
         </>
       )}
 
       {step === 3 && (
+        <>
+          <Title sub="A clear front-facing selfie is mandatory to complete registration.">Take your selfie</Title>
+
+          {docs.resident_selfie_file ? (
+            <Card style={{ alignItems: "center", gap: space(4), paddingVertical: space(6) }}>
+              <View style={{ position: "relative" }}>
+                <Image
+                  source={docs.resident_selfie_file.uri}
+                  style={{ width: 210, height: 210, borderRadius: 105, borderWidth: 3, borderColor: color.ok, backgroundColor: color.cream }}
+                  contentFit="cover"
+                />
+                <View style={{ position: "absolute", bottom: 6, right: 6, backgroundColor: color.card, borderRadius: 99 }}>
+                  <CheckCircle size={32} color={color.ok} weight="fill" />
+                </View>
+              </View>
+              <Text style={[type.label, { color: color.ok }]}>Selfie captured</Text>
+              <Button
+                title="Retake selfie"
+                variant="secondary"
+                icon={<ArrowClockwise size={18} color={color.ink} />}
+                onPress={() => {
+                  capturedRef.current = false;
+                  setFaceReady(false);
+                  setFaceHint("Position your face inside the oval");
+                  setDocs((prev) => ({ ...prev, resident_selfie_file: undefined }));
+                  setError(null);
+                }}
+              />
+            </Card>
+          ) : Platform.OS === "web" ? (
+            <Card style={{ alignItems: "center", gap: space(3), paddingVertical: space(6) }}>
+              <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+                <Camera size={40} color={color.accent} />
+              </View>
+              <Body muted style={{ textAlign: "center" }}>Upload a clear front-facing photo of yourself.</Body>
+              <Button title="Choose selfie photo" icon={<Camera size={18} color={color.onAccent} />} loading={capturing} onPress={captureSelfie} />
+            </Card>
+          ) : !camPerm?.granted ? (
+            <Card style={{ alignItems: "center", gap: space(3), paddingVertical: space(6) }}>
+              <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+                <Camera size={38} color={color.accent} />
+              </View>
+              <Text style={[type.label, { color: color.ink, textAlign: "center" }]}>Camera access needed</Text>
+              <Body muted style={{ textAlign: "center" }}>Allow camera access to take your mandatory verification selfie.</Body>
+              <Button title="Allow camera" onPress={requestCamPerm} />
+            </Card>
+          ) : (
+            <View style={{ gap: space(3) }}>
+              <View style={{ height: 356, borderRadius: radius.lg, overflow: "hidden", backgroundColor: "#000", position: "relative" }}>
+                <CameraView ref={cameraRef} style={{ flex: 1 }} facing="front" />
+                <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
+                  <View
+                    style={{
+                      width: "58%",
+                      maxWidth: 210,
+                      aspectRatio: 0.74,
+                      borderRadius: 999,
+                      borderWidth: faceReady ? 4 : 2.5,
+                      borderColor: faceReady ? "#22c55e" : "#ffffffcc",
+                      borderStyle: faceReady ? "solid" : "dashed",
+                    }}
+                  />
+                </View>
+                <View style={{ position: "absolute", bottom: space(3), left: space(3), right: space(3), alignItems: "center" }}>
+                  <View style={{ backgroundColor: faceReady ? "#166534dd" : "#000000aa", borderRadius: radius.pill, paddingHorizontal: space(3.5), paddingVertical: space(1.5) }}>
+                    <Text style={[type.small, { color: "#ffffff", fontWeight: "600", textAlign: "center" }]}>
+                      {nativeFaceReady ? faceHint : "Position your face inside the oval"}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              <Button
+                title="Capture selfie"
+                icon={<Camera size={20} color={nativeFaceReady && !faceReady ? color.ink3 : color.onAccent} weight="bold" />}
+                loading={capturing}
+                disabled={capturing || (nativeFaceReady && !faceReady)}
+                onPress={captureSelfie}
+              />
+            </View>
+          )}
+
+          <View style={{ marginTop: space(4) }}>
+            <ConsentBox checked={agreed} onChange={setAgreed} />
+          </View>
+          {error ? <View style={{ marginTop: space(3) }}><ErrorBox message={error} /></View> : null}
+          <Button
+            title="Submit and verify email"
+            onPress={submit}
+            loading={busy}
+            disabled={!hasSelfie || !agreed || busy}
+            style={{ marginTop: space(5) }}
+          />
+        </>
+      )}
+
+      {step === 4 && (
         <>
           <Title sub={`Enter the 6-digit code we sent to ${sentTo}.`}>Verify your email</Title>
           <Field label="6-digit code" value={otp} onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus />

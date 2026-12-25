@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState, Platform, Pressable, Text, View } from "react-native";
 import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "phosphor-react-native";
-import { confirmAction } from "@/components/kit";
+import { Brand } from "@/components/brand";
+import { Divider, confirmAction, nice } from "@/components/kit";
 import { CountUp, Reveal, Sheet, toast } from "@/components/motion";
-import { Badge, Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen, Title, pretty, statusTone } from "@/components/ui";
+import { Badge, Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Row, Screen, Title, pretty } from "@/components/ui";
 import { api } from "@/lib/api";
-import { fmtDate, monthName } from "@/lib/dates";
-import { downloadProtected } from "@/lib/download";
+import { fmtDateDMY, monthName } from "@/lib/dates";
+import { downloadInvoicePdf } from "@/lib/invoice-pdf";
 import { color, radius, rupees, space, type } from "@/lib/theme";
 import { KNOWN_UPI_APPS, discoverInstalledUpiApps, launchDirectUpiIntent, upiAppLabel } from "@/lib/upi";
 import { useData } from "@/lib/use-data";
@@ -43,6 +44,12 @@ type Payment = {
   receipt_number?: string | null;
 };
 
+type ProfileMini = {
+  full_name: string;
+  stay_details: { property_name: string; room_number?: string; bed_number?: string; monthly_rent: number };
+};
+type DepositMini = { deposit_held: number };
+
 type UpiInitiate = {
   payment_id: string;
   payment_number?: string;
@@ -64,6 +71,27 @@ type PickerState = {
   installedApps: InstalledUpiApp[];
 };
 
+type InvoiceView = {
+  propertyName: string;
+  residentName: string;
+  roomNumber?: string;
+  bedNumber?: string;
+  invoiceNumber: string;
+  receiptNumber?: string;
+  billingMonth: string;
+  monthlyRent?: number;
+  securityDeposit?: number;
+  otherChargesLabel?: string;
+  otherChargesAmount?: number;
+  totalAmount: number;
+  amountPaid: number;
+  remainingBalance: number;
+  paymentMethod?: string;
+  paymentDate?: string;
+  paymentStatus: string;
+  transactionRef?: string;
+};
+
 /** "INV-202602-..." -> "February 2026" */
 const monthOf = (p: Payment) => {
   if (p.billing_month) return monthName(p.billing_month);
@@ -71,18 +99,39 @@ const monthOf = (p: Payment) => {
   return m ? monthName(`${m[1]}-${m[2]}`) : null;
 };
 
+const payStatusLabel = (raw?: string): string => {
+  const s = (raw ?? "").toUpperCase();
+  if (s === "SUCCESS" || s === "PAID") return "Paid";
+  if (s === "PENDING" || s === "PENDING_VERIFICATION" || s === "SUBMITTED") return "Pending";
+  if (s === "FAILED" || s === "REJECTED") return "Failed";
+  if (s === "CANCELLED") return "Cancelled";
+  return pretty(raw);
+};
+
+const payStatusTone = (raw?: string): "ok" | "warn" | "bad" | "neutral" => {
+  const s = (raw ?? "").toUpperCase();
+  if (s === "SUCCESS" || s === "PAID") return "ok";
+  if (s === "PENDING" || s === "PENDING_VERIFICATION" || s === "SUBMITTED" || s === "PARTIALLY_PAID") return "warn";
+  if (s === "FAILED" || s === "REJECTED" || s === "OVERDUE") return "bad";
+  return "neutral";
+};
+
 const newAttemptKey = (invoiceId: string) =>
   `upi-${invoiceId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
- * Direct UPI Intent rent payment screen:
- * - Fetches trusted outstanding balances and transaction refs from the backend
- * - Launches Google Pay, PhonePe, Navi, or Android's generic UPI Intent chooser
- * - Never marks an invoice PAID from a client UPI app response; waits for bank/owner verification
+ * Resident Rent & Invoice screen:
+ * - Zero manual payment confirmation for UPI: status flips to "Paid" strictly from verified backend status.
+ * - Pending payments poll automatically while app is active.
+ * - Cash payments remain manually confirmed by the owner.
+ * - Professional Invoice preview and real PDF generation with Smart Group PG logo.
  */
 export default function Pay() {
   const inv = useData<Invoice[]>("/resident/invoices");
   const pays = useData<Payment[]>("/resident/payments");
+  const profile = useData<ProfileMini>("/resident/profile");
+  const deposit = useData<DepositMini>("/resident/deposit");
+
   const [active, setActive] = useState<UpiInitiate | null>(null);
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [pickerError, setPickerError] = useState<string | null>(null);
@@ -90,8 +139,8 @@ export default function Pay() {
   const [launchingApp, setLaunchingApp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submittedNote, setSubmittedNote] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<Payment | null>(null);
-  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [invoiceView, setInvoiceView] = useState<InvoiceView | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const pending = useRef<UpiInitiate | null>(null);
   const attemptKeys = useRef<Record<string, string>>({});
@@ -101,19 +150,94 @@ export default function Pay() {
     if (!p) return;
     pending.current = null;
     await api(`/payments/upi/${p.payment_id}/return`, { method: "POST", json: {} }).catch(() => {});
-    setSubmittedNote("Payment submitted for verification. It stays pending until the owner confirms receipt in their bank account.");
+    setSubmittedNote("Payment is pending verification. It will show as Paid automatically once verified.");
     setActive(null);
     inv.reload();
     pays.reload();
   });
 
-  // Fallback for Linking-based launches (Expo Go): report return to backend when app foregrounds
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") onReturnFromUpi();
     });
     return () => sub.remove();
   }, []);
+
+  // Poll automatically while any payment is awaiting backend verification
+  const hasWaiting =
+    (inv.data ?? []).some((i) => i.status === "PENDING_VERIFICATION") ||
+    (pays.data ?? []).some((p) => ["PENDING", "PENDING_VERIFICATION"].includes((p.status ?? "").toUpperCase()));
+  const reloadInv = inv.reload;
+  const reloadPays = pays.reload;
+  useEffect(() => {
+    if (!hasWaiting) return;
+    const id = setInterval(() => {
+      if (AppState.currentState === "active") {
+        reloadInv();
+        reloadPays();
+      }
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [hasWaiting, reloadInv, reloadPays]);
+
+  const buildFromInvoice = (i: Invoice): InvoiceView => {
+    const matched = (pays.data ?? []).find(
+      (p) => p.invoice_number === i.invoice_number || (i.billing_month && p.billing_month === i.billing_month),
+    );
+    const paid = i.paid_amount ?? Math.max(0, i.amount - i.outstanding_balance);
+    const isRent = !i.invoice_type || i.invoice_type.toUpperCase() === "RENT";
+    return {
+      propertyName: profile.data?.stay_details.property_name ?? "Smart Group PGs",
+      residentName: profile.data?.full_name ?? "Resident",
+      roomNumber: profile.data?.stay_details.room_number,
+      bedNumber: profile.data?.stay_details.bed_number,
+      invoiceNumber: i.invoice_number,
+      receiptNumber: matched?.receipt_number ?? undefined,
+      billingMonth: monthName(i.billing_month),
+      monthlyRent: isRent ? i.amount : profile.data?.stay_details.monthly_rent,
+      securityDeposit: deposit.data?.deposit_held || undefined,
+      otherChargesLabel: !isRent ? pretty(i.invoice_type) : undefined,
+      otherChargesAmount: !isRent ? i.amount : undefined,
+      totalAmount: i.amount,
+      amountPaid: paid,
+      remainingBalance: i.outstanding_balance,
+      paymentMethod: matched?.payment_mode ? nice(matched.payment_mode) : undefined,
+      paymentDate: matched ? fmtDateDMY(matched.paid_at ?? matched.created_at) : undefined,
+      paymentStatus: payStatusLabel(i.status),
+      transactionRef: matched?.bank_reference || matched?.transaction_ref || matched?.transaction_reference || undefined,
+    };
+  };
+
+  const buildFromPayment = (p: Payment): InvoiceView => {
+    const isPaid = ["SUCCESS", "PAID"].includes((p.status ?? "").toUpperCase());
+    const matchedInv = (inv.data ?? []).find(
+      (i) => i.invoice_number === p.invoice_number || (p.billing_month && i.billing_month === p.billing_month),
+    );
+    const total = matchedInv ? matchedInv.amount : p.amount;
+    const paidAmt = isPaid ? p.amount : 0;
+    const remaining = matchedInv ? matchedInv.outstanding_balance : Math.max(0, total - paidAmt);
+    const isRent = !matchedInv?.invoice_type || matchedInv.invoice_type.toUpperCase() === "RENT";
+    return {
+      propertyName: profile.data?.stay_details.property_name ?? "Smart Group PGs",
+      residentName: profile.data?.full_name ?? "Resident",
+      roomNumber: profile.data?.stay_details.room_number,
+      bedNumber: profile.data?.stay_details.bed_number,
+      invoiceNumber: p.invoice_number ?? p.payment_number ?? "-",
+      receiptNumber: p.receipt_number ?? undefined,
+      billingMonth: monthOf(p) ?? "-",
+      monthlyRent: isRent ? (profile.data?.stay_details.monthly_rent || p.amount) : profile.data?.stay_details.monthly_rent,
+      securityDeposit: deposit.data?.deposit_held || undefined,
+      otherChargesLabel: !isRent && matchedInv?.invoice_type ? pretty(matchedInv.invoice_type) : undefined,
+      otherChargesAmount: !isRent && matchedInv ? matchedInv.amount : undefined,
+      totalAmount: total,
+      amountPaid: paidAmt,
+      remainingBalance: remaining,
+      paymentMethod: p.payment_mode ? nice(p.payment_mode) : undefined,
+      paymentDate: fmtDateDMY(p.paid_at ?? p.created_at),
+      paymentStatus: payStatusLabel(p.status),
+      transactionRef: p.bank_reference || p.transaction_ref || p.transaction_reference || undefined,
+    };
+  };
 
   async function startUpiPay(invoice: Invoice) {
     setBusy(invoice.id);
@@ -143,8 +267,6 @@ export default function Pay() {
           if (res.mode === "linking" && res.error) setError(res.error);
         }
       } else {
-        // Android and the deployed web build: an overlay sheet to pick the UPI app. (On the web
-        // this used to just add a small card at the top of the page, so the button looked dead.)
         setPicker({
           invoice,
           upi,
@@ -178,7 +300,7 @@ export default function Pay() {
           setActive(upi);
         } else {
           setActive(upi);
-          setError(res.error ?? "No compatible UPI app could be opened. You can pay manually below or cancel.");
+          setError(res.error ?? "No compatible UPI app could be opened.");
         }
         return;
       }
@@ -189,12 +311,12 @@ export default function Pay() {
       if (outcome.status === "NO_UPI_APP") {
         setPicker(null);
         setActive(upi);
-        setError("No compatible UPI app (Google Pay, PhonePe, Navi, etc.) is installed on this device.");
+        setError("No compatible UPI app is installed on this device.");
         return;
       }
 
       if (outcome.status === "LAUNCH_ERROR") {
-        setPickerError(outcome.message || `Could not open ${label}. Choose another UPI app or try the system chooser.`);
+        setPickerError(outcome.message || `Could not open ${label}. Choose another UPI app.`);
         return;
       }
 
@@ -214,7 +336,7 @@ export default function Pay() {
           },
         }).catch(() => api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} }).catch(() => {}));
         setActive(null);
-        toast("Payment cancelled. Your bill remains unpaid.", "info");
+        toast("Payment cancelled.", "info");
         inv.reload();
         pays.reload();
         return;
@@ -235,16 +357,13 @@ export default function Pay() {
           },
         }).catch(() => {});
         setActive(null);
-        setError(
-          `The UPI app reported a failed payment${outcome.responseCode ? ` (code ${outcome.responseCode})` : ""}. Your invoice remains unpaid.`,
-        );
+        setError(`Payment failed${outcome.responseCode ? ` (code ${outcome.responseCode})` : ""}. Please try again.`);
         inv.reload();
         pays.reload();
         return;
       }
 
-      // SUCCESS, SUBMITTED, PENDING, or UNKNOWN (incomplete callback):
-      // CRITICAL: Keep in PENDING_VERIFICATION; NEVER mark PAID from client response alone.
+      // CRITICAL: Never mark Paid from client UPI callback alone; backend verification settles it.
       await api("/payments/upi/response", {
         method: "POST",
         json: {
@@ -261,16 +380,7 @@ export default function Pay() {
 
       setActive(null);
       const refHint = outcome.upiTxnId ?? outcome.approvalRefNo ?? upi.transaction_ref;
-      if (outcome.isIncomplete || outcome.status === "UNKNOWN" || outcome.status === "PENDING") {
-        setSubmittedNote(
-          `Returned from ${upiAppLabel(usedPkg) ?? label} with pending or incomplete status (Ref ${refHint}). Payment stays pending verification until the owner confirms it.`,
-        );
-      } else {
-        setSubmittedNote(
-          `Payment submitted via ${upiAppLabel(usedPkg) ?? label} (Ref ${refHint}). It remains pending verification until the owner confirms receipt in their bank account.`,
-        );
-      }
-      toast("Submitted for owner verification");
+      setSubmittedNote(`Pending verification via ${upiAppLabel(usedPkg) ?? label} (Ref ${refHint}). Status updates automatically once verified.`);
       inv.reload();
       pays.reload();
     } catch (e) {
@@ -288,7 +398,7 @@ export default function Pay() {
     setPickerError(null);
     try {
       await api(`/payments/upi/${upi.payment_id}/cancel`, { method: "POST", json: {} });
-      toast("Payment attempt cancelled", "info");
+      toast("Payment cancelled", "info");
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -296,59 +406,66 @@ export default function Pay() {
     pays.reload();
   }
 
-  async function markManualPaid() {
-    if (!active) return;
-    setBusy("submit"); setError(null);
-    try {
-      await api(`/payments/upi/${active.payment_id}/return`, { method: "POST", json: {} });
-    } catch (e) {
-      setError((e as Error).message); // keep the details open so they can submit again
-      return;
-    } finally {
-      setBusy(null);
-    }
-    pending.current = null;
-    setSubmittedNote("Payment submitted for verification. You'll see it as paid once the owner confirms receipt.");
-    setActive(null);
-    attemptKeys.current = {};
-    toast("Payment submitted. Your owner will confirm it.");
-    inv.reload();
-    pays.reload();
-  }
-
-  /** A bill with a payment waiting can't be paid again. If they closed the app without paying, let them restart. */
   async function startAgain(i: Invoice) {
-    setBusy(i.id); setError(null);
+    setBusy(i.id);
+    setError(null);
     try {
       const waitingPayment = await api<UpiInitiate>("/payments/upi/initiate", { method: "POST", json: { invoice_id: i.id, idempotency_key: newAttemptKey(i.id) } });
       await api(`/payments/upi/${waitingPayment.payment_id}/cancel`, { method: "POST", json: {} });
       setSubmittedNote(null);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(null); inv.reload(); pays.reload(); }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+      inv.reload();
+      pays.reload();
+    }
   }
 
-  async function downloadReceiptPdf(p: Payment) {
-    if (!p.receipt_id) return;
-    setReceiptBusy(true);
+  async function startCashPay(invoice: Invoice) {
+    setBusy(`cash-${invoice.id}`);
+    setError(null);
+    setSubmittedNote(null);
     try {
-      await downloadProtected(`/receipts/${p.receipt_id}/pdf`, `${p.receipt_number ?? "receipt"}.pdf`, "application/pdf");
+      const idempotencyKey = `cash-${invoice.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      await api("/payments/cash/initiate", {
+        method: "POST",
+        json: { invoice_id: invoice.id, idempotency_key: idempotencyKey },
+      });
+      setSubmittedNote("Cash payment submitted as Pending. Your owner will confirm receipt.");
+      inv.reload();
+      pays.reload();
     } catch (e) {
-      toast((e as Error).message || "Could not download receipt PDF", "error");
+      const message = (e as Error).message;
+      setError(message);
+      toast(message, "error");
     } finally {
-      setReceiptBusy(false);
+      setBusy(null);
+    }
+  }
+
+  async function handleDownloadInvoice(v: InvoiceView) {
+    setPdfBusy(true);
+    try {
+      await downloadInvoicePdf(v);
+      toast("Invoice PDF ready");
+    } catch (e) {
+      toast((e as Error).message || "Could not generate invoice PDF.", "error");
+    } finally {
+      setPdfBusy(false);
     }
   }
 
   const isWeb = Platform.OS === "web";
 
-  /** Manual-pay details + confirm/cancel. Inline card on native; inside a sheet on web (always in view). */
+  // Read-only UPI reference details (NO manual confirmation button).
   const activeDetails = (a: UpiInitiate) => (
     <>
-      <Body>Direct UPI payment with zero extra fee. Pay from any UPI app using these details:</Body>
       <Row label="UPI ID" value={a.payee_vpa} />
-      <Row label="Payee name" value={a.payee_name} />
+      <Row label="Payee" value={a.payee_name} />
       <Row label="Reference" value={a.transaction_ref} />
-      <Button title="I've paid, submit it" onPress={markManualPaid} loading={busy === "submit"} />
-      <Button title="Cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
+      <Badge label="Pending verification" tone="warn" />
+      <Button title="Cancel attempt" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
     </>
   );
 
@@ -360,14 +477,14 @@ export default function Pay() {
   );
 
   return (
-    <Screen onRefresh={() => { inv.reload(); pays.reload(); }} refreshing={inv.refreshing}>
-      <Title sub="Pay by UPI. The owner confirms it, then your receipt appears here.">Rent</Title>
+    <Screen onRefresh={() => { inv.reload(); pays.reload(); profile.reload(); deposit.reload(); }} refreshing={inv.refreshing}>
+      <Title>Rent</Title>
       {error ? <View style={{ marginBottom: space(3) }}><ErrorBox message={error} /></View> : null}
 
       {submittedNote ? (
         <Reveal>
           <Card tone="cream" style={{ flexDirection: "row", gap: space(3), alignItems: "center", marginBottom: space(3) }}>
-            <ShieldCheck size={28} color={color.ok} weight="fill" />
+            <ShieldCheck size={24} color={color.ok} weight="fill" />
             <Body style={{ flex: 1 }}>{submittedNote}</Body>
           </Card>
         </Reveal>
@@ -382,56 +499,86 @@ export default function Pay() {
 
       {inv.loading ? <LoadingCards n={2} /> : inv.error && !inv.isEmptyError ? <ErrorBox message={inv.error} onRetry={inv.reload} /> : open.length || waiting.length ? (
         <View style={{ gap: space(3) }}>
-          {waiting.map((i) => (
-            <Card key={i.id} style={{ gap: space(2) }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
-                <Text style={[type.label, { color: color.ink, fontSize: 16, flex: 1 }]}>{i.invoice_type ? `${pretty(i.invoice_type)} for ` : ""}{monthName(i.billing_month)}</Text>
-                <Badge label="Waiting" tone="warn" />
-              </View>
-              <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(i.outstanding_balance)}</Text>
-              <Body muted>Waiting for your PG to confirm this payment in their bank account.</Body>
-              <Button title="I haven't paid, start again" variant="secondary" loading={busy === i.id}
-                onPress={() => confirmAction("Start this payment again?", "Only do this if no money has left your account. If you already paid, wait for your PG to confirm.", "Start again", () => startAgain(i), false)} />
-            </Card>
-          ))}
+          {waiting.map((i) => {
+            const pendingCash = (pays.data ?? []).some(
+              (p) => (p.payment_mode ?? "").toUpperCase() === "CASH" && p.status === "PENDING_VERIFICATION" && (p.invoice_number === i.invoice_number || monthOf(p) === monthName(i.billing_month)),
+            );
+            return (
+              <Card key={i.id} style={{ gap: space(2.5) }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
+                  <Text style={[type.label, { color: color.ink, fontSize: 16, flex: 1 }]}>
+                    {i.invoice_type ? `${pretty(i.invoice_type)} · ` : ""}{monthName(i.billing_month)}
+                  </Text>
+                  <Badge label="Pending" tone="warn" />
+                </View>
+                <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(i.outstanding_balance)}</Text>
+                <Body muted>{pendingCash ? "Cash awaiting owner confirmation." : "UPI verification in progress."}</Body>
+                <View style={{ flexDirection: "row", gap: space(2) }}>
+                  <Button title="View invoice" variant="secondary" icon={<FilePdf size={17} color={color.ink} />} onPress={() => setInvoiceView(buildFromInvoice(i))} style={{ flex: 1 }} />
+                  {!pendingCash ? (
+                    <Button
+                      title="Retry"
+                      variant="ghost"
+                      loading={busy === i.id}
+                      onPress={() => confirmAction("Restart payment?", "Only restart if no amount was deducted.", "Restart", () => startAgain(i), false)}
+                    />
+                  ) : null}
+                </View>
+              </Card>
+            );
+          })}
           {open.map((i, idx) => (
             <Reveal key={i.id} index={idx}>
               <Card style={{ gap: space(3) }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <View style={{ flex: 1, marginRight: space(2) }}>
                     <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>
-                      {i.invoice_type ? `${pretty(i.invoice_type)} for ` : ""}{monthName(i.billing_month)}
+                      {i.invoice_type ? `${pretty(i.invoice_type)} · ` : ""}{monthName(i.billing_month)}
                     </Text>
                     <Body muted style={{ fontSize: 13 }}>{i.invoice_number}</Body>
                   </View>
-                  <Badge label={pretty(i.status)} tone={statusTone(i.status)} />
+                  <Badge label={payStatusLabel(i.status)} tone={payStatusTone(i.status)} />
                 </View>
                 <CountUp value={i.outstanding_balance} format={rupees} style={{ fontSize: 34, fontWeight: "700", letterSpacing: -1, color: color.ink }} />
                 {i.amount > i.outstanding_balance ? (
-                  <Body muted>Total bill {rupees(i.amount)}, paid {rupees(i.paid_amount ?? i.amount - i.outstanding_balance)}</Body>
+                  <Body muted>Total {rupees(i.amount)} · Paid {rupees(i.paid_amount ?? i.amount - i.outstanding_balance)}</Body>
                 ) : null}
-                <Body muted>Due {fmtDate(i.due_date)}. Direct UPI, no gateway fee.</Body>
+                <Body muted>Due {fmtDateDMY(i.due_date)}</Body>
                 <Button title="Pay with UPI" onPress={() => startUpiPay(i)} loading={busy === i.id} />
+                <View style={{ flexDirection: "row", gap: space(2) }}>
+                  <Button
+                    title="Pay by cash"
+                    variant="secondary"
+                    style={{ flex: 1 }}
+                    loading={busy === `cash-${i.id}`}
+                    onPress={() => confirmAction("Report cash payment?", `Mark ${rupees(i.outstanding_balance)} as paid in cash. Status stays Pending until confirmed by your PG.`, "Submit cash", () => startCashPay(i), false)}
+                  />
+                  <Button title="Invoice" variant="secondary" icon={<FilePdf size={17} color={color.ink} />} onPress={() => setInvoiceView(buildFromInvoice(i))} />
+                </View>
               </Card>
             </Reveal>
           ))}
         </View>
       ) : (
-        <Empty icon={<CheckCircle size={44} color={color.ok} weight="light" />} title="You're all paid up" body="New rent shows here at the start of each month." />
+        <Empty icon={<CheckCircle size={44} color={color.ok} weight="fill" />} title="All paid" body="No rent due right now." />
       )}
 
       <H2>History</H2>
       {pays.data?.length ? (
         <Card style={{ paddingVertical: space(2) }}>
-          {pays.data.slice(0, 12).map((p, idx) => (
-            <Pressable key={p.id ?? idx} onPress={() => setReceipt(p)} accessibilityRole="button" accessibilityLabel={`Receipt for ${rupees(p.amount)}`}
+          {pays.data.slice(0, 15).map((p, idx) => (
+            <Pressable key={p.id ?? idx} onPress={() => setInvoiceView(buildFromPayment(p))} accessibilityRole="button" accessibilityLabel={`Invoice for ${rupees(p.amount)}`}
               style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-              <Receipt size={22} color={color.ink} weight="light" />
+              <Receipt size={22} color={color.accent} weight="regular" />
               <View style={{ flex: 1 }}>
-                <Text style={[type.label, { color: color.ink }]}>{rupees(p.amount)}{monthOf(p) ? <Text style={{ color: color.ink3, fontWeight: "400" }}>{` for ${monthOf(p)}`}</Text> : null}</Text>
-                <Body muted>{fmtDate(p.paid_at ?? p.created_at)}</Body>
+                <Text style={[type.label, { color: color.ink }]}>
+                  {rupees(p.amount)}{monthOf(p) ? <Text style={{ color: color.ink3, fontWeight: "400" }}>{` · ${monthOf(p)}`}</Text> : null}
+                </Text>
+                <Body muted style={{ fontSize: 13 }}>
+                  {[fmtDateDMY(p.paid_at ?? p.created_at), p.payment_mode ? nice(p.payment_mode) : null].filter(Boolean).join(" · ")}
+                </Body>
               </View>
-              <Badge label={pretty(p.status)} tone={statusTone(p.status)} />
+              <Badge label={payStatusLabel(p.status)} tone={payStatusTone(p.status)} />
               <CaretRight size={16} color={color.ink3} />
             </Pressable>
           ))}
@@ -450,27 +597,15 @@ export default function Pay() {
                 {rupees(picker.upi.amount)}
               </Text>
               <Body style={{ fontWeight: "600" }}>{picker.upi.payee_name}</Body>
-              <Body muted style={{ fontSize: 13 }}>
-                {picker.upi.payee_vpa} , direct UPI, no fee
-              </Body>
+              <Body muted style={{ fontSize: 13 }}>{picker.upi.payee_vpa}</Body>
               <Body muted style={{ fontSize: 12 }}>Ref {picker.upi.transaction_ref}</Body>
             </Card>
 
             {pickerError ? <ErrorBox message={pickerError} /> : null}
 
-            {picker.nativeModuleAvailable && picker.installedApps.length === 0 ? (
-              <Card style={{ borderColor: color.warn, gap: space(1), padding: space(3.5) }}>
-                <Text style={[type.label, { color: color.ink }]}>No UPI app detected on this device</Text>
-                <Body muted style={{ fontSize: 13 }}>
-                  Install Google Pay, PhonePe, or Navi, or tap below to try the system chooser or pay manually.
-                </Body>
-              </Card>
-            ) : null}
-
             <View style={{ gap: space(2) }}>
               {KNOWN_UPI_APPS.filter((a) => a.featured || installedPkgSet.has(a.packageName)).map((app) => {
                 const isInstalled = !picker.nativeModuleAvailable || installedPkgSet.has(app.packageName);
-                const label = isInstalled ? app.name : app.name;
                 return (
                   <Pressable
                     key={app.packageName}
@@ -491,28 +626,17 @@ export default function Pay() {
                       opacity: launchingApp && launchingApp !== app.packageName ? 0.5 : pressed ? 0.85 : 1,
                     })}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[type.label, { color: color.ink }]}>{label}</Text>
-                      <Body muted style={{ fontSize: 12 }}>
-                        {picker.nativeModuleAvailable
-                          ? isInstalled
-                            ? "Installed, opens directly"
-                            : "Not detected, opens the chooser"
-                          : "Opens system UPI handler"}
-                      </Body>
-                    </View>
+                    <Text style={[type.label, { color: color.ink }]}>{app.name}</Text>
                     <ArrowSquareOut size={18} color={color.ink} />
                   </Pressable>
                 );
               })}
-
               {extraInstalledApps.map((app) => (
                 <Pressable
                   key={app.packageName}
                   disabled={!!launchingApp}
                   onPress={() => handleChooseUpiApp(app.packageName, app.appName)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Pay with ${app.appName}`}
                   style={({ pressed }) => ({
                     flexDirection: "row",
                     alignItems: "center",
@@ -526,10 +650,7 @@ export default function Pay() {
                     opacity: pressed ? 0.85 : 1,
                   })}
                 >
-                  <View style={{ flex: 1 }}>
-                    <Text style={[type.label, { color: color.ink }]}>{app.appName}</Text>
-                    <Body muted style={{ fontSize: 12 }}>Installed, opens directly</Body>
-                  </View>
+                  <Text style={[type.label, { color: color.ink }]}>{app.appName}</Text>
                   <ArrowSquareOut size={18} color={color.ink} />
                 </Pressable>
               ))}
@@ -543,21 +664,12 @@ export default function Pay() {
               onPress={() => handleChooseUpiApp(null, "UPI chooser")}
             />
             <Button
-              title="Show UPI ID instead"
+              title="Show UPI ID"
               variant="ghost"
               disabled={!!launchingApp}
-              onPress={() => {
-                setActive(picker.upi);
-                setPicker(null);
-                setPickerError(null);
-              }}
+              onPress={() => { setActive(picker.upi); setPicker(null); setPickerError(null); }}
             />
-            <Button
-              title="Cancel payment"
-              variant="ghost"
-              disabled={!!launchingApp}
-              onPress={() => cancelActiveAttempt(picker.upi)}
-            />
+            <Button title="Cancel" variant="ghost" disabled={!!launchingApp} onPress={() => cancelActiveAttempt(picker.upi)} />
           </View>
         ) : null}
       </Sheet>
@@ -577,32 +689,59 @@ export default function Pay() {
         </Sheet>
       ) : null}
 
-      <Sheet open={!!receipt} onClose={() => setReceipt(null)} title="Payment receipt">
-        {receipt ? (
-          <View style={{ gap: space(1) }}>
-            <Text style={{ fontSize: 34, fontWeight: "700", color: color.ink, letterSpacing: -1 }}>{rupees(receipt.amount)}</Text>
-            <View style={{ alignSelf: "flex-start", marginBottom: space(2) }}><Badge label={pretty(receipt.status)} tone={statusTone(receipt.status)} /></View>
-            {monthOf(receipt) ? <Row label="Rent for" value={monthOf(receipt)!} /> : null}
-            <Row label="Paid on" value={fmtDate(receipt.paid_at ?? receipt.created_at)} />
-            <Row label="Method" value={pretty(receipt.payment_mode ?? "UPI")} />
-            <Row label="Receipt no." value={receipt.receipt_number ?? receipt.payment_number ?? "-"} />
-            {receipt.invoice_number ? <Row label="Bill no." value={receipt.invoice_number} /> : null}
-            {receipt.transaction_ref ? <Row label="TXN ref" value={receipt.transaction_ref} /> : null}
-            {receipt.bank_reference ? <Row label="UTR / Bank ref" value={receipt.bank_reference} /> : null}
-            {receipt.transaction_reference && receipt.transaction_reference !== receipt.payment_number && receipt.transaction_reference !== receipt.bank_reference ? (
-              <Row label="UPI reference" value={receipt.transaction_reference} />
-            ) : null}
-            {receipt.receipt_id ? (
-              <View style={{ marginTop: space(4) }}>
-                <Button
-                  title="Download receipt PDF"
-                  variant="secondary"
-                  loading={receiptBusy}
-                  icon={<FilePdf size={18} color={color.ink} />}
-                  onPress={() => downloadReceiptPdf(receipt)}
-                />
+      {/* Professional Invoice Preview & PDF Download */}
+      <Sheet open={!!invoiceView} onClose={() => setInvoiceView(null)} title="Invoice">
+        {invoiceView ? (
+          <View style={{ gap: space(3) }}>
+            <View style={{ backgroundColor: "#143d2c", borderRadius: radius.md, padding: space(4), gap: space(2) }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space(2) }}>
+                <View style={{ backgroundColor: "#ffffff", borderRadius: radius.sm, paddingHorizontal: space(2), paddingVertical: space(1) }}>
+                  <Brand suffix="PGs" size={18} />
+                </View>
+                <Badge label={invoiceView.paymentStatus} tone={payStatusTone(invoiceView.paymentStatus)} />
               </View>
-            ) : null}
+              <Text style={[type.label, { color: "#fdfefd", fontSize: 16 }]}>{invoiceView.propertyName}</Text>
+              <Text style={[type.small, { color: "#c8e6d5" }]}>Invoice #{invoiceView.invoiceNumber}</Text>
+            </View>
+
+            <Card tone="cream" style={{ gap: space(1), paddingVertical: space(2.5) }}>
+              <Row label="Resident" value={invoiceView.residentName} />
+              {invoiceView.roomNumber || invoiceView.bedNumber ? (
+                <Row label="Room / Bed" value={`${invoiceView.roomNumber ?? "-"} / ${invoiceView.bedNumber ?? "-"}`} />
+              ) : null}
+              <Row label="Billing month" value={invoiceView.billingMonth} />
+              {invoiceView.receiptNumber ? <Row label="Receipt no." value={invoiceView.receiptNumber} /> : null}
+            </Card>
+
+            <Card style={{ gap: space(1), paddingVertical: space(2.5) }}>
+              {invoiceView.monthlyRent != null && invoiceView.monthlyRent > 0 ? (
+                <Row label="Monthly rent" value={rupees(invoiceView.monthlyRent)} />
+              ) : null}
+              {invoiceView.otherChargesAmount != null && invoiceView.otherChargesAmount > 0 ? (
+                <Row label={invoiceView.otherChargesLabel ?? "Other charges"} value={rupees(invoiceView.otherChargesAmount)} />
+              ) : null}
+              {invoiceView.securityDeposit != null && invoiceView.securityDeposit > 0 ? (
+                <Row label="Security deposit (held)" value={rupees(invoiceView.securityDeposit)} />
+              ) : null}
+              <Divider />
+              <Row label="Total amount" value={<Text style={{ fontWeight: "700", color: color.ink }}>{rupees(invoiceView.totalAmount)}</Text>} />
+              <Row label="Amount paid" value={<Text style={{ fontWeight: "700", color: color.ok }}>{rupees(invoiceView.amountPaid)}</Text>} />
+              <Row label="Remaining balance" value={<Text style={{ fontWeight: "700", color: invoiceView.remainingBalance > 0 ? color.bad : color.ink }}>{rupees(invoiceView.remainingBalance)}</Text>} />
+            </Card>
+
+            <Card style={{ gap: space(1), paddingVertical: space(2.5) }}>
+              {invoiceView.paymentMethod ? <Row label="Payment method" value={invoiceView.paymentMethod} /> : null}
+              {invoiceView.paymentDate ? <Row label="Payment date" value={invoiceView.paymentDate} /> : null}
+              {invoiceView.transactionRef ? <Row label="Ref / UTR" value={invoiceView.transactionRef} /> : null}
+              <Row label="Status" value={invoiceView.paymentStatus} />
+            </Card>
+
+            <Button
+              title="Download invoice PDF"
+              loading={pdfBusy}
+              icon={<FilePdf size={18} color={color.onAccent} weight="bold" />}
+              onPress={() => handleDownloadInvoice(invoiceView)}
+            />
           </View>
         ) : null}
       </Sheet>
