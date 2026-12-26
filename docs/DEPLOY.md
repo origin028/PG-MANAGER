@@ -430,3 +430,32 @@ Never skip: `users` (logins and their sessions), `login_index`, `reminder_log` (
 `processed_webhook_events` and `expense_keys` (stop double processing), `summaries` and `payment_log`,
 `resident_limits`, `device_tokens` (push notifications), or any business data (`residents`, `payments`,
 `kyc_documents`, `rooms`, `beds`, ...).
+
+## Staging: `pg-api-staging` next to production (same project, separate data, no real email)
+
+`infra/gcp/deploy_staging.sh` runs the production image as a second Cloud Run service for testing, with
+`ENVIRONMENT=staging` (all production checks still apply) and `infra/gcp/staging.env.example` (test values only):
+
+- **Its own Firestore database** `staging` (`FIRESTORE_DATABASE`, created by the script if missing). The app, the
+  daily job and every script get their client from `app/firestore_db/client.py`, so nothing on staging reads or
+  writes production's `(default)` database. The script refuses `FIRESTORE_DATABASE=(default)`.
+- **No email leaves it.** `EMAIL_PROVIDER=MOCK` is allowed only with `ENVIRONMENT=staging` (and in development):
+  each email is written to the log as one line `[mock-mail] {"to": ..., "subject": ..., "body": ...}`, so a test
+  can read sign-in codes and password links from Cloud Logging. Production refuses `MOCK` unless
+  `ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true`, and then mail is off and no email is ever logged.
+- **No phone alerts** (`PUSH_PROVIDER=MOCK`), uploads on the instance's own disk (`STORAGE_BACKEND=local`), a UPI ID
+  that is not a real account (`staging-test@upi`), zero to one instance, no daily job or scheduler.
+- Secrets: production's, except no mail secret. To keep staging's sign-in tokens apart from production's, add
+  `STAGING_SECRET_KEY` (and optionally `STAGING_ENCRYPTION_KEY`, `STAGING_ADMIN_REGISTRATION_SUPER_KEY`, ...) with
+  `infra/gcp/put_secret.sh`; the script uses a `STAGING_<NAME>` secret instead of `<NAME>` whenever it exists.
+
+```bash
+# once: indexes and rules on the staging database (after the first deploy has created it)
+firebase deploy --config firebase.staging.json --only firestore --project originliving-pg
+# deploy (IMAGE = the tag production runs; leave it out to build this checkout); DRY_RUN=1 to preview
+ACCOUNT=<google account> PROJECT=originliving-pg \
+  IMAGE=asia-south1-docker.pkg.dev/originliving-pg/pg/api:<tag> bash infra/gcp/deploy_staging.sh
+```
+
+At its first start an empty staging database gets the owner login `staging-owner@example.com`; the "create your
+password" link for it is in the log (`[mock-mail]`), as are all later codes and links.
