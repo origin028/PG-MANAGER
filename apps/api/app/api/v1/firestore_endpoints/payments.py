@@ -11,7 +11,7 @@ from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, NotFoundError
@@ -25,7 +25,14 @@ OWNER_ROLES = ("SUPER_ADMIN", "PROPERTY_MANAGER")
 
 # One per opened form in the app, so the same form sent twice is recorded once. Older apps do not send it.
 RepeatKey = Annotated[Optional[str], Field(max_length=100)]
-Money = Annotated[float, Field(ge=0.01, le=99_999_999, allow_inf_nan=False)]
+def whole_paise(v: float) -> float:
+    """Rupees with at most 2 decimals: 10.5 and 750 pass, 10.009 is refused rather than silently rounded."""
+    if abs(v * 100 - round(v * 100)) > 1e-6:
+        raise ValueError("amount must be in whole paise (at most 2 decimals)")
+    return round(v, 2)
+
+
+Money = Annotated[float, Field(ge=0.01, le=99_999_999, allow_inf_nan=False), AfterValidator(whole_paise)]
 
 
 class SettleRequest(BaseModel):

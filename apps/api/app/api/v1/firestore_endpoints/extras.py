@@ -9,6 +9,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.v1.firestore_endpoints.payments import Money
+
 from app.core.csv_safe import csv_safe
 from app.core.exceptions import BadRequestError, NotFoundError, PermissionDeniedError
 from app.core.rate_limit import rate_limit
@@ -39,7 +41,7 @@ class BillCreate(BaseModel):
     property_id: str
     resident_id: str
     invoice_type: str = Field(default="RENT", max_length=50)
-    amount: float = Field(ge=0.01, le=99_999_999, allow_inf_nan=False)
+    amount: Money
     due_date: date
     billing_month: Optional[str] = Field(default=None, pattern=MONTH_PATTERN)
     notes: Optional[str] = Field(default=None, max_length=1000)
