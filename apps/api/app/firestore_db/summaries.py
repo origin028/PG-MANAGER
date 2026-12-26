@@ -261,8 +261,10 @@ def load(prop: dict, months: Iterable[str] = ()) -> Optional[Home]:
 def load_months(h: Home, months: Iterable[str]) -> None:
     want = sorted(set(months) - set(h.months))
     if want:
-        for m, s in zip(want, db().get_all([month_ref(h.pid, m) for m in want])):
-            h.months[m] = s.to_dict() or {}
+        # get_all returns documents in any order: match them by id, never by position
+        got = {s.id: s.to_dict() or {} for s in db().get_all([month_ref(h.pid, m) for m in want])}
+        for m in want:
+            h.months[m] = got.get(month_ref(h.pid, m).id, {})
 
 
 def ensure(prop: dict, months: Iterable[str] = ()) -> Optional[Home]:

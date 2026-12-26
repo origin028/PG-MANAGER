@@ -247,7 +247,8 @@ class FakeFirestore:
         return Writes(self)
 
     def get_all(self, refs, transaction=None, **_):
-        return [r.get() for r in refs]
+        # Real Firestore returns these in any order, not the order asked: reversed here so code can't rely on it.
+        return [r.get() for r in refs][::-1]
 
     def run_transaction(self, body):
         with self.lock:  # one at a time: the strictest possible Firestore transaction
