@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     # "postgres" (default, full feature set) or "firestore" (no-cost mode: skips Postgres/Cloud SQL
     # entirely; only the auth/residents/payments/kitchen demo path is served, from Firestore).
     DATA_BACKEND: str = "postgres"
+    # DATA_BACKEND=firestore: which Firestore database of GOOGLE_CLOUD_PROJECT to use. "(default)" is the
+    # project's default database; a staging service next to production uses its own (e.g. "staging").
+    FIRESTORE_DATABASE: str = "(default)"
 
     # ---- Payments (unchanged behaviour; mock is blocked in production) -----
     PAYMENT_GATEWAY_PROVIDER: str = "AUTO"
