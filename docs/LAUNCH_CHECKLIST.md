@@ -27,25 +27,36 @@ In this order. Each step says how to know it worked. Details for each setting ar
 6. **Daily backups, and test one restore.** Firestore → Disaster recovery → a daily backup schedule (keep at
    least 7 days). Then restore one backup into a new, separate database and open a few records there.
 
-## 3. Render
+## 3. Google Cloud Run (the API)
 
-7. **Use a paid, always-on plan** for the API (the free plan sleeps and the first visitor waits a minute), with
-   one instance. `infra/render/render.firestore.yaml` describes the whole setup.
-8. **Set every setting** listed at the top of `infra/render/render.firestore.yaml`. The server refuses to start in
-   production without these, on purpose:
+The API moves from Render to Cloud Run in the project `originliving-pg`. `docs/DEPLOY.md`, "Option A2", has the details.
+Render is the old setup: switch it off when the new one works (step 10), delete it later.
+
+7. **Put the secrets in Secret Manager**, one at a time, with `bash infra/gcp/put_secret.sh NAME` (it asks for the
+   value without showing it): `SECRET_KEY`, `ENCRYPTION_KEY` (**the same value as on Render**, or ID photos can never
+   be opened), `ADMIN_REGISTRATION_SUPER_KEY`, `BREVO_API_KEY`, and optionally `HEALTH_CHECK_KEY`. Never put them in
+   a file in the repository.
+8. **Fill in the plain settings**: copy `infra/gcp/cloudrun.env.example` to `infra/gcp/cloudrun.env` and replace
+   every `<...>`. The server refuses to start in production without these, on purpose:
    - `UPI_PAYEE_VPA` and `UPI_PAYEE_NAME`: the business's own UPI ID and name.
-   - `RENT_BILLING_START_MONTH` (`YYYY-MM`): the first month whose unpaid rent the app counts. Use the month the
-     app goes live. An earlier month asks residents for rent they may have paid you outside the app.
-   - `SECRET_KEY`, `ENCRYPTION_KEY`, the email settings (`EMAIL_PROVIDER=BREVO`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL`),
-     `APP_URL`, `STAFF_APP_URL`, `CORS_ORIGINS`, `OWNER_INVITE_EMAIL`, `FORWARDED_ALLOW_IPS`.
-   - Optional: `SENTRY_DSN` (error reports), `HEALTH_CHECK_KEY` (for `/api/v1/health/deep`), `PUSH_PROVIDER=EXPO`.
-9. **Add the daily job** (Render cron, same image and settings as the API):
-   `python -m app.tasks.firestore_jobs daily` at `30 3 * * *` (9:00 am India time). It sends rent and KYC
-   reminders and tells residents whose KYC deadline passed. Running it twice in a day sends nothing extra.
-10. **Check the server.** `https://<api>/api/v1/health`: `email` should be `ok`. Then
-    `https://<api>/api/v1/health/deep` with header `X-Health-Key: <HEALTH_CHECK_KEY>` should say Firestore is
-    reachable. In the API logs, request lines should show real visitor IP addresses, not the same `10.x` for
-    everyone (if they do, tell the developer: rate limits would then treat everyone as one person).
+   - `RENT_BILLING_START_MONTH` (`YYYY-MM`): the first month whose unpaid rent the app counts. Keep the value Render
+     had. For a first launch use the month the app goes live; an earlier month asks residents for rent they may
+     have paid you outside the app.
+   - `APP_URL`, `STAFF_APP_URL`, `CORS_ORIGINS`, `OWNER_INVITE_EMAIL`, `EMAIL_PROVIDER=BREVO`, `BREVO_FROM_EMAIL`.
+   The script itself sets `DATA_BACKEND=firestore`, `ENVIRONMENT=production` and `FORWARDED_ALLOW_IPS`.
+9. **Deploy**: `DRY_RUN=1 bash infra/gcp/deploy_cloudrun_firestore.sh` (shows what it will do), then the same
+   without `DRY_RUN=1`, with `ACCOUNT=<your Google account>` and `PROJECT=originliving-pg` set. It makes the API
+   (always exactly one copy running, so it never sleeps) and the daily job `pg-daily`, run by Cloud Scheduler at
+   9:00 am India time (`30 3 * * *` UTC). The job sends rent and KYC reminders and tells residents whose KYC deadline
+   passed; running it twice in a day sends nothing extra. Then deploy the Firestore rules and indexes:
+   `firebase deploy --only firestore:rules,firestore:indexes --project originliving-pg`.
+10. **Check the server, then switch Render off.** `<URL>/api/v1/health` (the script prints the URL): `email` should
+    be `ok`. Then `<URL>/api/v1/health/deep` with header `X-Health-Key: <HEALTH_CHECK_KEY>` should say Firestore is
+    reachable. In Cloud Run → `pg-api` → Logs, request lines should show real visitor IP addresses (`ip=...`), not
+    the same `169.254.x` for everyone (if they do, tell the developer: rate limits would then treat everyone as one
+    person). Point the web app at the new URL (`EXPO_PUBLIC_API_URL` on Vercel). Then, the same hour, suspend the
+    Render API and its three cron jobs: they still read the old database and would send reminders from old data.
+    Delete them, and the old Firebase project, after a week or two of the new setup running cleanly.
 11. **Confirm the UPI ID with a ₹1 payment.** Sign in as a test resident, pay ₹1 with UPI, and check that it
     arrives in the business's bank account under the right name. Then confirm it in the app.
 
