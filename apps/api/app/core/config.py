@@ -25,6 +25,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # ENVIRONMENT=demo for it — that must still get full production hardening (real secrets,
 # no OTP bypass, no wildcard CORS), not the relaxed dev defaults below.
 DEV_ENVIRONMENTS = {"development", "dev", "local", "test", "testing"}
+# ENVIRONMENT=staging is a production-hardened test service next to production. Its one difference: with
+# EMAIL_PROVIDER=MOCK nothing is delivered and every email is written to the log for automated tests.
+STAGING_ENVIRONMENT = "staging"
+REAL_EMAIL_PROVIDERS = ("SMTP", "RESEND", "MAILJET", "BREVO")
 _DEV_DB_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/pg_management"
 _DEV_CORS = [
     "http://localhost:3000",
@@ -205,6 +209,21 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT.strip().lower() not in DEV_ENVIRONMENTS
 
     @property
+    def is_staging(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == STAGING_ENVIRONMENT
+
+    @property
+    def mock_email(self) -> bool:
+        """Emails are recorded and logged, never delivered: outside production when no real mail service is
+        chosen, and on staging with EMAIL_PROVIDER=MOCK. Never in production or any other hosted environment."""
+        provider = (self.EMAIL_PROVIDER or "").strip().upper()
+        if provider in REAL_EMAIL_PROVIDERS:
+            return False
+        if not self.is_production:
+            return True
+        return self.is_staging and provider == "MOCK"
+
+    @property
     def docs_enabled(self) -> bool:
         return self.DOCS_ENABLED if self.DOCS_ENABLED is not None else not self.is_production
 
@@ -310,7 +329,8 @@ class Settings(BaseSettings):
             problems.append("MAILJET_API_KEY, MAILJET_SECRET_KEY and MAILJET_FROM_EMAIL are required when EMAIL_PROVIDER=MAILJET")
         elif email_provider == "BREVO" and not (self.BREVO_API_KEY and self.BREVO_FROM_EMAIL):
             problems.append("BREVO_API_KEY and BREVO_FROM_EMAIL are required when EMAIL_PROVIDER=BREVO")
-        elif email_provider not in ("SMTP", "RESEND", "MAILJET", "BREVO") and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION:
+        elif (email_provider not in REAL_EMAIL_PROVIDERS and not self.ALLOW_EMAIL_DISABLED_IN_PRODUCTION
+              and not self.mock_email):
             problems.append("EMAIL_PROVIDER must be SMTP, RESEND, MAILJET, or BREVO in production, unless ALLOW_EMAIL_DISABLED_IN_PRODUCTION=true is explicitly set")
         if self.MEAL_DEMO_OPEN:
             problems.append("MEAL_DEMO_OPEN must be false in production")

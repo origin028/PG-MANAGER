@@ -63,7 +63,7 @@ def invalid_link() -> PGException:
 def email_problem() -> Optional[str]:
     """Why no email can be sent, with what to do about it. None when a mail service is set up."""
     provider = settings.EMAIL_PROVIDER.strip().upper()
-    if settings.is_production and provider not in ("SMTP", "RESEND", "MAILJET", "BREVO"):
+    if settings.is_production and provider not in ("SMTP", "RESEND", "MAILJET", "BREVO") and not settings.mock_email:
         return ("no mail service is set up (EMAIL_PROVIDER), so codes, invites and password links cannot be sent. "
                 "Set EMAIL_PROVIDER=BREVO, BREVO_API_KEY and BREVO_FROM_EMAIL (or the SMTP, RESEND or MAILJET "
                 "settings) and restart")

@@ -1,5 +1,6 @@
 import abc
 import html
+import json
 import re
 import smtplib
 import ssl
@@ -60,6 +61,18 @@ class EmailProvider(abc.ABC):
         pass
 
 
+MOCK_MAIL_LOG_PREFIX = "[mock-mail]"
+
+
+def mock_mail_log_allowed() -> bool:
+    """Whole emails (codes, links) may be logged: only with mock mail, and never when ENVIRONMENT=production,
+    whatever else is set (ALLOW_EMAIL_DISABLED_IN_PRODUCTION included)."""
+    env = getattr(settings, "ENVIRONMENT", "")
+    if not isinstance(env, str) or env.strip().lower() in ("", "production"):
+        return False
+    return bool(settings.mock_email)
+
+
 class DevMockEmailProvider(EmailProvider):
     """
     In-memory mock email provider for development and testing.
@@ -102,6 +115,11 @@ class DevMockEmailProvider(EmailProvider):
             logger.info(f"[DevMockEmailProvider] [DEV/DEMO MODE] Email sent to {masked} | Subject: '{subject}' | OTP: {otp_val}")
         else:
             logger.info(f"[DevMockEmailProvider] Mock email dispatched to {masked} | Subject: '{subject}'")
+
+        if mock_mail_log_allowed():
+            # One JSON line per email, so a test on staging can read codes and links from Cloud Logging.
+            logger.info(MOCK_MAIL_LOG_PREFIX + " " + json.dumps(
+                {"to": normalized_email, "subject": subject, "body": body_text}, ensure_ascii=False))
 
         return True
 
@@ -405,7 +423,7 @@ def get_email_provider() -> EmailProvider:
         return MailjetEmailProvider()
     if provider == "BREVO":
         return BrevoEmailProvider()
-    return NoEmailProvider() if settings.is_production else DevMockEmailProvider()
+    return DevMockEmailProvider() if settings.mock_email else NoEmailProvider()
 
 
 def branded_email_html(*, heading: str, lines: list[str], pg_name: str, cta: Optional[tuple] = None) -> str:
