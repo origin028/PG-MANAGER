@@ -1,6 +1,11 @@
 # Going live
 
-## The live setup: Render (API) + Google Firestore (data) + Vercel (websites)
+## The live setup: Google Cloud Run (API) + Google Firestore (data) + Vercel (websites)
+
+Since 26 Dec 2026 everything runs in the Google Cloud project `originliving-pg` (asia-south1, Mumbai):
+API `https://pg-api-313719145314.asia-south1.run.app` (Cloud Run service `pg-api`), daily job `pg-daily`
+(Cloud Scheduler, 09:00 IST), secrets in Secret Manager. Deploy: `infra/gcp/deploy_cloudrun_firestore.sh`
+("Option A2" below). The old Render service and the old project `originpg` were retired the same day.
 
 Going live for the first time? Follow [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md): the steps only the owner can do, in order.
 
@@ -9,7 +14,7 @@ The API runs with `DATA_BACKEND=firestore`. There is no database server to run: 
 
 | Piece | Where | Folder / file |
 |---|---|---|
-| API (always on) and three daily jobs | Render, company account | `apps/api`, `infra/render/render.firestore.yaml` |
+| API (always on) and the daily job | Google Cloud Run, project `originliving-pg` | `apps/api`, `infra/gcp/deploy_cloudrun_firestore.sh` |
 | Data | Google Firestore (Native mode) | - |
 | Owner + resident web app | Vercel project 1 | `apps/mobile` |
 | Landing site, Privacy Policy, Terms, account deletion form | Vercel project 2 | `apps/web` |
