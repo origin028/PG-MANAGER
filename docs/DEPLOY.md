@@ -76,6 +76,74 @@ Deploy. The API refuses to start if a secret is missing or weak, and the log nam
 
 Then follow "the owner's password" and sections 3-5 below (Vercel, landing site, after both are live).
 
+## Option A2: Google Cloud Run (Firestore)
+
+This replaces Render. The API and its data are in one Google Cloud project, `originliving-pg` (region `asia-south1`,
+Mumbai). One script, `infra/gcp/deploy_cloudrun_firestore.sh`, sets up the whole thing and is safe to re-run:
+
+| Piece | What the script makes |
+|---|---|
+| Image | Artifact Registry repo `pg`; Cloud Build builds `apps/api` (`apps/api/.gcloudignore` keeps `.env`, `.venv`, tests and key files out of the upload) |
+| API | Cloud Run service `pg-api`: exactly 1 instance (min 1, max 1), 1 vCPU, 512 MiB (`MEMORY=1Gi` to change), CPU always on, 40 requests at once, 120 s timeout, port 8000, public |
+| Daily job | Cloud Run job `pg-daily` (`python -m app.tasks.firestore_jobs daily`, same image and settings), started by Cloud Scheduler `pg-daily-0900-ist` at `30 3 * * *` UTC = 09:00 IST |
+| Accounts | `pg-api` (runtime): `roles/datastore.user` on the project and `roles/secretmanager.secretAccessor` on each mounted secret only. `pg-scheduler`: `roles/run.invoker` on the `pg-daily` job only. No key files; the default compute account is not used to run anything |
+
+Why exactly one instance, always on: sign-in lockouts, per-IP rate limits and the queue of owner phone alerts
+(`app/firestore_db/push.py`) live in the process's memory, and the ID-photo cleanup and owner-invite loops run in
+the background. A second instance would split the limits; zero instances (or CPU only during requests) would
+stop the background work. Cost: an always-on 1 vCPU instance is roughly US$40-50 a month in `asia-south1` before
+the free tier; check cloud.google.com/run/pricing. Firestore uses Application Default Credentials from the
+`pg-api` account (`firestore.Client()` with `GOOGLE_CLOUD_PROJECT`, database `(default)`): there is no
+`GOOGLE_APPLICATION_CREDENTIALS` and the script refuses one.
+
+**Visitor IP addresses.** Google's front end connects to the container from a link-local address and appends the
+visitor's address to `X-Forwarded-For`. The script sets `FORWARDED_ALLOW_IPS=169.254.0.0/16,127.0.0.1` (never `*`):
+uvicorn (`--proxy-headers`, 0.54) trusts only that hop and takes the right-most untrusted `X-Forwarded-For` entry,
+which a visitor cannot forge. This holds for the `*.run.app` address and Cloud Run domain mappings. If a load
+balancer or Firebase Hosting is ever put in front, its addresses must be added, or everyone shares one IP.
+
+### Steps
+
+1. `gcloud auth login <account>` with an account that is Owner of `originliving-pg` (or has Cloud Run Admin,
+   Service Account Admin and User, Project IAM Admin, Secret Manager Admin, Artifact Registry Admin, Cloud Build
+   Editor and Cloud Scheduler Admin).
+2. Secrets, once each (the value is read from stdin, never shown or put on a command line; re-running adds a new
+   version). Secret names equal the setting names:
+   ```bash
+   export ACCOUNT=<account> PROJECT=originliving-pg
+   bash infra/gcp/put_secret.sh SECRET_KEY            # same value as Render keeps everyone signed in
+   bash infra/gcp/put_secret.sh ENCRYPTION_KEY        # MUST be the same value as Render, or ID photos are lost
+   bash infra/gcp/put_secret.sh ADMIN_REGISTRATION_SUPER_KEY   # or ADMIN_REGISTRATION_SUPER_KEY_HASH
+   bash infra/gcp/put_secret.sh BREVO_API_KEY         # SMTP_PASSWORD / RESEND_API_KEY / MAILJET_* for other providers
+   bash infra/gcp/put_secret.sh HEALTH_CHECK_KEY      # optional; also optional: ATTENDANCE_DEVICE_KEY,
+                                                      # UPI_BANK_WEBHOOK_SECRET, SENTRY_DSN
+   ```
+   The deploy refuses to start if a required one is missing and prints only its name. Optional ones are mounted
+   only when they exist. Razorpay keys are not used with Firestore and are not mounted.
+3. Plain settings: `cp infra/gcp/cloudrun.env.example infra/gcp/cloudrun.env` (git-ignored) and replace every
+   `<...>` (`APP_URL`, `STAFF_APP_URL`, `CORS_ORIGINS`, `UPI_PAYEE_VPA`, `UPI_PAYEE_NAME`,
+   `RENT_BILLING_START_MONTH` (same as on Render), `OWNER_INVITE_EMAIL`, `EMAIL_PROVIDER` and its sender address).
+   The script refuses placeholders, secrets, `CORS_ORIGINS=*` and a `GOOGLE_CLOUD_PROJECT` other than `PROJECT`.
+4. Look first, then deploy:
+   ```bash
+   DRY_RUN=1 bash infra/gcp/deploy_cloudrun_firestore.sh   # prints every gcloud command, changes nothing
+   bash infra/gcp/deploy_cloudrun_firestore.sh             # prints the service URL and a health check command
+   ```
+   If Cloud Build stops with a permission error on a brand-new project, its build account lacks a role: give
+   `roles/cloudbuild.builds.builder` to the account named in the error, then re-run.
+5. Firestore rules and indexes (from the repository root, firebase CLI):
+   `firebase deploy --only firestore:rules,firestore:indexes --project originliving-pg`
+6. Check: `curl -fsS <URL>/api/v1/health` (`"database":"firestore"`, `email` ok), then `/api/v1/health/deep` with
+   `X-Health-Key`. Run the daily job once by hand: `gcloud run jobs execute pg-daily --region asia-south1 --wait`.
+   In Cloud Run → `pg-api` → Logs, request lines show `ip=<visitor address>`, not one `169.254.x` for everyone.
+7. Point the web app's `EXPO_PUBLIC_API_URL` at the new URL and redeploy it on Vercel.
+8. **Switch off Render the same hour**: suspend the `pg-api` web service and all three Render cron jobs. They still
+   read the old project, so leaving them on would send reminders from stale data. Delete them, and the old
+   Firestore project, once the new setup has run cleanly for a while.
+
+Re-running the script builds and deploys a new revision; secrets, accounts and the schedule are kept or updated.
+Roll back: Cloud Run → `pg-api` → Revisions → send 100% of traffic to the previous one.
+
 ## Option B: Firebase / Google Cloud Run for the API (not the live setup)
 
 Project: Firebase `originpg` (region asia-south1, Mumbai). One script sets up everything:
@@ -281,3 +349,79 @@ Until then, residents and the owner can use the web app on their phones. It is t
 - Roll back: Render → service → Deploys → pick the previous deploy → Rollback (the database is not rolled back).
 - Database backups: Firestore: turn on scheduled backups or point-in-time recovery in the Google Cloud console
   (Firestore → Disaster recovery) before go-live. Postgres option: Render takes daily backups on paid database plans.
+
+## Moving to a new Google Cloud project (once: `originpg` → `originliving-pg`)
+
+The two projects belong to different Google accounts. `apps/api/scripts/copy_firestore_project.py` copies the whole
+(default) Firestore database: every collection and subcollection, same document IDs, every value exactly (timestamps,
+the encrypted ID photo bytes, references, which are rewritten to the new project). It prints collection names and
+counts only, never contents. Run `--help` for every option.
+
+**Before the move day**
+
+- The API runs on the new project (Cloud Run, `infra/gcp/`) with the **same `SECRET_KEY` and `ENCRYPTION_KEY`** as
+  on Render. Same `SECRET_KEY`: everyone stays signed in (sessions are stored in the `users` documents and are
+  copied). Same `ENCRYPTION_KEY`: the copied ID photos can still be opened. A new key on either breaks that.
+- The new project has the indexes and rules: `firebase deploy --only firestore:indexes,firestore:rules --project originliving-pg`.
+- Phone apps built with `EXPO_PUBLIC_API_URL=https://pg-api-oenp.onrender.com` (`apps/mobile/eas.json`) stop working
+  when Render is switched off. Ship a build with the new address first, or put the API behind your own domain.
+- Sign in with both accounts on the machine that runs the copy, and rehearse with a dry run (it only reads):
+
+```bash
+gcloud auth login OLD_ACCOUNT@gmail.com        # owner (or Cloud Datastore Viewer) of originpg
+gcloud auth login NEW_ACCOUNT@gmail.com        # owner (or Cloud Datastore User) of originliving-pg
+cd apps/api
+unset FIRESTORE_EMULATOR_HOST                  # if set, the script talks to the emulator (it says so in its first lines)
+export SOURCE_TOKEN="$(gcloud auth print-access-token --account OLD_ACCOUNT@gmail.com)"
+export TARGET_TOKEN="$(gcloud auth print-access-token --account NEW_ACCOUNT@gmail.com)"
+python scripts/copy_firestore_project.py --source-project originpg --target-project originliving-pg
+```
+
+The tokens stay in environment variables, never on a command line or in the output. They last about an hour; run the
+two `export` lines again to get new ones. (`--source-credentials` / `--target-credentials FILE` take a service-account
+or authorized-user JSON file instead.)
+
+**Move day** (about 15-30 minutes of downtime; pick a quiet hour and tell the residents)
+
+1. **Freeze** the old API so nothing more is written to `originpg`: Render → `pg-api` → Settings → **Suspend Web
+   Service**, and suspend the three cron jobs (`pg-kyc-deadlines`, `pg-kyc-reminders`, `pg-rent-reminders`).
+   `https://pg-api-oenp.onrender.com/api/v1/health` must stop answering. Keep the new Cloud Run jobs paused too.
+2. **Copy** (refreshing the tokens first):
+   ```bash
+   python scripts/copy_firestore_project.py --source-project originpg --target-project originliving-pg --apply
+   ```
+   It refuses when both projects are the same, or when the target already has documents. If it stops half way
+   (exit code 3: expired token, network), get new tokens and run the same command with `--allow-nonempty`: it
+   overwrites what was already copied, by ID, and carries on.
+3. **Verify** every document (exit code 0 and `0 mismatches`):
+   ```bash
+   python scripts/copy_firestore_project.py --source-project originpg --target-project originliving-pg --verify-all
+   ```
+   Differences are listed by collection and document ID only (IDs that look like an email or phone are shown as a
+   short hash). Fix the cause, run `--apply --allow-nonempty` again, then verify again.
+4. **Switch the app addresses** to the Cloud Run URL: Vercel web app `EXPO_PUBLIC_API_URL` → redeploy; `CORS_ORIGINS`
+   and `APP_URL` on the new API; `apps/mobile/eas.json` for the next phone builds. Resume the Cloud Run jobs. Check
+   `/api/v1/health/deep` says `"firestore":"ok"`, sign in as the owner, and open a resident with an ID photo.
+5. **Keep the old project read-only for a week**: leave Render suspended (resuming it would write to the old data),
+   and in `originpg` → IAM remove the role of the service account the Render API used (or delete its key). The data
+   stays readable by the owner account if something has to be compared or copied again.
+6. **Then delete**: Render → delete `pg-api` and the cron jobs; and
+   `gcloud projects delete originpg --account OLD_ACCOUNT@gmail.com` (Google keeps it restorable for 30 days). This
+   removes everything else in that Firebase project too: check it holds nothing else you need. Turn on backups or
+   point-in-time recovery for `originliving-pg` (Firestore → Disaster recovery).
+7. `unset SOURCE_TOKEN TARGET_TOKEN`.
+
+**What to copy.** Everything is copied by default. `--skip a,b` leaves out top-level collections (use the same
+`--skip` with `--verify`). Only these are safe to leave out, and leaving them out gains little:
+
+| Collection | What it is | Skipping it |
+|---|---|---|
+| `auth_counters` | sign-in attempt counters (rate limits) | safe: counters start again from zero |
+| `health_checks` | the `/health/deep` ping document | safe |
+| `enquiry_days` | per-day counters of website enquiries | safe: today's limit starts again |
+| `password_otps`, `pending_registrations`, `pending_registration_photos` | one-time codes and unfinished sign-ups, valid minutes | safe after a freeze longer than 15 minutes; otherwise someone mid sign-up starts again |
+
+Never skip: `users` (logins and their sessions), `login_index`, `reminder_log` (or reminders are sent twice),
+`processed_webhook_events` and `expense_keys` (stop double processing), `summaries` and `payment_log`,
+`resident_limits`, `device_tokens` (push notifications), or any business data (`residents`, `payments`,
+`kyc_documents`, `rooms`, `beds`, ...).
