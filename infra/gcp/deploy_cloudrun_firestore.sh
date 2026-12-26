@@ -107,7 +107,7 @@ fixed GOOGLE_CLOUD_PROJECT "$PROJECT"
 fixed FORWARDED_ALLOW_IPS "$FORWARDED_ALLOW_IPS"
 
 need() { [ -n "$(env_get "$1")" ] || die "$1 is required in $ENV_FILE"; }
-for k in APP_URL CORS_ORIGINS UPI_PAYEE_VPA UPI_PAYEE_NAME RENT_BILLING_START_MONTH EMAIL_PROVIDER OWNER_INVITE_EMAIL; do need "$k"; done
+for k in APP_URL CORS_ORIGINS UPI_PAYEE_VPA UPI_PAYEE_NAME RENT_BILLING_START_MONTH EMAIL_PROVIDER; do need "$k"; done
 case "$(env_get CORS_ORIGINS)" in *"*"*) die "CORS_ORIGINS must list exact addresses, never *";; esac
 [[ "$(env_get RENT_BILLING_START_MONTH)" =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]] || die "RENT_BILLING_START_MONTH must look like 2026-12"
 
