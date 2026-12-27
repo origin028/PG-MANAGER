@@ -55,7 +55,12 @@ export default function KitchenSettings() {
   const toggle = (on: boolean) => on
     ? run(() => api("/kitchen/settings", { method: "PUT", json: { enabled: true } }), "Kitchen is on. Residents now see a meal pass.")
     : confirmAction("Turn the kitchen off?", "Meal passes disappear for residents and kitchen logins stop working until you turn it back on.", "Turn off", () => run(() => api("/kitchen/settings", { method: "PUT", json: { enabled: false } }), "Kitchen is off."));
-  const create = () => add && run(async () => { await api("/kitchen/staff", { method: "POST", json: { ...add, phone: digits(add.phone).slice(-10) } }); setAdd(null); }, "Kitchen login created. Share the username and password with them.");
+  const create = () => add && run(async () => {
+    const made = await api<Staff>("/kitchen/staff", { method: "POST", json: { ...add, phone: digits(add.phone).slice(-10) } });
+    setAdd(null);
+    // Say the username exactly as saved: it is what they must type to sign in.
+    setNotice(`Kitchen login created. Username: ${made?.username ?? add.username} (or their mobile). Share it with the password.`);
+  });
   const setActive = (st: Staff, on: boolean) => run(() => api(`/kitchen/staff/${st.id}`, { method: "PATCH", json: { is_active: on } }));
   const savePassword = () => reset && run(async () => { await api(`/kitchen/staff/${reset.id}`, { method: "PATCH", json: { password: reset.password } }); setReset(null); }, "Password changed. They were signed out everywhere.");
 
@@ -85,7 +90,7 @@ export default function KitchenSettings() {
               {add ? (
                 <Card style={{ marginBottom: space(3) }}>
                   <Field label="Name" value={add.full_name} onChangeText={(t) => setAdd({ ...add, full_name: t })} />
-                  <Field label="Username" value={add.username} onChangeText={(t) => setAdd({ ...add, username: t.replace(/\s/g, "").toLowerCase() })} autoCapitalize="none" hint="They sign in with this or their mobile." />
+                  <Field label="Username" value={add.username} onChangeText={(t) => setAdd({ ...add, username: t.replace(/\s/g, "").toLowerCase() })} autoCapitalize="none" hint={add.username ? `They sign in as "${add.username}" or with their mobile. Spaces and capital letters are removed.` : "They sign in with this or their mobile. Spaces and capital letters are removed."} />
                   <Field label="Mobile" value={add.phone} onChangeText={(t) => setAdd({ ...add, phone: t })} keyboardType="phone-pad" />
                   <Field label="Password" value={add.password} onChangeText={(t) => setAdd({ ...add, password: t })} hint="At least 6 characters." />
                   <Button title="Create login" onPress={create} loading={busy} disabled={add.full_name.trim().length < 2 || add.username.length < 3 || digits(add.phone).length < 10 || add.password.length < 6} />
