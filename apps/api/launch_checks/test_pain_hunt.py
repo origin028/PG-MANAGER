@@ -270,3 +270,11 @@ def test_a_damage_charge_needs_a_reason(http, a):
                   json={"damage_charges": 500, "damage_reason": "Broken wardrobe door", "force_checkout": True})
     assert r.status_code == 200, r.text
     assert a.repo.get_settlement(res["id"])["damage_reason"] == "Broken wardrobe door"
+
+
+# ------------------------------------------------------------------ T5: the approval screen loads by id
+def test_one_sign_up_can_be_loaded_by_id_and_only_by_its_owner(http, a, b):
+    rid = _join(http, a, "9123400003", "byid@test.in").json()["data"]["resident_id"]
+    r = http.get(f"{V}/residents/pending-approvals/{rid}", headers=a.owner)
+    assert r.status_code == 200 and r.json()["data"]["phone"] == "9123400003", r.text
+    assert http.get(f"{V}/residents/pending-approvals/{rid}", headers=b.owner).status_code == 404

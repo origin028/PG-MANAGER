@@ -30,7 +30,7 @@ export default function Approvals() {
       ) : error && !isEmptyError ? <ErrorBox message={error} onRetry={reload} /> : items.length ? (
         <View style={{ gap: space(3) }}>
           {items.map((p) => (
-            <Card key={p.resident_id} onPress={() => router.push({ pathname: "/approve/[id]", params: { id: p.resident_id, data: JSON.stringify(p) } })} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+            <Card key={p.resident_id} onPress={() => router.push({ pathname: "/approve/[id]", params: { id: p.resident_id } })} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
               <Initials name={p.full_name} size={42} />
               <View style={{ flex: 1 }}>
                 <Text style={[type.label, { color: color.ink, fontSize: 16 }]}>{p.full_name}</Text>

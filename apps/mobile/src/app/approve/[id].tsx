@@ -6,7 +6,7 @@ import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { DatePickerField } from "@/components/date-picker-field";
 import { Avatar, goBack, wholeRupees } from "@/components/kit";
 import { toast } from "@/components/motion";
-import { Body, Button, Card, Empty, ErrorBox, Field, H2, Row, Screen, Segmented } from "@/components/ui";
+import { Body, Button, Card, Empty, ErrorBox, Field, H2, LoadingCards, Row, Screen, Segmented } from "@/components/ui";
 import type { Pending } from "@/app/manage/approvals";
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
@@ -21,13 +21,13 @@ const DOCS = [
 
 const addressOf = (p: Pending) => [p.house_flat_no, p.street, p.landmark, p.city, p.state, p.pincode].filter(Boolean).join(", ");
 
-/** The sign-up travels in the link from Approvals; a cut-off link must not crash the screen. */
-const parse = (data?: string): Pending | null => { try { return data ? JSON.parse(data) : null; } catch { return null; } };
 const close = () => goBack("/manage/approvals");
 
 export default function Approve() {
-  const { id, data } = useLocalSearchParams<{ id: string; data?: string }>();
-  const p = parse(data);
+  // Loaded by id: the applicant's phone, birth date and contacts never sit in the page address.
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const one = useData<Pending>(id ? `/residents/pending-approvals/${id}` : null);
+  const p = one.data ?? null;
   const [selfie, setSelfie] = useState<string | null>(null);
   const [bed, setBed] = useState<FreeBed | null>(null);
   const [rent, setRent] = useState("");
@@ -79,7 +79,9 @@ export default function Approve() {
   if (!p) return (
     <Screen>
       <View style={{ height: space(8) }} />
-      <Empty title="Open this from Approvals" body="Pick the person again from the list of new sign-ups." action={<Button title="Go to Approvals" onPress={() => router.replace("/manage/approvals")} />} />
+      {one.loading ? <LoadingCards n={2} /> : one.error && !one.isEmptyError && !/already approved|not found/i.test(one.error)
+        ? <ErrorBox message={one.error} onRetry={one.reload} />
+        : <Empty title="This sign-up isn't waiting any more" body="It may have been approved or rejected already. Pick someone from the list of new sign-ups." action={<Button title="Go to Approvals" onPress={() => router.replace("/manage/approvals")} />} />}
     </Screen>
   );
 

@@ -177,7 +177,13 @@ def list_pending_resident_approvals(property_id: str = Query(...), paged: bool =
     if rows is None:
         rows = summaries.newest_first(repo.list_pending_approvals(property_id))
     page, nxt = summaries.page_of(rows, page_size, after=after) if paged else (rows, None)
-    out = [{
+    out = [_pending_out(d) for d in screens.full_records(page)]
+    data = {"items": out, "total": len(rows), "page_size": page_size, "next_cursor": nxt} if paged else out
+    return APIResponse(success=True, message=f"{len(rows)} pending.", data=data)
+
+
+def _pending_out(d: dict) -> dict:
+    return {
         # "resident_id" (not "id") -- the owner app's Approvals card uses this to open
         # /approve/[id]; leaving it unset pushed an id-less route the router couldn't match,
         # so every tap landed on "Unmatched Route" and broke navigation from there on.
@@ -187,9 +193,17 @@ def list_pending_resident_approvals(property_id: str = Query(...), paged: bool =
         "emergency_contact": d.get("emergency_contact_name"), "registered_at": d.get("created_at"),
         "house_flat_no": d.get("house_flat_no"), "street": d.get("street"), "landmark": d.get("landmark"),
         "city": d.get("city"), "state": d.get("state"), "pincode": d.get("pincode"),
-    } for d in screens.full_records(page)]
-    data = {"items": out, "total": len(rows), "page_size": page_size, "next_cursor": nxt} if paged else out
-    return APIResponse(success=True, message=f"{len(rows)} pending.", data=data)
+    }
+
+
+@router.get("/pending-approvals/{resident_id}", status_code=status.HTTP_200_OK)
+def get_pending_resident_approval(resident_id: str, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """One sign-up, for the approval screen: it opens by id, so the applicant's details never sit in a page
+    address (browser history, shared screenshots of the URL bar)."""
+    doc = _own_resident(resident_id, current_user)
+    if doc.get("status") != "PENDING_APPROVAL":
+        raise NotFoundError("This sign-up was already approved or rejected.")
+    return APIResponse(success=True, message="Sign-up.", data=_pending_out(doc))
 
 
 @router.get("/{resident_id}", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
