@@ -2,7 +2,8 @@
 export type MealLike = { meal_type: string; start_time?: string | null; end_time?: string | null };
 
 export const MEAL_ORDER = ["BREAKFAST", "LUNCH", "SNACKS", "DINNER"];
-const DEFAULT_START: Record<string, number> = { BREAKFAST: 7 * 60 + 30, LUNCH: 12 * 60 + 30, SNACKS: 17 * 60, DINNER: 20 * 60 };
+// The server's usual hours (meal_times.DEFAULT_WINDOWS), so every screen agrees on an empty time.
+const DEFAULT_START: Record<string, number> = { BREAKFAST: 7 * 60, LUNCH: 12 * 60, SNACKS: 17 * 60, DINNER: 19 * 60 + 30 };
 
 /** Minutes after midnight, or null if the text can't be read. */
 export function toMinutes(t?: string | null): number | null {

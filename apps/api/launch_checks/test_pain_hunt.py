@@ -294,3 +294,14 @@ def test_a_kyc_rejection_is_emailed_and_does_not_lock_them_out(http, a, fs):
     # Waiting for the owner to check new photos never pauses their access.
     fs.data["residents"][res["id"]].update(kyc_status="SUBMITTED", kyc_due_at="2000-01-01T00:00:00+00:00")
     assert a.repo.get_resident(res["id"])["portal_enabled"] is True
+
+
+# ------------------------------------------------------------------ K7: meals of one day may not overlap
+def test_overlapping_meals_are_refused(http, a):
+    base = {"property_id": a.pg["id"], "day_of_week": "MONDAY"}
+    r = http.post(V + "/food-menus", headers=a.owner, json={**base, "meal_type": "BREAKFAST", "start_time": "07:00 AM", "end_time": "10:00 AM"})
+    assert r.status_code == 201, r.text
+    r = http.post(V + "/food-menus", headers=a.owner, json={**base, "meal_type": "LUNCH", "start_time": "09:30 AM", "end_time": "02:00 PM"})
+    assert r.status_code == 400 and "overlaps" in r.text, r.text
+    r = http.post(V + "/food-menus", headers=a.owner, json={**base, "meal_type": "LUNCH", "start_time": "12:00 PM", "end_time": "02:00 PM"})
+    assert r.status_code == 201, r.text

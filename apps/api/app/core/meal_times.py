@@ -23,6 +23,26 @@ def parse_time(text: Optional[str]) -> Optional[time]:
     return time(hour, int(m[2] or 0)) if hour < 24 and int(m[2] or 0) < 60 else None
 
 
+def window(meal: str, start: Optional[str], end: Optional[str]) -> Optional[tuple[time, time]]:
+    """When a meal is really served: the typed times, or the usual hours for the ones left empty."""
+    usual = DEFAULT_WINDOWS.get(meal)
+    opens, closes = parse_time(start) or (usual and usual[0]), parse_time(end) or (usual and usual[1])
+    return (opens, closes) if opens and closes else None
+
+
+def refuse_overlap(meal: str, start: Optional[str], end: Optional[str], others: list[dict]) -> None:
+    """Two meals of the same day may not be served at the same time: the scanner could not tell which one a
+    pass is for. `others` are the day's other menu items (meal_type, start_time, end_time)."""
+    mine = window(meal, start, end)
+    if not mine:
+        return
+    for o in others:
+        theirs = window(o.get("meal_type", ""), o.get("start_time"), o.get("end_time"))
+        if theirs and o.get("meal_type") != meal and mine[0] < theirs[1] and theirs[0] < mine[1]:
+            raise BadRequestError(f"{meal.capitalize()} ({mine[0]:%I:%M %p} to {mine[1]:%I:%M %p}) overlaps "
+                                  f"{o['meal_type'].capitalize()} ({theirs[0]:%I:%M %p} to {theirs[1]:%I:%M %p}). Change one of them.")
+
+
 def tidy_times(meal: str, start: Optional[str], end: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     """The times a person typed, as "07:30 AM". Refuses ones that cannot be read or would mean the meal is
     never served, instead of quietly using the usual hours or closing the meal."""

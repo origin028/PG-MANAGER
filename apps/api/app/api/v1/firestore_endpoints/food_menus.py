@@ -6,7 +6,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.core.meal_times import tidy_times
+from app.core.meal_times import refuse_overlap, tidy_times
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.firestore_db import meals, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, may_manage, require_fs_roles
@@ -61,6 +61,10 @@ def _check(fields: dict) -> dict:
         if fields[key] not in known:
             raise BadRequestError(f"'{fields[key]}' is not one of {', '.join(known).lower()}.")
     fields["start_time"], fields["end_time"] = tidy_times(fields["meal_type"], fields.get("start_time"), fields.get("end_time"))
+    if fields.get("property_id"):
+        same_day = [m for m in repo.list_food_menu(fields["property_id"])
+                    if m.get("day_of_week") == fields["day_of_week"] and m.get("id") != fields.get("id")]
+        refuse_overlap(fields["meal_type"], fields["start_time"], fields["end_time"], same_day)
     return fields
 
 

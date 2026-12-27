@@ -13,10 +13,11 @@ import { useData } from "@/lib/use-data";
 type Item = { id: string; day_of_week: string; meal_type: string; dishes: string[]; start_time?: string; end_time?: string; has_image?: boolean };
 const DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 const MEALS = ["BREAKFAST", "LUNCH", "DINNER"];
+/** The usual hours, the same as the server's meal_times.DEFAULT_WINDOWS: used when a time is left empty. */
 const DEFAULT_TIMES: Record<string, [string, string]> = {
-  BREAKFAST: ["07:30 AM", "09:30 AM"],
-  LUNCH: ["12:30 PM", "02:30 PM"],
-  DINNER: ["07:30 PM", "09:30 PM"],
+  BREAKFAST: ["07:00 AM", "10:00 AM"],
+  LUNCH: ["12:00 PM", "03:00 PM"],
+  DINNER: ["07:30 PM", "10:30 PM"],
 };
 const nice = (m: string) => m.charAt(0) + m.slice(1).toLowerCase();
 
@@ -66,7 +67,8 @@ function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: stri
           <TimePickerField
             label="From"
             value={start}
-            defaultTime={DEFAULT_TIMES[meal]?.[0] ?? "07:30 AM"}
+            defaultTime={DEFAULT_TIMES[meal]?.[0] ?? "07:00 AM"}
+            placeholder={`Usual ${DEFAULT_TIMES[meal]?.[0] ?? ""}`}
             onChange={(v) => { setStart(v); setSaved(false); }}
           />
         </View>
@@ -74,7 +76,8 @@ function MealEditor({ propertyId, day, meal, item, onSaved }: { propertyId: stri
           <TimePickerField
             label="To"
             value={end}
-            defaultTime={DEFAULT_TIMES[meal]?.[1] ?? "09:30 AM"}
+            defaultTime={DEFAULT_TIMES[meal]?.[1] ?? "10:00 AM"}
+            placeholder={`Usual ${DEFAULT_TIMES[meal]?.[1] ?? ""}`}
             onChange={(v) => { setEnd(v); setSaved(false); }}
           />
         </View>
