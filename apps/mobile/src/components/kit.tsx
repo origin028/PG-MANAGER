@@ -198,6 +198,9 @@ export function confirmAction(title: string, message: string, confirmLabel: stri
 const ACRONYMS: Record<string, string> = { UPI: "UPI", KYC: "KYC", PAN: "PAN", CASH: "Cash", BANK_TRANSFER: "Bank transfer" };
 export const nice = (s?: string | null) => ACRONYMS[s ?? ""] ?? (s ?? "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 export const digits = (s: string) => s.replace(/\D/g, "");
+/** Whole rupees typed into a field: drops commas, spaces and ₹, and stops at a decimal point, so "16,000.00"
+ * stays 16000 instead of becoming 1600000. Use for rent, deposits and salaries. */
+export const wholeRupees = (s: string) => s.split(".")[0].replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 9);
 /** Rupees as typed, paise included: "1234.5" must not turn into "12345". */
 export const money = (s: string) => s.replace(/[^\d.]/g, "").replace(/^(\d*\.?\d{0,2}).*$/, "$1");
 

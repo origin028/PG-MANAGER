@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Phone, Plus, UserPlus } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { Header, NoPropertyState, SmallButton, confirmAction, digits, nice } from "@/components/kit";
+import { Header, NoPropertyState, SmallButton, confirmAction, digits, nice, wholeRupees } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/dates";
@@ -87,8 +87,8 @@ export default function Leads() {
               {convert?.lead.id === l.id ? (
                 <View style={{ gap: space(3), marginTop: space(2) }}>
                   <BedPicker propertyId={l.property_id} value={convert.bed?.id ?? ""} onChange={(b) => setConvert({ ...convert, bed: b, rent: b.monthly_rent ? String(b.monthly_rent) : convert.rent })} />
-                  <Field label="Monthly rent (₹)" value={convert.rent} onChangeText={(t) => setConvert({ ...convert, rent: digits(t) })} keyboardType="number-pad" />
-                  <Field label="Deposit (₹)" value={convert.deposit} onChangeText={(t) => setConvert({ ...convert, deposit: digits(t) })} keyboardType="number-pad" />
+                  <Field label="Monthly rent (₹)" value={convert.rent} onChangeText={(t) => setConvert({ ...convert, rent: wholeRupees(t) })} keyboardType="number-pad" />
+                  <Field label="Deposit (₹)" value={convert.deposit} onChangeText={(t) => setConvert({ ...convert, deposit: wholeRupees(t) })} keyboardType="number-pad" />
                   <Button title="Create resident" onPress={doConvert} loading={busy} disabled={!convert.bed || Number(convert.rent) <= 0} />
                 </View>
               ) : null}

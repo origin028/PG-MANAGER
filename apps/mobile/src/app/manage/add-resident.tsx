@@ -4,7 +4,7 @@ import { Switch, Text, View } from "react-native";
 import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { DatePickerField } from "@/components/date-picker-field";
-import { PropertyPicker, Header, NoPropertyState, digits, goBack } from "@/components/kit";
+import { PropertyPicker, Header, NoPropertyState, digits, goBack, wholeRupees } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -99,8 +99,8 @@ export default function AddResident() {
         {withBed ? (
           <>
             <BedPicker propertyId={current} value={bed?.id ?? ""} onChange={(b) => { setBed(b); if (b.monthly_rent) setF((p) => ({ ...p, monthly_rent: String(b.monthly_rent) })); }} />
-            <Field label="Monthly rent (₹)" value={f.monthly_rent} onChangeText={(t) => set("monthly_rent")(digits(t))} keyboardType="number-pad" />
-            <Field label="Deposit received (₹)" value={f.security_deposit} onChangeText={(t) => set("security_deposit")(digits(t))} keyboardType="number-pad" hint={refundHint(Number(f.security_deposit), company.data?.deposit_refund_percent)} />
+            <Field label="Monthly rent (₹)" value={f.monthly_rent} onChangeText={(t) => set("monthly_rent")(wholeRupees(t))} keyboardType="number-pad" />
+            <Field label="Deposit received (₹)" value={f.security_deposit} onChangeText={(t) => set("security_deposit")(wholeRupees(t))} keyboardType="number-pad" hint={refundHint(Number(f.security_deposit), company.data?.deposit_refund_percent)} />
           </>
         ) : null}
       </Card>

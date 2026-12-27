@@ -3,13 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { X } from "phosphor-react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
-import { Avatar, goBack } from "@/components/kit";
+import { DatePickerField } from "@/components/date-picker-field";
+import { Avatar, goBack, wholeRupees } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Body, Button, Card, Empty, ErrorBox, Field, H2, Row, Screen, Segmented } from "@/components/ui";
 import type { Pending } from "@/app/manage/approvals";
 import { KycDoc } from "@/components/kyc-doc";
 import { api } from "@/lib/api";
-import { fmtDate } from "@/lib/dates";
+import { fmtDate, localToday } from "@/lib/dates";
 import { depositRefund, loadProtectedImage } from "@/lib/owner";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
@@ -34,6 +35,7 @@ export default function Approve() {
   const company = useData<{ deposit_refund_percent?: number }>("/settings/company");
   const back = Number(deposit) > 0 ? depositRefund(Number(deposit), company.data?.deposit_refund_percent) : null;
   const [dueDay, setDueDay] = useState("5");
+  const [moveIn, setMoveIn] = useState(localToday());
   const [reason, setReason] = useState("");
   const [mode, setMode] = useState<"approve" | "reject">("approve");
   const [busy, setBusy] = useState(false);
@@ -56,17 +58,12 @@ export default function Approve() {
     if (!bed) return;
     setBusy(true); setError(null);
     try {
-      await api(`/residents/${id}/approve`, { method: "POST", json: { room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(rent), rent_due_day: Number(dueDay) } });
-      if (Number(deposit) > 0) {
-        try {
-          await api(`/residents/${id}/deposit`, { method: "POST", json: { amount: Number(deposit).toFixed(2), note: "Deposit received at joining" } });
-        } catch {
-          // They are approved already, so approving again would fail: finish the deposit on their own page.
-          toast("Approved, but the deposit wasn't saved. Record it here.", "error");
-          router.replace({ pathname: "/manage/resident/[id]", params: { id } });
-          return;
-        }
-      }
+      // The deposit goes with the approval, so it is held from day one (move-out refunds it).
+      await api(`/residents/${id}/approve`, { method: "POST", json: {
+        room_id: bed.room_id, bed_id: bed.id, monthly_rent: Number(rent), rent_due_day: Number(dueDay),
+        security_deposit: Number(deposit) > 0 ? Number(deposit) : undefined, check_in_date: moveIn || undefined,
+      } });
+      toast(Number(deposit) > 0 ? `Approved. Deposit of ${rupees(Number(deposit))} recorded.` : "Approved.");
       close();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -118,10 +115,13 @@ export default function Approve() {
           <H2>Assign a bed</H2>
           <BedPicker propertyId={p.property_id} value={bed?.id ?? ""} onChange={chooseBed} />
           <View style={{ height: space(4) }} />
-          <Field label="Monthly rent (₹)" value={rent} onChangeText={(t) => setRent(t.replace(/\D/g, ""))} keyboardType="number-pad" />
+          <Field label="Monthly rent (₹)" value={rent} onChangeText={(t) => setRent(wholeRupees(t))} keyboardType="number-pad" />
           <Field label="Rent due every month on (day)" value={dueDay} onChangeText={(t) => setDueDay(t.replace(/\D/g, "").slice(0, 2))} keyboardType="number-pad"
             hint={validDay ? `Rent is due on day ${dueDay} of every month.` : "Enter a day from 1 to 28."} />
-          <Field label="Deposit received (₹)" value={deposit} onChangeText={(t) => setDeposit(t.replace(/\D/g, ""))} keyboardType="number-pad" hint={back != null ? `They get ${rupees(back)} back when they leave (${company.data?.deposit_refund_percent}%).` : Number(deposit) > 0 ? undefined : "Leave empty if not collected yet."} />
+          <DatePickerField label="Moves in on" value={moveIn} onChange={setMoveIn} hint="Rent starts from this day. The first bill is due on the due day after it." />
+          <Field label="Deposit received (₹)" value={deposit} onChangeText={(t) => setDeposit(wholeRupees(t))} keyboardType="number-pad"
+            error={Number(rent) > 0 && Number(deposit) > Number(rent) * 6 ? `That is more than 6 months' rent (${rupees(Number(deposit))}). Check the amount.` : null}
+            hint={back != null ? `They get ${rupees(back)} back when they leave (${company.data?.deposit_refund_percent}%).` : Number(deposit) > 0 ? undefined : "Leave empty if not collected yet."} />
           {error ? <ErrorBox message={error} /> : null}
           <Button title="Approve and assign bed" onPress={approve} loading={busy} disabled={!bed || Number(rent) <= 0 || !validDay} style={{ marginTop: space(2) }} />
         </>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { IdentificationBadge, Plus } from "phosphor-react-native";
-import { Header, ListRow, PropertyPicker, SmallButton, confirmAction, digits, nice } from "@/components/kit";
+import { Header, ListRow, PropertyPicker, SmallButton, confirmAction, digits, nice, wholeRupees } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
 import { localToday } from "@/lib/dates";
@@ -90,7 +90,7 @@ export default function Staff() {
             />
           ) : null}
           <Field label="Mobile" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
-          <Field label="Monthly salary (₹)" value={f.salary} onChangeText={(t) => set("salary")(digits(t))} keyboardType="number-pad" />
+          <Field label="Monthly salary (₹)" value={f.salary} onChangeText={(t) => set("salary")(wholeRupees(t))} keyboardType="number-pad" />
           <Field label="Joining date" value={f.joining_date} onChangeText={set("joining_date")} placeholder="YYYY-MM-DD" />
           {props.length > 1 ? <><Text style={[type.label, { color: color.ink, marginBottom: space(1.5) }]}>Works at</Text><PropertyPicker props={props} value={f.property_id} onChange={set("property_id")} /></> : null}
           {error ? <ErrorBox message={error} /> : null}
