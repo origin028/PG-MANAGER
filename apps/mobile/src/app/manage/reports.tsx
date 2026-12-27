@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { Export, MagnifyingGlass, X } from "phosphor-react-native";
+import { CaretLeft, CaretRight, Export, MagnifyingGlass, X } from "phosphor-react-native";
 import { Header, NoPropertyState, PropertyPicker, nice } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -10,6 +10,44 @@ import { useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
 import { brandBlack, color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
 import { fetchAll, useData, usePaged } from "@/lib/use-data";
+
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const monthLabel = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+const shiftMonth = (m: string, by: number) => { const d = new Date(`${m}-01T00:00:00`); d.setMonth(d.getMonth() + by); return ym(d); };
+
+/** One month's payments, bills, deposits and expenses as a CSV the owner can send to their accountant. */
+function AccountantExport({ current, propertyName, many, onError }: { current: string; propertyName: string; many: boolean; onError: (m: string) => void }) {
+  const thisMonth = ym(new Date());
+  const [month, setMonth] = useState(thisMonth);
+  const [scope, setScope] = useState<"one" | "all">("one");
+  const [busy, setBusy] = useState(false);
+  const all = many && scope === "all";
+  const download = () => {
+    setBusy(true);
+    downloadProtected(`/reports/accounts/export?month=${month}${all ? "" : `&property_id=${current}`}`, `accounts_${month}.csv`, "text/csv")
+      .catch((e) => onError((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Card style={{ marginBottom: space(4) }}>
+      <Text style={[type.h2, { color: color.ink }]}>For your accountant</Text>
+      <Text style={[type.small, { color: color.ink3, marginTop: space(1), marginBottom: space(3) }]}>
+        Payments received, bills raised, deposits and expenses for one month, with totals. Opens in Excel.
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(3) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, padding: 2 }}>
+          <Pressable onPress={() => setMonth(shiftMonth(month, -1))} hitSlop={8} accessibilityLabel="Previous month" style={{ padding: space(2) }}><CaretLeft size={18} color={color.ink} /></Pressable>
+          <Text style={[type.label, { color: color.ink, minWidth: 130, textAlign: "center" }]}>{monthLabel(month)}</Text>
+          <Pressable onPress={() => month < thisMonth && setMonth(shiftMonth(month, 1))} hitSlop={8} accessibilityLabel="Next month" style={{ padding: space(2), opacity: month < thisMonth ? 1 : 0.3 }}><CaretRight size={18} color={color.ink} /></Pressable>
+        </View>
+        {many ? (
+          <Segmented value={scope} onChange={setScope} options={[{ value: "one", label: propertyName || "This PG" }, { value: "all", label: "All PGs" }]} />
+        ) : null}
+        <Button title="Download for accountant" icon={<Export size={16} color={color.ink} />} variant="secondary" loading={busy} onPress={download} />
+      </View>
+    </Card>
+  );
+}
 
 type OccSummary = { total_beds: number; occupied_beds: number; available_beds: number; occupancy_rate_percent: number };
 type FinanceSummary = { current: { collected: number; unpaid_now: number; residents: number; beds: number } };
@@ -433,6 +471,8 @@ export default function Reports() {
               ))}
             </View>
           </View>
+
+          <AccountantExport current={current} propertyName={propertyName} many={props.length > 1} onError={setError} />
 
           <View style={{ flexDirection: wide ? "row" : "column", justifyContent: "space-between", alignItems: wide ? "center" : "stretch", gap: space(3), marginBottom: space(3) }}>
             <Segmented

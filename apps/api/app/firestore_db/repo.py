@@ -1278,6 +1278,10 @@ def list_deposit_entries(resident: dict) -> list[dict]:
     return out
 
 
+def list_deposit_entries_for_property(property_id: str) -> list[dict]:
+    return [_with_id(d) for d in stream_all(db().collection("deposit_ledger").where("property_id", "==", property_id))]
+
+
 def set_resident_access(resident_id: str, enabled: bool, *, actor: Optional[dict] = None) -> dict:
     """Owner's on/off switch. Off also ends the resident's sessions: they can sign in again only to see
     why, finish KYC or find who to call. On gives a fresh KYC deadline if the old one has passed."""

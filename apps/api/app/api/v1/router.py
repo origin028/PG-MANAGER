@@ -29,6 +29,7 @@ if FIRESTORE:
     reports_router.add_api_route("/finance", extras.finance, methods=["GET"])
     reports_router.add_api_route("/payments/export", extras.export_payments, methods=["GET"])
     reports_router.add_api_route("/occupancy/export", extras.export_occupancy, methods=["GET"])
+    reports_router.add_api_route("/accounts/export", extras.export_accounts, methods=["GET"])
     extras.install_notifications(notifications_router)
     expenses_router = expenses.router
     users_router = notices_router = None
