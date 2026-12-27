@@ -4,6 +4,7 @@ registration, Leads, the website's "Book a visit" form and receipt PDFs. Data li
 app/firestore_db/ops.py."""
 import re
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -16,7 +17,7 @@ from app.core.exceptions import BadRequestError, NotFoundError, PermissionDenied
 from app.core.rate_limit import rate_limit
 from app.firestore_db import meals, ops, repo
 from app.firestore_db.auth_deps import FSUser, get_current_fs_user, homes_of, only_my_homes, own_property, owns_record, require_company_wide, require_fs_roles
-from app.firestore_db.fsutil import now_local, to_local
+from app.firestore_db.fsutil import now_local, this_month, to_local
 from app.firestore_db.notifications import send_resident_welcome_email
 from app.schemas.common import APIResponse
 
@@ -366,6 +367,98 @@ def export_payments(property_id: Optional[str] = Query(None), current_user: FSUs
                          to_local(p.get("paid_at")).replace("T", " "), f"RCPT-{p['id'][:8].upper()}" if ok else "",
                          p.get("bank_reference") or ""])
     return _csv(rows, "payments_report.csv")
+
+
+DEPOSIT_LABELS = {"DEPOSIT_OPENING": "Balance carried over", "DEPOSIT_RECEIVED": "Received", "DEPOSIT_INCREASED": "Increased",
+                  "DEPOSIT_REDUCED": "Reduced", "DEPOSIT_DEDUCTED": "Deducted", "DEPOSIT_REFUNDED": "Refunded",
+                  "DEPOSIT_FORFEITED": "Forfeited"}
+
+
+def _dmy(value: Optional[str]) -> str:
+    d = to_local(value)[:10]
+    return f"{d[8:10]}-{d[5:7]}-{d[:4]}" if len(d) == 10 else d
+
+
+def _inr(value) -> Decimal:
+    """Rupees with 2 decimals. A Decimal, not text, so csv_safe never puts an apostrophe before a minus sign."""
+    return Decimal(str(round(float(value or 0), 2))).quantize(Decimal("0.01"))
+
+
+def _section(title: str, head: list, body: list[list], total_at: list[int]) -> list[list]:
+    """A titled block with a Total row that adds up the columns at `total_at`."""
+    total = [""] * len(head)
+    total[0] = "Total"
+    for i in total_at:
+        total[i] = _inr(sum((r[i] for r in body), Decimal(0)))
+    return [[title], head, *body, total, []]
+
+
+def export_accounts(month: str = Query(..., pattern=MONTH_PATTERN), property_id: Optional[str] = Query(None),
+                    current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """For the accountant: one month's payments received, bills raised, deposit movements and expenses,
+    for one PG or every PG the user manages. Payments and deposits count by the day they happened,
+    bills by their billing month, expenses by their date."""
+    from app.firestore_db import expenses
+
+    props = [_own_property(property_id, current_user)] if property_id \
+        else only_my_homes(repo.list_properties(current_user.company_id), current_user, "id")
+    current = this_month()
+    paid_rows, bill_rows, dep_rows = [], [], []
+    for prop in props:
+        pg = prop.get("name", "")
+        people = {r["id"]: r for r in repo.residents_for_report(prop["id"])}
+        ops.carry_unpaid_rent(prop["id"], [r for r in people.values() if r.get("status") in ops.LIVE_STATUSES])
+        charges = ops.list_charges(property_id=prop["id"])
+        kind_of = {c["id"]: c["invoice_type"] for c in charges}
+        payments = repo.list_payments(prop["id"], status="SUCCESS")
+        for p in sorted(payments, key=lambda p: p.get("paid_at") or p.get("created_at") or ""):
+            if to_local(p.get("paid_at") or p.get("created_at"))[:7] == month:
+                paid_rows.append([_dmy(p.get("paid_at") or p.get("created_at")), pg, p.get("resident_name") or "",
+                                  p.get("room_number") or "", kind_of.get(p.get("charge_id"), "RENT"), p.get("billing_month") or "",
+                                  p.get("method") or "", p.get("bank_reference") or "", _inr(p["amount"])])
+        # Bills: stored bills of the month (a move-out balance only repeats bills already listed), plus rent
+        # that has no stored bill: this month's as it stands, an earlier month's as what was paid for it.
+        bills = [c for c in charges if c["billing_month"] == month and c["invoice_type"] != ops.MOVE_OUT_BALANCE]
+        stored_rent = {c["resident_id"] for c in bills if c["invoice_type"] == "RENT"}
+        rent_paid: dict[str, float] = {}
+        for p in payments:
+            if p.get("billing_month") == month and not p.get("charge_id"):
+                rent_paid[p["resident_id"]] = rent_paid.get(p["resident_id"], 0) + float(p["amount"])
+        for r in people.values():
+            if r["id"] in stored_rent:
+                continue
+            if month == current and (inv := ops.rent_invoice(r, payments, month)):
+                bills.append(inv)
+            elif month < current and rent_paid.get(r["id"]):
+                bills.append({"invoice_type": "RENT", "resident_name": r.get("full_name"), "room_number": r.get("room_number"),
+                              "amount": rent_paid[r["id"]], "paid_amount": rent_paid[r["id"]], "status": "PAID"})
+        for b in sorted(bills, key=lambda b: (str(b.get("room_number") or ""), b.get("resident_name") or "")):
+            paid = _inr(b.get("paid_amount"))
+            due = _inr(0) if b.get("status") == "PAID" else max(_inr(b["amount"]) - paid, _inr(0))
+            bill_rows.append([b["invoice_type"], month, pg, b.get("resident_name") or "", b.get("room_number") or "",
+                              _inr(b["amount"]), paid, due])
+        for e in repo.list_deposit_entries_for_property(prop["id"]):
+            if to_local(e.get("created_at"))[:7] != month:
+                continue
+            r = people.get(e.get("resident_id"), {})
+            dep_rows.append([_dmy(e["created_at"]), pg, r.get("full_name") or "", r.get("room_number") or "",
+                             DEPOSIT_LABELS.get(e.get("type"), e.get("type") or ""), e.get("note") or "",
+                             _inr(e["amount"]) * repo.DEPOSIT_SIGN.get(e.get("type"), 1), e.get("created_at") or ""])
+    dep_rows = [r[:-1] for r in sorted(dep_rows, key=lambda r: r[-1])]
+    names = {p["id"]: p.get("name", "") for p in props}
+    spent = expenses.list_for(list(names), date_from=f"{month}-01", date_to=f"{month}-31")
+    exp_rows = [[_dmy(e.get("date")), names.get(e.get("property_id"), ""), e.get("category") or "", e.get("title") or "",
+                 e.get("notes") or "", e.get("method") or "", _inr(e["amount"])] for e in reversed(spent)]
+    scope = props[0].get("name", "") if property_id else "All PGs"
+    rows = [[f"Accounts for {month[5:]}-{month[:4]}", scope], []]
+    rows += _section("Payments received", ["Date", "PG", "Resident", "Room", "Bill type", "Billing month", "Method",
+                                           "UTR / reference", "Amount (INR)"], paid_rows, [8])
+    rows += _section("Bills raised", ["Bill type", "Billing month", "PG", "Resident", "Room", "Amount (INR)", "Paid (INR)",
+                                      "Still due (INR)"], bill_rows, [5, 6, 7])
+    rows += _section("Deposits (money out is negative)", ["Date", "PG", "Resident", "Room", "Entry", "Note", "Amount (INR)"],
+                     dep_rows, [6])
+    rows += _section("Expenses", ["Date", "PG", "Category", "Item", "Note", "Method", "Amount (INR)"], exp_rows, [6])
+    return _csv(rows[:-1], f"accounts_{month}{'_' + (props[0].get('code') or 'pg') if property_id else '_all_pgs'}.csv")
 
 
 def export_occupancy(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
