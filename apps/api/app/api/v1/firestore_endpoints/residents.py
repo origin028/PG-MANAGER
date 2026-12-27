@@ -375,5 +375,5 @@ def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: 
         "bed_released": out["bed_released"], "bed_id": bed_id, "bed_number": out["bed_number"], "vacated_bed_id": bed_id,
         "security_deposit": out["deposit_held"], "damage_charges": payload.damage_charges, "unpaid_invoices_total": out["dues"],
         "outstanding_dues": out["dues"], "deposit_refund_amount": out["refund"],
-        "net_payable_by_resident": out["still_owed"],
+        "net_payable_by_resident": out["still_owed"], "advance_credit": out["advance_credit"],
     })

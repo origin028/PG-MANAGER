@@ -461,9 +461,10 @@ def _inr(amount: float) -> str:
     return f"₹{amount:,.2f}".removesuffix(".00")
 
 
-def plan_checkout_bills(txn, resident: dict) -> tuple[float, Callable[[float], list[tuple]]]:
-    """For a move-out: (unpaid bills in total, close(still_owed) -> writes). The deposit settles those bills,
-    so they are closed, and whatever it did not cover becomes one bill the owner can still collect."""
+def plan_checkout_bills(txn, resident: dict) -> tuple[float, Callable[[float], list[tuple]], float]:
+    """For a move-out: (unpaid bills in total, close(still_owed) -> writes, rent paid in advance). The deposit
+    settles those bills, so they are closed, and whatever it did not cover becomes one bill the owner can still
+    collect. Rent paid for months after this one is the resident's money: it is credited at move-out."""
     month, rid = this_month(), resident["id"]
     charges = [_charge_out(_with_id(s)) for s in
                db().collection("charges").where("resident_id", "==", rid).stream(transaction=txn)]
@@ -487,7 +488,9 @@ def plan_checkout_bills(txn, resident: dict) -> tuple[float, Callable[[float], l
             writes += [("set", ref, doc), *summaries.new_bill_ops({**doc, "id": ref.id})]
         return writes
 
-    return amount_due(open_charges + ([rent] if rent else [])), close
+    advance = round(sum(float(p["amount"]) for p in payments if p["status"] == "SUCCESS" and not p.get("charge_id")
+                        and (p.get("billing_month") or "") > month), 2)
+    return amount_due(open_charges + ([rent] if rent else [])), close, advance
 
 
 def _lock_resident_pending(txn, resident_id: str) -> tuple:

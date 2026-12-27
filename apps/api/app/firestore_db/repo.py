@@ -1439,8 +1439,13 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             raise BadRequestError("Resident has already been checked out.")
         if r.get("status") not in LIVE_STATUSES:
             raise BadRequestError("Only a current resident can be checked out.")
-        dues, close_bills = plan_checkout_bills(txn, r)
-        st = settlement_figures(held=_paise(r.get("security_deposit")), dues=_paise(dues), damage=_paise(damage))
+        dues, close_bills, advance = plan_checkout_bills(txn, r)
+        # Rent paid ahead for months they won't stay first pays what they owe; the rest goes back with the refund.
+        advance_used = min(_paise(advance), _paise(dues) + _paise(damage))
+        advance_back = _paise(advance) - advance_used
+        dues_left = max(_paise(dues) - advance_used, 0)
+        damage_left = _paise(damage) - (advance_used - (_paise(dues) - dues_left))
+        st = settlement_figures(held=_paise(r.get("security_deposit")), dues=dues_left, damage=damage_left)
         held, owed, refundable, covered = st["held"], st["owed"], st["refundable"], st["covered"]
         if owed > covered and not force:
             raise ConflictError(
@@ -1461,7 +1466,8 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             ("DEPOSIT_REFUNDED", refundable - covered, "Refund on move-out")) if p > 0]
         fields, deposit_ops = _plan_deposit(r, entries, actor)
         today = today_iso()
-        out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered) / 100, "still_owed": (owed - covered) / 100,
+        out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered + advance_back) / 100,
+               "still_owed": (owed - covered) / 100, "advance_credit": _paise(advance) / 100,
                "check_out_date": today, "bed_id": r.get("bed_id"), "bed_number": r.get("bed_number"),
                "bed_released": bool(r.get("bed_id"))}
         settlement = {
@@ -1470,6 +1476,7 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             "check_out_date": today, "deposit_held": held / 100, "refund_percent": settings.DEPOSIT_REFUND_PERCENT,
             "kept_by_policy": (held - refundable) / 100, "unpaid_dues": _paise(dues) / 100, "damage_charges": _paise(damage) / 100,
             "deducted_from_deposit": covered / 100, "refund": out["refund"], "balance_owed": out["still_owed"],
+            "advance_credit": _paise(advance) / 100, "advance_used_for_dues": advance_used / 100, "advance_refund": advance_back / 100,
             "forced": owed > covered, "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
             "created_at": now_iso(),
         }

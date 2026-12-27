@@ -158,3 +158,27 @@ def test_moving_to_a_bed_in_another_pg_says_so(http, a, b):
     # Another company's bed is never described.
     r = http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"bed_id": b.beds[0]["id"]})
     assert r.status_code == 400 and "another PG" not in r.text, r.text
+
+
+# ------------------------------------------------------------------ M14: rent paid ahead is credited at move-out
+def _advance(a, res, month, amount):
+    p = a.repo.create_payment(company_id=a.co["id"], property_id=a.pg["id"], resident_id=res["id"], resident_name="Asha",
+                              room_number="101", amount=amount, method="CASH", status="SUCCESS", billing_month=month)
+    a.repo.update_payment(p["id"], {"paid_at": p["created_at"]})
+    return p
+
+
+def test_rent_paid_in_advance_pays_the_dues_at_move_out(http, a):
+    res, _ = a.resident(rent=6500)
+    _advance(a, res, _shift(MONTH, 1), 6500)  # next month paid ahead; this month's ₹6,500 is unpaid
+    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={}).json()["data"]
+    assert (out["advance_credit"], out["net_payable_by_resident"], out["deposit_refund_amount"]) == (6500, 0, 0), out
+
+
+def test_rent_paid_in_advance_beyond_the_dues_is_refunded(http, a):
+    res, _ = a.resident(rent=6500)
+    assert _cash(http, a, res, 6500, f"{MONTH}-10").status_code == 201  # this month paid
+    _advance(a, res, _shift(MONTH, 1), 6500)
+    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500}).json()["data"]
+    assert (out["net_payable_by_resident"], out["deposit_refund_amount"]) == (0, 6000), out
+    assert a.repo.get_settlement(res["id"])["advance_refund"] == 6000
