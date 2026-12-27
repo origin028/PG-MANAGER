@@ -9,6 +9,8 @@ import { DEMO, demoApi, recordResponse } from "@/demo"; // DEMO-MODE
 
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/api\/v1\/?$/i, "").replace(/\/$/, "");
 /** Public address of this web app (used in join links / QR posters). On the web it is simply where we are. */
+/** Android app download (the latest EAS build). Set EXPO_PUBLIC_ANDROID_APK_URL, or update this link after each new build. */
+export const ANDROID_APK_URL = (process.env.EXPO_PUBLIC_ANDROID_APK_URL || "https://expo.dev/artifacts/eas/zKcZurb_g6YBX7dmCxu3PzgPdLYyl3DS7j0EfVwL9BI.apk").trim();
 export const APP_URL = (process.env.EXPO_PUBLIC_APP_URL ?? (typeof window !== "undefined" && window.location?.origin ? window.location.origin : "http://localhost:8081")).replace(/\/$/, "");
 
 export class ApiError extends Error {

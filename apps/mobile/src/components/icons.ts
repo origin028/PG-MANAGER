@@ -78,3 +78,5 @@ export const WhatsappLogo = icon(require("phosphor-react-native/src/icons/Whatsa
 export const WifiSlash = icon(require("phosphor-react-native/src/icons/WifiSlash"), "WifiSlash");
 export const Wrench = icon(require("phosphor-react-native/src/icons/Wrench"), "Wrench");
 export const X = icon(require("phosphor-react-native/src/icons/X"), "X");
+export const AndroidLogo = icon(require("phosphor-react-native/src/icons/AndroidLogo"), "AndroidLogo");
+export const Globe = icon(require("phosphor-react-native/src/icons/Globe"), "Globe");

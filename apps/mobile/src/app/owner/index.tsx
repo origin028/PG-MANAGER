@@ -1,12 +1,13 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { AppState, Pressable, ScrollView, Text, View } from "react-native";
-import { ArrowRight, Bell, CaretRight, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, Wallet } from "@/components/icons";
+import { AppState, Linking, Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { AndroidLogo, ArrowRight, Bell, CaretRight, Copy, Globe, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, Wallet } from "@/components/icons";
 import { Image } from "expo-image";
 import { Divider, NoPropertyState, PropertyPicker } from "@/components/kit";
 import { ActionGrid, CountPill, IconTile, ProgressBar, Springy } from "@/components/motion";
 import { Badge, Body, Card, ErrorBox, LoadingCards, Screen, statusTone, tap } from "@/components/ui";
-import { api } from "@/lib/api";
+import { ANDROID_APK_URL, APP_URL, api } from "@/lib/api";
+import { QRCode } from "@/components/qr-code";
 import { fx } from "@/lib/fx";
 import { fmtDate, greeting } from "@/lib/dates";
 import { useWide } from "@/lib/layout";
@@ -85,6 +86,46 @@ function HomeCard({ h, onPress, width, photo }: { h: HomeRow; onPress: () => voi
         </View>
       </View>
     </Springy>
+  );
+}
+
+/** A scannable link residents and staff can use to get the website or the Android app. */
+function AppQr({ title, body, url, label, icon: Icon, wide }: { title: string; body: string; url: string; label?: string; icon: typeof Globe; wide: boolean }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(url).catch(() => {});
+      setCopied(true); setTimeout(() => setCopied(false), 1800);
+    } else {
+      Share.share({ message: url }).catch(() => {});
+    }
+  }
+  return (
+    <Card style={{ flex: wide ? 1 : undefined, flexDirection: "row", alignItems: "center", gap: space(wide ? 5 : 4) }}>
+      <View style={{ padding: space(2.5), backgroundColor: "#ffffff", borderRadius: radius.md, borderWidth: 1, borderColor: color.line }}>
+        <QRCode value={url} size={wide ? 132 : 104} color="#000000" backgroundColor="#ffffff" ecl="M" />
+      </View>
+      <View style={{ flex: 1, gap: space(2) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+          <Icon size={20} color={color.accent} weight="fill" />
+          <Text style={[type.h2, { color: color.ink }]}>{title}</Text>
+        </View>
+        <Body muted style={{ fontSize: 13 }}>{body}</Body>
+        <Text style={[type.small, { color: color.ink3 }]} numberOfLines={1}>{label ?? url.replace(/^https:\/\//, "")}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(1) }}>
+          <Pressable {...fx("hover")} onPress={copy} accessibilityRole="button"
+            style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), borderWidth: 1, borderColor: color.line, borderRadius: radius.sm, paddingHorizontal: space(3), paddingVertical: space(2) }}>
+            <Copy size={15} color={color.ink} />
+            <Text style={[type.small, { color: color.ink, fontWeight: "600" }]}>{copied ? "Copied" : Platform.OS === "web" ? "Copy link" : "Share link"}</Text>
+          </Pressable>
+          <Pressable {...fx("hover")} onPress={() => Linking.openURL(url)} accessibilityRole="link"
+            style={{ flexDirection: "row", alignItems: "center", gap: space(1.5), borderWidth: 1, borderColor: color.line, borderRadius: radius.sm, paddingHorizontal: space(3), paddingVertical: space(2) }}>
+            <ArrowRight size={15} color={color.ink} />
+            <Text style={[type.small, { color: color.ink, fontWeight: "600" }]}>Open</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Card>
   );
 }
 
@@ -400,6 +441,11 @@ export default function Home() {
           {attention}
           {recentUpiSection}
           {pgs ? <><SectionHead title="Your PGs" action={{ label: "Manage", onPress: () => go("/manage/properties") }} />{pgs}</> : null}
+          <SectionHead title="Get the app" />
+          <View style={{ flexDirection: wide ? "row" : "column", gap: space(3) }}>
+            <AppQr title="Website" body="Opens in any phone or laptop browser." url={APP_URL} icon={Globe} wide={wide} />
+            <AppQr title="Android app" body="Downloads the app. Allow installs from the browser if asked." url={ANDROID_APK_URL} label="Latest Android build (APK)" icon={AndroidLogo} wide={wide} />
+          </View>
         </View>
       )}
     </Screen>
