@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Switch, Text, View } from "react-native";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { DatePickerField } from "@/components/date-picker-field";
-import { Divider, Header, confirmAction, digits, goBack, money, nice } from "@/components/kit";
+import { Divider, Header, UndoPanel, confirmAction, digits, goBack, money, nice } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Row, Screen, Segmented, statusTone } from "@/components/ui";
 import { KycDoc } from "@/components/kyc-doc";
@@ -11,6 +11,7 @@ import { newFormKey } from "@/lib/form-key";
 import { api } from "@/lib/api";
 import { fmtDate, fmtDateDMY, localToday } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";
+import { useSession } from "@/lib/session";
 import { color, rupees, space, type } from "@/lib/theme";
 import { useData } from "@/lib/use-data";
 
@@ -163,6 +164,7 @@ export default function ResidentDetail() {
   const { id, invite } = useLocalSearchParams<{ id: string; invite?: string }>();
   const r = useData<Detail>(`/residents/${id}`);
   const dep = useData<Deposit>(`/residents/${id}/deposit`);
+  const role = useSession().me?.role?.name;
   // Owners with more than one PG: point the shared PG selection at this resident's PG, so going
   // back to Residents/Rooms lists them instead of an unrelated PG showing "No residents yet".
   const { setCurrent } = useProperties();
@@ -436,6 +438,9 @@ export default function ResidentDetail() {
                   <Divider />
                   <Row label="Refund due to them" value={rupees(Number(st.refund || 0))} />
                   {Number(st.balance_owed) > 0 ? <Row label="They still owe" value={rupees(Number(st.balance_owed))} /> : null}
+                  <UndoPanel role={role} title="Moved out by mistake?" action="Undo move-out"
+                    body="Puts them back in their bed with their login, deposit and bills as they were. Not possible once the bed is given to someone else."
+                    onUndo={async (reason) => { await api(`/residents/${id}/checkout/undo`, { method: "POST", json: { reason } }); toast("Move-out undone."); r.reload(); dep.reload(); }} />
                 </Card>
               );
             })() : null}
@@ -716,6 +721,11 @@ export default function ResidentDetail() {
               );
             })()}
 
+            {d.kyc_status === "VERIFIED" && !left ? (
+              <UndoPanel role={role} title="Verified by mistake?" action="Undo KYC approval"
+                body="Their KYC goes back to waiting for your check, with a fresh deadline."
+                onUndo={async (reason) => { await api(`/residents/${id}/kyc/undo`, { method: "POST", json: { reason } }); toast("KYC approval undone."); r.reload(); }} />
+            ) : null}
             {d.kyc_status !== "VERIFIED" && !left ? (
               <View style={{ gap: space(2), marginTop: space(3) }}>
                 <Segmented value={panel === "reject" ? "reject" : "verify"} onChange={(v) => setPanel(v === "reject" ? "reject" : null)} options={[{ value: "verify", label: "Verify" }, { value: "reject", label: "Reject" }]} />

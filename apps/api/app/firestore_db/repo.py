@@ -1503,6 +1503,7 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             # Written now so the deposit balances, but no money has moved yet: the app shows it as "Refund due".
             ("DEPOSIT_REFUNDED", refundable - covered, "Refund due on move-out, to be paid by the PG")) if p > 0]
         fields, deposit_ops = _plan_deposit(r, entries, actor)
+        bill_writes = close_bills((owed - covered) / 100)
         today = today_iso()
         out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered + advance_back) / 100,
                "still_owed": (owed - covered) / 100, "advance_credit": _paise(advance) / 100,
@@ -1517,15 +1518,95 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             "advance_credit": _paise(advance) / 100, "advance_used_for_dues": advance_used / 100, "advance_refund": advance_back / 100,
             "forced": owed > covered, "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
             "created_at": now_iso(),
+            # Exactly what this move-out changed, so the owner can undo a mistaken one (undo_checkout).
+            "undo": {
+                "before": {k: r.get(k) for k in UNDO_RESIDENT_FIELDS},
+                "ledger_ids": [o[1].id for o in deposit_ops if o[0] == "set" and "balance_after" in o[2]],
+                "closed_bill_ids": [o[1].id for o in bill_writes if o[0] == "update" and set(o[2]) == {"closed_at_checkout"}],
+                "moveout_bill_id": f"chg_moveout_{resident_id}" if owed > covered else None,
+                "login_closed": bool(r.get("user_id") and any(o[0] == "update" and o[2].get("is_active") is False for o in ops)),
+            },
         }
         change = {**fields, "status": "CHECKED_OUT", "actual_check_out_date": today, "expected_check_out_date": today,
                   "bed_id": None, "room_id": None, "bed_number": None, "room_number": None, "portal_enabled": False,
                   "balance_owed_at_checkout": out["still_owed"], "updated_at": now_iso()}
-        _apply(txn, ops + deposit_ops + close_bills(out["still_owed"]) + [
+        _apply(txn, ops + deposit_ops + bill_writes + [
             ("set", db().collection("settlements").document(_doc_key(resident_id)), settlement),
             ("update", ref, change), *summaries.resident_ops(r, {**r, **change})])
         write_audit("RESIDENT_CHECKOUT", company_id=r["company_id"], resource_id=resident_id, actor=actor, details=out, txn=txn)
         return out
+
+    return run_txn(run)
+
+
+UNDO_RESIDENT_FIELDS = ("status", "bed_id", "room_id", "bed_number", "room_number", "expected_check_out_date",
+                        "actual_check_out_date", "portal_enabled", "portal_reason", "security_deposit",
+                        "deposit_ledger_started", "balance_owed_at_checkout")
+UNDO_CHECKOUT_DAYS = 14
+
+
+def undo_checkout(resident_id: str, *, reason: str, actor: Optional[dict] = None) -> dict:
+    """Owner takes back a move-out done by mistake: the resident, their bed, login, deposit and bills are put
+    back as they were. Refused when that can't be done cleanly: the bed or their phone/email went to someone
+    else, money was collected on the move-out balance, or it was more than UNDO_CHECKOUT_DAYS ago."""
+    from google.cloud.firestore import DELETE_FIELD
+
+    st_ref = db().collection("settlements").document(_doc_key(resident_id))
+
+    def run(txn):
+        ref, r = _resident_in_txn(txn, resident_id)
+        st = st_ref.get(transaction=txn).to_dict() or {}
+        undo = st.get("undo")
+        if r.get("status") != "CHECKED_OUT" or not undo:
+            raise BadRequestError("Only a move-out recorded in this app version can be undone.")
+        oldest = (datetime.fromisoformat(today_iso()) - timedelta(days=UNDO_CHECKOUT_DAYS)).date().isoformat()
+        if (st.get("check_out_date") or "") < oldest:
+            raise BadRequestError(f"This move-out was more than {UNDO_CHECKOUT_DAYS} days ago. Add the resident again instead.")
+        before = undo["before"]
+        ops: list[tuple] = []
+        place: dict = {}
+        if before.get("bed_id"):
+            try:
+                place, ops = _plan_bed(txn, {**r, "status": "CHECKED_OUT"}, before["bed_id"])
+            except BadRequestError:
+                raise BadRequestError("Their bed has been given to someone else. Free it first, then undo the move-out.") from None
+        user_ref = db().collection("users").document(r["user_id"]) if r.get("user_id") else None
+        user = (user_ref.get(transaction=txn).to_dict() or {}) if user_ref else {}
+        if undo.get("login_closed") and user:
+            try:
+                ops += _plan_claims(txn, {"user_id": r["user_id"]}, [user.get("email"), user.get("phone"), user.get("username")])
+            except ConflictError:
+                raise ConflictError("Their phone number or email is now used by another account, so the move-out can't be undone.") from None
+            ops.append(("update", user_ref, {"is_active": True}))
+        if undo.get("moveout_bill_id"):
+            bill_ref = db().collection("charges").document(undo["moveout_bill_id"])
+            bill = bill_ref.get(transaction=txn).to_dict()
+            if bill and float(bill.get("paid_amount") or 0) > 0:
+                raise BadRequestError("Money was already collected on the move-out balance, so the move-out can't be undone.")
+            if bill:
+                ops += [("delete", bill_ref), *summaries.bill_ops({**bill, "id": bill_ref.id, "closed_at_checkout": True})]
+        for cid in undo.get("closed_bill_ids") or []:
+            c_ref = db().collection("charges").document(cid)
+            c = c_ref.get(transaction=txn).to_dict()
+            if c:
+                ops += [("update", c_ref, {"closed_at_checkout": DELETE_FIELD}),
+                        *summaries.bill_ops({**c, "id": cid, "closed_at_checkout": None})]
+        for lid in undo.get("ledger_ids") or []:
+            l_ref = db().collection("deposit_ledger").document(lid)
+            e = l_ref.get(transaction=txn).to_dict()
+            if e:
+                ops += [("delete", l_ref), *summaries.deposit_ops(e, sign=-1)]
+        change = {k: (before.get(k) if before.get(k) is not None else DELETE_FIELD) for k in UNDO_RESIDENT_FIELDS}
+        change.update(place)
+        change["updated_at"] = now_iso()
+        after = {**r, **{k: v for k, v in change.items() if v is not DELETE_FIELD}}
+        for k, v in change.items():
+            if v is DELETE_FIELD:
+                after.pop(k, None)
+        _apply(txn, ops + [("delete", st_ref), ("update", ref, change), *summaries.resident_ops(r, after)])
+        write_audit("RESIDENT_CHECKOUT_UNDONE", company_id=r["company_id"], resource_id=resident_id, actor=actor,
+                    details={"reason": reason}, txn=txn)
+        return after
 
     return run_txn(run)
 

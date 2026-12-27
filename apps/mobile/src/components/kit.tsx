@@ -9,7 +9,7 @@ import { Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ArrowLeft, Buildings, CaretDown, CaretRight, Check, X } from "phosphor-react-native";
 import { Sheet } from "@/components/motion";
-import { Body, Button, Empty, ErrorBox, tap } from "@/components/ui";
+import { Body, Button, Card, Empty, ErrorBox, Field, tap } from "@/components/ui";
 import { fx } from "@/lib/fx";
 import { useWide } from "@/lib/layout";
 import { propertiesError, reloadProperties } from "@/lib/owner";
@@ -187,6 +187,37 @@ export function Avatar({ name, photoUrl, size = 42 }: { name: string; photoUrl?:
 }
 
 /** Native confirm on iOS/Android, window.confirm on web. */
+/** Owner-only "undo a mistake": a reason is required and goes in the activity log. Shown only to the owner
+ * login (SUPER_ADMIN); the server refuses everyone else anyway. `onUndo` throws to show its message. */
+export function UndoPanel({ role, title, body, action, onUndo, startOpen = false, onClose }: {
+  role?: string; title: string; body: string; action: string; onUndo: (reason: string) => Promise<unknown>;
+  startOpen?: boolean; onClose?: () => void;
+}) {
+  const [open, setOpenState] = useState(startOpen);
+  const setOpen = (v: boolean) => { setOpenState(v); if (!v) onClose?.(); };
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (role !== "SUPER_ADMIN") return null;
+  if (!open) return <Button title={`${action}...`} variant="ghost" onPress={() => setOpen(true)} style={{ marginTop: space(2) }} />;
+  const go = async () => {
+    setBusy(true); setError(null);
+    try { await onUndo(reason.trim()); setReason(""); setOpen(false); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Card tone="cream" style={{ gap: space(2), marginTop: space(3) }}>
+      <Text style={[type.label, { color: color.ink }]}>{title}</Text>
+      <Body muted>{body}</Body>
+      <Field label="Why? (saved in the activity log)" value={reason} onChangeText={setReason} placeholder="Recorded for the wrong resident" />
+      {error ? <ErrorBox message={error} /> : null}
+      <View style={{ flexDirection: "row", gap: space(2), flexWrap: "wrap" }}>
+        <Button title={action} variant="danger" onPress={go} loading={busy} disabled={reason.trim().length < 5} />
+        <Button title="Keep it" variant="ghost" onPress={() => { setOpen(false); setError(null); }} disabled={busy} />
+      </View>
+    </Card>
+  );
+}
+
 export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive = true) {
   if (Platform.OS === "web") {
     if (globalThis.confirm?.(`${title}\n\n${message}`)) onConfirm();

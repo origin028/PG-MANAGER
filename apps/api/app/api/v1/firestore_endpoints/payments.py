@@ -518,6 +518,20 @@ def reject_cash_payment(payment_id: str, payload: CashActionRequest = CashAction
     return APIResponse(success=True, message="Cash payment rejected.", data=_out(p))
 
 
+class UndoRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=300)
+
+
+@router.post("/{payment_id}/undo", status_code=status.HTTP_200_OK)
+def undo_payment(payment_id: str, payload: UndoRequest, current_user: FSUser = Depends(require_fs_roles("SUPER_ADMIN"))):
+    """Owner only: a payment confirmed by mistake goes back to owed. Kept in the records as REVERSED."""
+    _own_payment(payment_id, current_user)
+    reason = " ".join(payload.reason.split())
+    p = ops.undo_payment(payment_id, reason=reason, actor={"id": current_user.id, "name": current_user.full_name})
+    _audit("PAYMENT_UNDONE", p, current_user, reason=reason)
+    return APIResponse(success=True, message="Payment undone. The bill is owed again.", data=_out(p))
+
+
 class CollectRequest(BaseModel):
     resident_id: str
     invoice_id: str

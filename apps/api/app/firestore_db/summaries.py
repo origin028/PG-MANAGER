@@ -144,15 +144,16 @@ def new_bill_ops(charge: dict) -> list[tuple]:
     return bill_ops(charge) + ([_op(month_ref(pid, month), {**counted, "property_id": pid, "month": month})] if counted else [])
 
 
-def payment_ops(p: dict, *, charge_type: Optional[str] = None) -> list[tuple]:
-    """A payment was confirmed (status SUCCESS). `p` needs id, property_id, amount, method, paid_at,
-    billing_month, resident_id and charge_id if it paid a stored bill of type `charge_type`."""
-    pid, a = p["property_id"], paise(p["amount"])
+def payment_ops(p: dict, *, charge_type: Optional[str] = None, sign: int = 1) -> list[tuple]:
+    """A payment was confirmed (status SUCCESS), or with sign=-1 a confirmed one was undone. `p` needs id,
+    property_id, amount, method, paid_at, billing_month, resident_id and charge_id if it paid a stored bill
+    of type `charge_type`."""
+    pid, a = p["property_id"], sign * paise(p["amount"])
     mode = p.get("method") or "OTHER"
     paid_in = to_local(p.get("paid_at") or p.get("created_at"))[:7]
-    ops = [_op(month_ref(pid, paid_in), {"collected": Increment(a), f"mode_{mode}": Increment(a), "payment_count": Increment(1),
+    ops = [_op(month_ref(pid, paid_in), {"collected": Increment(a), f"mode_{mode}": Increment(a), "payment_count": Increment(sign),
                                          "property_id": pid, "month": paid_in}),
-           _bump(pid, life_collected=Increment(a), life_count=Increment(1), **{f"life_mode_{mode}": Increment(a)})]
+           _bump(pid, life_collected=Increment(a), life_count=Increment(sign), **{f"life_mode_{mode}": Increment(a)})]
     month = p.get("billing_month")
     if month:
         pays_for = {} if charge_type == MOVE_OUT_BALANCE else {"billed_paid": Increment(a)}
@@ -180,13 +181,13 @@ def log_write(p: dict) -> tuple:
     return ("set", db().collection(LOG).document(log_id(p)), {**doc, "payment_id": p["id"]})
 
 
-def deposit_ops(entry_doc: dict) -> list[tuple]:
+def deposit_ops(entry_doc: dict, sign: int = 1) -> list[tuple]:
     kind = {"DEPOSIT_RECEIVED": "dep_in", "DEPOSIT_REFUNDED": "dep_out"}.get(entry_doc.get("type"))
     pid = entry_doc.get("property_id")
     if not kind or not pid:
         return []
     month = to_local(entry_doc["created_at"])[:7]
-    return [_op(month_ref(pid, month), {kind: Increment(paise(entry_doc["amount"])), "property_id": pid, "month": month}),
+    return [_op(month_ref(pid, month), {kind: Increment(sign * paise(entry_doc["amount"])), "property_id": pid, "month": month}),
             _bump(pid)]
 
 

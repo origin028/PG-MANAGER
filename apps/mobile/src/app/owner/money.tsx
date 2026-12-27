@@ -1,12 +1,13 @@
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo, X } from "phosphor-react-native";
+import { ArrowCounterClockwise, CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo, X } from "phosphor-react-native";
 import { DatePickerField } from "@/components/date-picker-field";
-import { Header, NoPropertyState, PropertyPicker, SmallButton, money, nice } from "@/components/kit";
+import { Header, NoPropertyState, PropertyPicker, SmallButton, UndoPanel, money, nice } from "@/components/kit";
 import { Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useSession } from "@/lib/session";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, fmtDateDMY, localToday, monthName, indiaDay } from "@/lib/dates";
 import { newFormKey } from "@/lib/form-key";
@@ -446,6 +447,8 @@ function CollectedTab({
   toDate: string;
 }) {
   const h = usePaged<Hist>(`/payments/history?property_id=${propertyId}&paged=true&page_size=50`);
+  const role = useSession().me?.role?.name;
+  const [undoing, setUndoing] = useState<Hist | null>(null);
   const living = useData<Res[]>(`/residents?status=ACTIVE&property_id=${propertyId}`, fetchAll);
   const leaving = useData<Res[]>(`/residents?status=NOTICE_PERIOD&property_id=${propertyId}`, fetchAll);
   const out = useData<Res[]>(`/residents?status=CHECKED_OUT&property_id=${propertyId}`, fetchAll);
@@ -486,6 +489,12 @@ function CollectedTab({
       <Segmented value={modeFilter} onChange={setModeFilter} options={[{ value: "ALL", label: "All" }, { value: "UPI", label: "UPI" }, { value: "CASH", label: "Cash" }]} />
       <View style={{ height: space(3) }} />
       {error ? <ErrorBox message={error} /> : null}
+      {undoing ? (
+        <UndoPanel key={undoing.id} role={role} startOpen onClose={() => setUndoing(null)} action="Undo this payment"
+          title={`Undo ${rupees(undoing.amount)} from ${undoing.resident_name ?? "this resident"}?`}
+          body="Use this only for a payment recorded by mistake. The bill becomes owed again and the reference can be used again. It stays in the activity log."
+          onUndo={async (reason) => { await api(`/payments/${undoing.id}/undo`, { method: "POST", json: { reason } }); toast("Payment undone. The bill is owed again."); h.reload(); }} />
+      ) : null}
       {h.loading ? <LoadingCards /> : h.error && !h.isEmptyError ? <ErrorBox message={h.error} onRetry={h.reload} /> : rows.length ? (
         <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
           <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
@@ -517,7 +526,12 @@ function CollectedTab({
                     <View style={{ width: COL.mode, alignItems: "center" }}>
                       <View><Badge label={nice(p.payment_mode) || "-"} tone={statusTone(p.status)} /></View>
                     </View>
-                    <View style={{ width: 72, alignItems: "flex-end" }}>
+                    <View style={{ width: 72, alignItems: "center", justifyContent: "flex-end", flexDirection: "row", gap: space(3) }}>
+                      {role === "SUPER_ADMIN" ? (
+                        <Pressable onPress={() => setUndoing(p)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Undo payment from ${p.resident_name ?? "resident"}`}>
+                          <ArrowCounterClockwise size={18} color={color.ink3} />
+                        </Pressable>
+                      ) : null}
                       {p.receipt_id ? (
                         <Pressable onPress={() => receipt(p)} hitSlop={10} accessibilityLabel="Download receipt PDF">
                           <FilePdf size={20} color={color.ink} />

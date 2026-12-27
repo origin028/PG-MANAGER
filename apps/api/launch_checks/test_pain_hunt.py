@@ -317,3 +317,75 @@ def test_sign_out_everywhere_keeps_only_this_device(http, a):
     assert http.get(V + "/auth/me", headers=phone_a).status_code == 401  # the old token is gone too
     fresh = {"Authorization": f"Bearer {r.json()['data']['access_token']}"}
     assert http.get(V + "/auth/me", headers=fresh).status_code == 200
+
+
+# ------------------------------------------------------------------ D4: owner can undo a mistake
+def test_undoing_a_confirmed_payment_makes_the_bill_owed_and_keeps_totals_exact(http, a):
+    from app.firestore_db.summaries import rebuild_summaries
+
+    rebuild_summaries(a.co["id"], apply=True)
+    res, me = a.resident()
+    r = http.post(V + "/payments/collect", headers=a.owner, json={
+        "resident_id": res["id"], "invoice_id": f"{res['id']}:{MONTH}", "property_id": a.pg["id"], "collect_amount": 8000,
+        "payment_mode": "UPI", "transaction_reference": "412345678901"})
+    assert r.status_code == 201, r.text
+    pay_id = r.json()["data"]["payment_id"]
+    url = f"{V}/payments/{pay_id}/undo"
+    assert http.post(url, headers=a.owner, json={"reason": "no"}).status_code == 422  # a reason is needed
+    assert http.post(url, headers=me, json={"reason": "I want my money back"}).status_code == 403
+    r = http.post(url, headers=a.owner, json={"reason": "Typed for the wrong resident"})
+    assert r.status_code == 200, r.text
+    assert a.repo.get_payment(pay_id)["status"] == "REVERSED"
+    assert http.post(url, headers=a.owner, json={"reason": "Typed for the wrong resident"}).status_code == 400
+    assert rebuild_summaries(a.co["id"])["mismatched_fields"] == 0, "the fast totals must equal a full recount"
+    # The UTR is free again, and the bill can be paid for real.
+    r = http.post(V + "/payments/collect", headers=a.owner, json={
+        "resident_id": res["id"], "invoice_id": f"{res['id']}:{MONTH}", "property_id": a.pg["id"], "collect_amount": 8000,
+        "payment_mode": "UPI", "transaction_reference": "412345678901"})
+    assert r.status_code == 201, r.text
+    assert rebuild_summaries(a.co["id"])["mismatched_fields"] == 0
+
+
+def test_undoing_a_kyc_approval(http, a):
+    res, _ = a.resident()
+    assert http.post(f"{V}/residents/{res['id']}/kyc/verify", headers=a.owner, json={}).status_code == 200
+    r = http.post(f"{V}/residents/{res['id']}/kyc/undo", headers=a.owner, json={"reason": "Approved the wrong person"})
+    assert r.status_code == 200, r.text
+    doc = a.repo.get_resident(res["id"])
+    assert doc["kyc_status"] == "SUBMITTED" and doc["portal_enabled"] is True
+    assert http.post(f"{V}/residents/{res['id']}/kyc/undo", headers=a.owner, json={"reason": "Approved the wrong person"}).status_code == 400
+
+
+def test_undoing_a_move_out_puts_everything_back(http, a, fs):
+    from app.firestore_db.summaries import rebuild_summaries
+
+    res, _ = a.resident(rent=8000, email="back@test.in")
+    assert http.post(f"{V}/residents/{res['id']}/deposit", headers=a.owner, json={"amount": 10000}).status_code in (200, 201)
+    rebuild_summaries(a.co["id"], apply=True)
+    bed_id = a.repo.get_resident(res["id"])["bed_id"]
+    r = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner,
+                  json={"damage_charges": 9000, "damage_reason": "Broken window", "force_checkout": True})
+    assert r.status_code == 200, r.text
+    assert f"chg_moveout_{res['id']}" in fs.data.get("charges", {}), "the test needs a move-out balance to undo"
+    assert a.repo.get_resident(res["id"])["status"] == "CHECKED_OUT"
+    url = f"{V}/residents/{res['id']}/checkout/undo"
+    assert http.post(url, headers=a.owner, json={"reason": "no"}).status_code == 422
+    r = http.post(url, headers=a.owner, json={"reason": "Moved out the wrong Asha"})
+    assert r.status_code == 200, r.text
+    back = a.repo.get_resident(res["id"])
+    assert back["status"] == "ACTIVE" and back["bed_id"] == bed_id and float(back["security_deposit"]) == 10000
+    assert a.repo.get_settlement(res["id"]) is None
+    assert f"chg_moveout_{res['id']}" not in fs.data.get("charges", {})
+    a.login("back@test.in", "Private-Pass-7")  # they can sign in again
+    assert rebuild_summaries(a.co["id"])["mismatched_fields"] == 0, "the fast totals must equal a full recount"
+    assert http.post(url, headers=a.owner, json={"reason": "Moved out the wrong Asha"}).status_code == 400
+
+
+def test_a_move_out_cannot_be_undone_once_the_bed_is_taken(http, a):
+    res, _ = a.resident(phone="9876500011", email="gone@test.in")
+    bed_id = a.repo.get_resident(res["id"])["bed_id"]
+    assert http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"force_checkout": True}).status_code == 200
+    other, _ = a.resident(phone="9876500012", email="new@test.in", bed=[b["id"] for b in a.beds].index(bed_id))
+    r = http.post(f"{V}/residents/{res['id']}/checkout/undo", headers=a.owner, json={"reason": "Clicked by mistake"})
+    assert r.status_code == 400 and "given to someone else" in r.text, r.text
+    assert a.repo.get_resident(res["id"])["status"] == "CHECKED_OUT"

@@ -374,6 +374,32 @@ def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_use
     return APIResponse(success=True, message="KYC rejected.", data=_detail(doc))
 
 
+class UndoRequest(BaseModel):
+    reason: str = Field(min_length=5, max_length=300)
+
+
+@router.post("/{resident_id}/kyc/undo", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
+def undo_resident_kyc(resident_id: str, payload: UndoRequest, current_user: FSUser = Depends(require_fs_roles("SUPER_ADMIN"))):
+    """Owner only: a KYC verified by mistake goes back to waiting for a check, with a fresh deadline."""
+    before = _own_resident(resident_id, current_user)
+    if before.get("kyc_status") != "VERIFIED":
+        raise BadRequestError("Only a verified KYC can be undone.")
+    reason = " ".join(payload.reason.split())
+    doc = repo.update_resident(resident_id, {"kyc_status": "SUBMITTED", "verified_at": DELETE_FIELD, "kyc_notes": reason,
+                                             "kyc_due_at": repo.kyc_deadline(before["company_id"])})
+    repo.write_audit("KYC_UNDONE", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user),
+                     details={"reason": reason})
+    return APIResponse(success=True, message="KYC approval undone.", data=_detail(doc))
+
+
+@router.post("/{resident_id}/checkout/undo", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
+def undo_resident_checkout(resident_id: str, payload: UndoRequest, current_user: FSUser = Depends(require_fs_roles("SUPER_ADMIN"))):
+    """Owner only: puts back a resident who was moved out by mistake (bed, login, deposit and bills)."""
+    _own_resident(resident_id, current_user)
+    repo.undo_checkout(resident_id, reason=" ".join(payload.reason.split()), actor=_actor(current_user))
+    return APIResponse(success=True, message="Move-out undone. The resident is back in their bed.", data=_detail(repo.get_resident(resident_id)))
+
+
 class CheckoutRequest(BaseModel):
     damage_charges: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
     damage_reason: Optional[str] = Field(default=None, max_length=300)

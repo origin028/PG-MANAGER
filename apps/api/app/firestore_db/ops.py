@@ -382,6 +382,42 @@ def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str]
     return run_transaction(body)
 
 
+def undo_payment(payment_id: str, *, reason: str, actor: dict) -> dict:
+    """Owner takes back a confirmed payment recorded by mistake: the bill is owed again, the UTR is free to
+    use again and the totals drop. The payment stays, marked REVERSED with who did it and why."""
+    ref = db().collection("payments").document(payment_id)
+
+    def body(txn):
+        p = _with_id(ref.get(transaction=txn))
+        if p.get("status") != "SUCCESS":
+            raise BadRequestError("Only a confirmed payment can be undone.")
+        who = db().collection("residents").document(p["resident_id"]).get(transaction=txn).to_dict() or {}
+        if who.get("status") not in LIVE_STATUSES:
+            raise BadRequestError("This resident has moved out, so this payment is part of their move-out settlement. "
+                                  "Undo the move-out first.")
+        paid, charge, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
+        if charge and charge.get("closed_at_checkout"):
+            raise BadRequestError("This bill was settled at move-out and can't be changed.")
+        utr = normalize_bank_reference(p.get("bank_reference")) if (p.get("method") or "").upper() != "CASH" else None
+        claim = db().collection("bank_references").document(_doc_key(f"{p['company_id']}:{utr}")) if utr else None
+        held = claim.get(transaction=txn).to_dict() if claim else None
+        left = round(max(0.0, paid - float(p["amount"])), 2)
+        patch = {"status": "REVERSED", "reversed_at": now_iso(), "reversed_reason": reason,
+                 "reversed_by": actor.get("id"), "reversed_by_name": actor.get("name")}
+        record(left)
+        if held and held.get("payment_id") == payment_id:
+            txn.delete(claim)
+        txn.update(ref, patch)
+        ops = summaries.payment_ops(p, charge_type=(charge or {}).get("invoice_type"), sign=-1)
+        if charge:
+            ops += summaries.bill_ops({**charge, "paid_amount": left})
+        summaries.write(txn, ops)
+        txn.delete(db().collection(summaries.LOG).document(summaries.log_id(p)))
+        return {**p, **patch}
+
+    return run_transaction(body)
+
+
 def reject_payment(payment_id: str, notes: Optional[str]) -> dict:
     ref = db().collection("payments").document(payment_id)
 
