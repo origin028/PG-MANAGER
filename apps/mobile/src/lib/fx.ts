@@ -29,7 +29,13 @@ input:focus,textarea:focus,input:focus-visible,textarea:focus-visible{outline:no
   [data-fx~="hover"]:hover{border-color:rgba(var(--ink),.28)!important}
   [data-fx~="press"]:hover{opacity:.86}
   [data-fx~="row"]:hover{background-color:rgba(var(--ink),.035)}
+  [data-fx~="lift"]:hover{transform:translateY(-2px);box-shadow:0 10px 28px -12px rgba(var(--ink),.28)}
+  [data-fx~="nav"]:hover{background-color:rgba(var(--ink),.045)}
+  [data-fx~="nav"]:hover [data-fx~="navtile"]{transform:scale(1.06)}
 }
+[data-fx~="lift"]{transition:transform .18s ease,box-shadow .18s ease,border-color .15s,background-color .15s}
+[data-fx~="nav"]{transition:background-color .15s}
+[data-fx~="navtile"]{transition:transform .18s ease,background-color .15s}
 
 /* skeleton shimmer */
 [data-fx~="shimmer"]{overflow:hidden}

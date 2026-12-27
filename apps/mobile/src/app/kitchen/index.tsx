@@ -58,10 +58,25 @@ export default function KitchenScan() {
   if (!permission) return <View style={{ flex: 1, backgroundColor: color.ink }} />;
   if (!permission.granted) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: color.bg, alignItems: "center", justifyContent: "center", padding: space(8), gap: space(4) }}>
-        <ScanIcon size={52} color={color.ink} weight="light" />
-        <Text style={[type.h2, { color: color.ink, textAlign: "center" }]}>Allow the camera to scan meal passes</Text>
-        <Button title="Allow camera" onPress={requestPermission} style={{ alignSelf: "center" }} />
+      <SafeAreaView style={{ flex: 1, backgroundColor: color.bg, alignItems: "center", justifyContent: "center", padding: space(6) }}>
+        <View style={{ width: "100%", maxWidth: 460, backgroundColor: color.card, borderRadius: radius.lg + 4, borderWidth: 1, borderColor: color.line, padding: space(7), alignItems: "center", gap: space(4) }}>
+          <View style={{ width: 84, height: 84, borderRadius: 24, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+            <ScanIcon size={44} color={color.accent} weight="regular" />
+          </View>
+          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>Scan meal passes</Text>
+          <Body muted style={{ textAlign: "center" }}>Turn on the camera once. Then hold each resident's meal pass in front of it.</Body>
+          <View style={{ alignSelf: "stretch", gap: space(3), marginVertical: space(2) }}>
+            {["Green screen: serve the meal.", "Red screen: don't serve. It shows why.", "Each pass works once per meal."].map((line, i) => (
+              <View key={line} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+                <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
+                  <Text style={[type.small, { color: color.ink, fontWeight: "700" }]}>{i + 1}</Text>
+                </View>
+                <Text style={[type.body, { color: color.ink2, flex: 1 }]}>{line}</Text>
+              </View>
+            ))}
+          </View>
+          <Button title="Turn on camera" onPress={requestPermission} style={{ alignSelf: "stretch" }} />
+        </View>
       </SafeAreaView>
     );
   }

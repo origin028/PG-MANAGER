@@ -12,7 +12,7 @@ import { useSession, type Role } from "@/lib/session";
 import { color, radius, space, type } from "@/lib/theme";
 import { fx } from "@/lib/fx";
 
-type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean; feature?: "attendance" };
+type Item = { href: string; label: string; icon: typeof House; match?: string[]; disabled?: boolean; feature?: "attendance"; hint?: string };
 const OWNER: { group?: string; items: Item[] }[] = [
   { items: [
     { href: "/owner", label: "Home", icon: House },
@@ -39,18 +39,18 @@ const OWNER: { group?: string; items: Item[] }[] = [
 ];
 const RESIDENT: { group?: string; items: Item[] }[] = [
   { items: [
-    { href: "/resident", label: "Home", icon: House },
-    { href: "/resident/pay", label: "Rent", icon: Wallet },
-    { href: "/resident/food", label: "Food", icon: ForkKnife, match: ["/meal-pass"] },
-    { href: "/resident/help", label: "Help", icon: ChatCircleDots, match: ["/new-complaint"] },
-    { href: "/resident/me", label: "Me", icon: User },
+    { href: "/resident", label: "Home", icon: House, hint: "Your stay at a glance", match: ["/notifications"] },
+    { href: "/resident/pay", label: "Rent", icon: Wallet, hint: "Pay and get invoices" },
+    { href: "/resident/food", label: "Food", icon: ForkKnife, match: ["/meal-pass"], hint: "Menu and meal pass" },
+    { href: "/resident/help", label: "Help", icon: ChatCircleDots, match: ["/new-complaint"], hint: "Report an issue" },
+    { href: "/resident/me", label: "Me", icon: User, match: ["/call-management", "/complete-kyc"], hint: "Profile and security" },
   ] },
 ];
 const KITCHEN: { group?: string; items: Item[] }[] = [
   { items: [
-    { href: "/kitchen", label: "Scan", icon: QrCode },
-    { href: "/kitchen/today", label: "Today", icon: ChartLineUp },
-    { href: "/kitchen/menu", label: "Menu", icon: ForkKnife },
+    { href: "/kitchen", label: "Scan", icon: QrCode, hint: "Check meal passes" },
+    { href: "/kitchen/today", label: "Today", icon: ChartLineUp, hint: "Meals served so far" },
+    { href: "/kitchen/menu", label: "Menu", icon: ForkKnife, hint: "Edit the weekly menu" },
   ] },
 ];
 
@@ -68,13 +68,19 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
   const role = mode === "owner" ? "Owner" : mode === "kitchen" ? "Kitchen" : "Resident";
   const logoutLabel = mode === "resident" ? "Sign out" : "Logout";
   const features = useFeatures();
+  const rich = mode !== "owner";
+  const quick = mode === "kitchen"
+    ? { title: "Serving now?", body: "Open the scanner and check each pass at the counter.", cta: "Scan a meal pass", href: "/kitchen", icon: QrCode }
+    : { title: "Going to eat?", body: "Show your meal pass at the kitchen counter.", cta: "Show meal pass", href: "/meal-pass", icon: QrCode };
+  const QuickIcon = quick.icon;
 
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
-      <View style={{ width: 236, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
-        <View style={{ paddingHorizontal: space(5), paddingTop: space(5), paddingBottom: space(4) }}>
-          <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={14} sub={role} />
+      <View style={{ width: rich ? 272 : 236, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
+        <View style={{ paddingHorizontal: space(5), paddingTop: space(6), paddingBottom: space(rich ? 6 : 4) }}>
+          <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={rich ? 18 : 14} sub={role} />
         </View>
+        {rich ? <Text style={[type.small, { color: color.ink3, fontWeight: "700", letterSpacing: 0.6, paddingHorizontal: space(6), marginBottom: space(2) }]}>MENU</Text> : null}
         <ScrollView contentContainerStyle={{ paddingHorizontal: space(3), paddingBottom: space(6) }}>
           {nav.map((g, gi) => (
             <View key={gi} style={{ marginBottom: space(3) }}>
@@ -82,6 +88,21 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
               {g.items.filter((it) => !it.feature || features[it.feature]).map((it) => {
                 const on = !it.disabled && isActive(path, it);
                 const Icon = it.icon;
+                if (rich) {
+                  return (
+                    <Pressable {...fx("nav")} key={it.href} onPress={() => router.push(it.href as never)} accessibilityRole="link" accessibilityState={{ selected: on }}
+                      style={{ flexDirection: "row", alignItems: "center", gap: space(3), minHeight: 58, paddingHorizontal: space(3), marginBottom: space(1), borderRadius: radius.md, backgroundColor: on ? color.accentSoft : "transparent" }}>
+                      {on ? <View style={{ position: "absolute", left: 0, top: 14, bottom: 14, width: 3, borderRadius: 2, backgroundColor: color.accent }} /> : null}
+                      <View {...fx("navtile")} style={{ width: 38, height: 38, borderRadius: radius.sm + 2, alignItems: "center", justifyContent: "center", backgroundColor: on ? color.accent : color.cream }}>
+                        <Icon size={20} color={on ? "#fff" : color.ink2} weight={on ? "fill" : "regular"} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[type.label, { fontSize: 15, color: on ? color.accent : color.ink, fontWeight: on ? "700" : "600" }]}>{it.label}</Text>
+                        {it.hint ? <Text style={[type.small, { color: color.ink3, marginTop: 1 }]} numberOfLines={1}>{it.hint}</Text> : null}
+                      </View>
+                    </Pressable>
+                  );
+                }
                 return (
                   <Pressable {...fx("press")} key={it.href} disabled={it.disabled} onPress={() => router.push(it.href as never)} accessibilityRole="link"
                     style={(state) => ({ flexDirection: "row", alignItems: "center", gap: space(3), height: 34, paddingHorizontal: space(3), borderRadius: radius.sm, backgroundColor: on ? color.accentSoft : (state as { hovered?: boolean }).hovered ? color.cream : "transparent" })}>
@@ -97,15 +118,31 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
               })}
             </View>
           ))}
+          {rich ? (
+            <Pressable {...fx("lift")} onPress={() => router.push(quick.href as never)} accessibilityRole="button"
+              style={{ marginTop: space(3), marginHorizontal: space(1), borderRadius: radius.lg, backgroundColor: "#143d2c", padding: space(4), gap: space(2) }}>
+              <View style={{ width: 40, height: 40, borderRadius: radius.sm + 2, backgroundColor: "#ffffff1f", alignItems: "center", justifyContent: "center" }}>
+                <QuickIcon size={22} color="#fff" weight="bold" />
+              </View>
+              <Text style={[type.label, { color: "#fff", fontSize: 15, marginTop: space(1) }]}>{quick.title}</Text>
+              <Text style={[type.small, { color: "#c2e0d0" }]}>{quick.body}</Text>
+              <View style={{ marginTop: space(2), alignSelf: "flex-start", backgroundColor: "#fff", borderRadius: radius.pill, paddingHorizontal: space(3.5), paddingVertical: space(2) }}>
+                <Text style={[type.small, { color: "#143d2c", fontWeight: "700" }]}>{quick.cta}</Text>
+              </View>
+            </Pressable>
+          ) : null}
         </ScrollView>
         <View style={{ borderTopWidth: 1, borderTopColor: color.line, padding: space(4), flexDirection: "row", alignItems: "center", gap: space(3) }}>
-          <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: color.cream, alignItems: "center", justifyContent: "center" }}>
-            <Text style={[type.label, { color: color.ink }]}>{(me?.full_name ?? "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{me?.full_name}</Text>
-            <Text style={[type.small, { color: color.ink3 }]} numberOfLines={1}>{me?.email ?? me?.phone}</Text>
-          </View>
+          <Pressable {...fx("nav")} disabled={mode !== "resident"} onPress={() => router.push("/resident/me")} accessibilityRole={mode === "resident" ? "link" : undefined}
+            style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space(3), borderRadius: radius.sm, padding: space(1), margin: -space(1) }}>
+            <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
+              <Text style={[type.label, { color: color.accent }]}>{(me?.full_name ?? "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{me?.full_name}</Text>
+              <Text style={[type.small, { color: color.ink3 }]} numberOfLines={1}>{me?.email ?? me?.phone}</Text>
+            </View>
+          </Pressable>
           <Pressable onPress={() => confirmAction(`${logoutLabel}?`, "", logoutLabel, signOut)} hitSlop={8} accessibilityLabel={logoutLabel}>
             <SignOut size={20} color={color.ink2} />
           </Pressable>

@@ -116,7 +116,7 @@ export function Card({ children, style, onPress, tone = "white" }: { children: R
   const edge = tone === "white" ? { borderWidth: 1, borderColor: color.line } : null;
   if (!onPress) return <View style={[s.card, edge, { backgroundColor: bg }, style]}>{children}</View>;
   return (
-    <Springy fx={tone === "white" ? "hover" : "press"} onPress={() => { tap(); onPress(); }} scaleTo={0.985} style={[s.card, edge, { backgroundColor: bg }, style]}>
+    <Springy fx={tone === "white" ? "hover lift" : "press lift"} onPress={() => { tap(); onPress(); }} scaleTo={0.985} style={[s.card, edge, { backgroundColor: bg }, style]}>
       {children}
     </Springy>
   );
