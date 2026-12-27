@@ -905,11 +905,20 @@ def _with_portal(r: dict) -> dict:
     if not due or r.get("kyc_status") == "VERIFIED":
         r["kyc_due_at"] = None
         return r
+    if r.get("kyc_status") == "SUBMITTED":
+        # They sent their ID: the wait is now the owner's, so it must not lock them out of the app.
+        r["kyc_days_left"] = None
+        return r
     left = (due - datetime.now(timezone.utc)).total_seconds()
     r["kyc_days_left"] = max(0, int(-(-left // 86400)))
     if left <= 0 and r.get("status") in LIVE_STATUSES and r.get("portal_enabled", True):
         r["portal_enabled"], r["portal_reason"] = False, KYC_OVERDUE
     return r
+
+
+def kyc_deadline(company_id: str) -> str:
+    """A new KYC deadline from now, the company's number of days away."""
+    return _kyc_due_at(company_id)
 
 
 def _kyc_due_at(company_id: str) -> str:

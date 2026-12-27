@@ -278,3 +278,19 @@ def test_one_sign_up_can_be_loaded_by_id_and_only_by_its_owner(http, a, b):
     r = http.get(f"{V}/residents/pending-approvals/{rid}", headers=a.owner)
     assert r.status_code == 200 and r.json()["data"]["phone"] == "9123400003", r.text
     assert http.get(f"{V}/residents/pending-approvals/{rid}", headers=b.owner).status_code == 404
+
+
+# ------------------------------------------------------------------ J13: a rejected ID says why and restarts the clock
+def test_a_kyc_rejection_is_emailed_and_does_not_lock_them_out(http, a, fs):
+    from app.integrations.email import DevMockEmailProvider
+
+    res, me = a.resident(email="kyc@test.in")
+    fs.data["residents"][res["id"]]["kyc_due_at"] = "2000-01-01T00:00:00+00:00"  # their deadline had passed
+    r = http.post(f"{V}/residents/{res['id']}/kyc/reject", headers=a.owner, json={"notes": "PAN photo is blurry"})
+    assert r.status_code == 200, r.text
+    assert fs.data["residents"][res["id"]]["kyc_due_at"] > "2001"
+    assert "PAN photo is blurry" in str(DevMockEmailProvider._last_sent_emails.get("kyc@test.in"))
+    assert http.post(f"{V}/residents/{res['id']}/kyc/reject", headers=a.owner, json={"notes": ""}).status_code == 400
+    # Waiting for the owner to check new photos never pauses their access.
+    fs.data["residents"][res["id"]].update(kyc_status="SUBMITTED", kyc_due_at="2000-01-01T00:00:00+00:00")
+    assert a.repo.get_resident(res["id"])["portal_enabled"] is True

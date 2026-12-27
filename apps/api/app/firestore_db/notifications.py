@@ -114,6 +114,28 @@ def send_signup_rejected_email(resident: dict, reason: str) -> None:
         logger.error(f"[notifications] sign-up rejected email failed for resident {resident.get('id')}: {exc}")
 
 
+def send_kyc_rejected_email(resident: dict, reason: str) -> None:
+    """The owner could not accept the ID photos: say why and what to do, so the resident isn't left guessing."""
+    email = resident.get("email")
+    if not email:
+        return
+    pg_name = _pg_name(resident)
+    todo = "Open the app and send new photos from Complete your KYC. You have a few more days before access is paused."
+    try:
+        html = branded_email_html(
+            heading="Please send your ID photos again",
+            lines=[f"Hi {resident.get('full_name', 'there')}, {pg_name} could not accept the ID photos you sent.",
+                   f"<b>Reason:</b> {reason}", todo],
+            pg_name=pg_name,
+        )
+        get_email_provider().send_email(
+            email, f"{pg_name}: please send your ID photos again",
+            f"{pg_name} could not accept the ID photos you sent. Reason: {reason}. {todo}", body_html=html,
+        )
+    except Exception as exc:
+        logger.error(f"[notifications] KYC rejected email failed for resident {resident.get('id')}: {exc}")
+
+
 def notify_admin_new_signup(resident: dict) -> None:
     """A prospective resident just self-registered and is waiting for approval."""
     from app.firestore_db import ops

@@ -15,7 +15,7 @@ from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundErr
 from app.core.rate_limit import hit
 from app.firestore_db import ops, repo, screens, summaries
 from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_fs_roles
-from app.firestore_db.notifications import send_resident_welcome_email, send_signup_rejected_email
+from app.firestore_db.notifications import send_kyc_rejected_email, send_resident_welcome_email, send_signup_rejected_email
 from app.schemas.common import APIResponse, PaginatedData
 from app.schemas.resident import AdminResidentOnboardRequest, ResidentDetailRead, ResidentSummary
 from app.schemas.resident_registration import ResidentApprovalActionRequest, ResidentRejectionActionRequest
@@ -358,13 +358,19 @@ def verify_resident_kyc(resident_id: str, payload: KycActionRequest = KycActionR
 
 @router.post("/{resident_id}/kyc/reject", response_model=APIResponse[ResidentDetailRead], status_code=status.HTTP_200_OK)
 def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
-    _own_resident(resident_id, current_user)
+    before = _own_resident(resident_id, current_user)
+    reason = " ".join((payload.notes or "").split())
+    if len(reason) < 3:
+        raise BadRequestError("Say what is wrong with the documents, e.g. \"PAN photo is blurry\". The resident is sent this.")
     doc = repo.update_resident(resident_id, {
         "kyc_status": "REJECTED",
-        "kyc_notes": (payload.notes or "").strip() or "KYC rejected by administrator.",
+        "kyc_notes": reason,
         "verified_at": DELETE_FIELD,
+        # A fresh deadline: they need time to take new photos, not a lock-out for the owner's rejection.
+        "kyc_due_at": repo.kyc_deadline(before["company_id"]),
     })
     repo.write_audit("KYC_REJECTED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user))
+    send_kyc_rejected_email(doc, reason)
     return APIResponse(success=True, message="KYC rejected.", data=_detail(doc))
 
 
