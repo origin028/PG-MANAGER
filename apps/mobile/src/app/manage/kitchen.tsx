@@ -92,8 +92,8 @@ export default function KitchenSettings() {
                   <Field label="Name" value={add.full_name} onChangeText={(t) => setAdd({ ...add, full_name: t })} />
                   <Field label="Username" value={add.username} onChangeText={(t) => setAdd({ ...add, username: t.replace(/\s/g, "").toLowerCase() })} autoCapitalize="none" hint={add.username ? `They sign in as "${add.username}" or with their mobile. Spaces and capital letters are removed.` : "They sign in with this or their mobile. Spaces and capital letters are removed."} />
                   <Field label="Mobile" value={add.phone} onChangeText={(t) => setAdd({ ...add, phone: t })} keyboardType="phone-pad" />
-                  <Field label="Password" value={add.password} onChangeText={(t) => setAdd({ ...add, password: t })} hint="At least 6 characters." />
-                  <Button title="Create login" onPress={create} loading={busy} disabled={add.full_name.trim().length < 2 || add.username.length < 3 || digits(add.phone).length < 10 || add.password.length < 6} />
+                  <Field label="Password" value={add.password} onChangeText={(t) => setAdd({ ...add, password: t })} hint="At least 8 characters, with letters as well as numbers. Not their name." />
+                  <Button title="Create login" onPress={create} loading={busy} disabled={add.full_name.trim().length < 2 || add.username.length < 3 || digits(add.phone).length < 10 || add.password.length < 8} />
                   <Button title="Cancel" variant="ghost" onPress={() => setAdd(null)} />
                 </Card>
               ) : <SmallButton label="Add kitchen login" icon={<Plus size={16} color={color.onAccent} weight="bold" />} onPress={() => setAdd({ full_name: "", username: "", phone: "", password: "" })} />}
@@ -106,7 +106,7 @@ export default function KitchenSettings() {
                       {reset?.id === st.id ? (
                         <View style={{ paddingBottom: space(3) }}>
                           <Field label="New password" value={reset.password} onChangeText={(t) => setReset({ ...reset, password: t })} />
-                          <Button title="Save password" onPress={savePassword} loading={busy} disabled={reset.password.length < 6} />
+                          <Button title="Save password" onPress={savePassword} loading={busy} disabled={reset.password.length < 8} />
                         </View>
                       ) : (
                         <View style={{ flexDirection: "row", gap: space(2), paddingBottom: space(3) }}>

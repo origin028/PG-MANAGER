@@ -263,10 +263,23 @@ def has_published_password(user: dict) -> bool:
     return any(verify_password(p, user.get("password_hash") or "") for p in KNOWN_DEFAULT_PASSWORDS)
 
 
+COMMON_PASSWORDS = {"password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123",
+                    "iloveyou", "welcome1", "welcome123", "abcd1234", "admin123", "india123", "letmein1"}
+
+
 def ensure_password_allowed(user: dict, password: str) -> None:
+    """One rule for every login (owner, resident, kitchen): at least 8 characters, not only digits, not a
+    common password, and not their mobile, email, username or first name."""
+    if len(password or "") < 8:
+        raise BadRequestError("Use at least 8 characters for the password.")
+    if password.isdigit():
+        raise BadRequestError("Use letters as well as numbers in the password.")
     known = {normalize_identifier(v) for v in (user.get("email"), user.get("phone"), user.get("username")) if v}
-    if is_default_password(user, password) or normalize_identifier(password) in known:
+    if is_default_password(user, password) or normalize_identifier(password) in known or password.lower() in COMMON_PASSWORDS:
         raise BadRequestError("That password is too easy to guess. Don't use your mobile number, email or username.")
+    first = "".join(ch for ch in ((user.get("full_name") or "").split() or [""])[0].lower() if ch.isalpha())
+    if len(first) >= 3 and first in password.lower():
+        raise BadRequestError("That password is too easy to guess. Don't put your name in it.")
 
 
 def sync_login_identifiers(user_id: str, *, email: Optional[str], phone: Optional[str]) -> None:
@@ -1000,6 +1013,12 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
     return _with_portal(doc)
 
 
+def signup_waiting(company_id: str, phone: str) -> bool:
+    """Whether a sign-up with this mobile number is already waiting for this business's approval."""
+    q = db().collection("residents").where("phone", "==", phone.strip()).where("status", "==", "PENDING_APPROVAL")
+    return any((s.to_dict() or {}).get("company_id") == company_id for s in q.stream())
+
+
 def request_resident_signup(*, company_id: str, property_id: str, property_name: str, full_name: str,
                              phone: str, email: Optional[str], extra: Optional[dict] = None,
                              photos: Optional[dict[str, tuple[str, bytes]]] = None) -> dict:
@@ -1027,8 +1046,16 @@ def request_resident_signup(*, company_id: str, property_id: str, property_name:
         _open_property(txn, property_id)
         # The email is proven by now, so this is the same person, not someone who typed their number.
         same = db().collection("residents").where("email", "==", doc["email"]).where("status", "==", "PENDING_APPROVAL")
-        if doc["email"] and any(s.to_dict().get("property_id") == property_id for s in same.stream(transaction=txn)):
+        same_email = [s.to_dict() or {} for s in same.stream(transaction=txn)] if doc["email"] else []
+        if any(x.get("property_id") == property_id for x in same_email):
             raise ConflictError("You have already signed up here. Your PG will email you once they have checked it.")
+        if any(x.get("company_id") == company_id for x in same_email):
+            raise ConflictError("You have already signed up at another of our PGs. Wait for that PG's answer, or ask them to reject it first.")
+        # One waiting request per mobile number: a second one (often someone else's number) would sit next to it.
+        by_phone = db().collection("residents").where("phone", "==", doc["phone"]).where("status", "==", "PENDING_APPROVAL")
+        if any((s.to_dict() or {}).get("company_id") == company_id for s in by_phone.stream(transaction=txn)):
+            raise ConflictError("A sign-up with this mobile number is already waiting for approval. "
+                                "If it wasn't you, contact the PG.")
         _apply(txn, [("set", db().collection("residents").document(rid), doc),
                      *summaries.resident_ops(None, {**doc, "id": rid})] + [
             ("set", db().collection("kyc_documents").document(f"{rid}_{kind}"), _kyc_doc(rid, kind, *photo))
@@ -1786,7 +1813,7 @@ def create_kitchen_staff(*, company_id: str, full_name: str, username: str, phon
         raise BadRequestError("Enter a valid 10-digit mobile number.")
     if (normalize_phone(username) if re.fullmatch(r"[\d.-]+", username) else number) != number:
         raise BadRequestError("A username cannot be someone else's mobile number. Use a name, or their own number.")
-    ensure_password_allowed({"role_name": "KITCHEN", "username": username, "phone": number}, password)
+    ensure_password_allowed({"role_name": "KITCHEN", "username": username, "phone": number, "full_name": full_name}, password)
     return create_user(company_id=company_id, role_name="KITCHEN", full_name=full_name, password=password,
                        phone=number, username=username)
 

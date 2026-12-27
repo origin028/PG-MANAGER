@@ -114,8 +114,12 @@ def homes_of(user: FSUser) -> Optional[set]:
     if user.role_name == "RESIDENT":  # where they live now, which their login's property_ids may not follow
         resident = getattr(user, "resident", None)
         return {resident["property_id"]} if resident and resident.get("property_id") else set(user.property_ids)
-    if user.role_name == "SUPER_ADMIN" or not user.property_ids:
+    if user.role_name == "SUPER_ADMIN":
         return None
+    if not user.property_ids:
+        # A manager with no homes assigned manages none (it used to mean all of them). Kitchen logins are made
+        # without a home, so for them it still means the company's kitchens.
+        return None if user.role_name == "KITCHEN" else set()
     return set(user.property_ids)
 
 

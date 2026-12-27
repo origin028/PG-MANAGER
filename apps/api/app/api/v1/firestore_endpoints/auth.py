@@ -119,7 +119,9 @@ def _refuse_ended_password(user: dict) -> None:
 
 @router.post("/login", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def login(payload: LoginRequest):
-    wrong = AuthenticationError("Incorrect email/phone or password.")
+    # Said the same way to everyone, so it never reveals who has signed up.
+    wrong = AuthenticationError("Incorrect email/phone or password. Just signed up? You can sign in once your PG "
+                                "approves you; they will email you.")
     lock_key = f"login:{repo.normalize_identifier(payload.identifier)}"
     if settings.RATE_LIMIT_ENABLED and (wait := lockout_seconds_remaining(lock_key)):
         raise _locked(wait)
@@ -403,6 +405,8 @@ async def request_resident_registration_otp(request: Request):
     photos = await kyc.read_photos(form)
     consent = privacy.photo_consent(photos, form.get("consent_version"))  # the "I agree" box ticked before sending ID photos
     prop = await run_in_threadpool(_joinable_property, data.get("property_id", ""))
+    if await run_in_threadpool(repo.signup_waiting, prop["company_id"], phone):
+        raise ConflictError("A sign-up with this mobile number is already waiting for approval. If it wasn't you, contact the PG.")
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
@@ -473,15 +477,14 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
     if wait:
         raise TooManyRequestsError(f"Please wait {wait} seconds before requesting a new code.")
     user = _resident_user_by_phone(phone)
-    masked = None
     if user and not _mail_wait(user["email"], user.get("company_id")):
         otp = f"{secrets.randbelow(1_000_000):06d}"
         repo.save_password_otp(f"login-{phone}", otp, expires_minutes=10)
         get_email_provider().send_email(user["email"], "Your Smart Group PGs sign-in code",
                                         f"Your sign-in code is {otp}. It expires in 10 minutes.")
-        masked = mask_email(user["email"])
+    # The same reply for every number: a masked email only for real accounts told strangers who lives here.
     return APIResponse(success=True, message="If that number has an account, a code was sent.",
-                        data={"email_masked": masked or "the email on your account"})
+                        data={"email_masked": "the email on your account"})
 
 
 @router.post("/resident/login/otp/verify", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)

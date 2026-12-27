@@ -206,7 +206,14 @@ def update_my_profile(payload: ResidentProfileUpdateRequest, current_user: FSUse
     r = _my_resident(current_user)
     patch: dict = {}
     if payload.full_name is not None:
-        patch["full_name"] = payload.full_name.strip()
+        name = " ".join(payload.full_name.split())
+        if name != (r.get("full_name") or ""):
+            if (r.get("kyc_status") or "").upper() == "VERIFIED":
+                # The name was checked against their ID: only the owner may change it now.
+                raise BadRequestError("Your name was checked against your ID, so only your PG can change it. Ask them.")
+            if not 2 <= len(name) <= 150:
+                raise BadRequestError("Enter your full name.")
+            patch["full_name"] = name
     if payload.occupation is not None:
         patch["occupation"] = payload.occupation.strip() or None
     if payload.emergency_contact_name is not None:

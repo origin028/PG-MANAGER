@@ -191,3 +191,55 @@ def test_the_upi_note_names_the_room_and_resident(http, a):
     p = _initiate(http, me, res)
     assert p["note"] == f"Rent {MONTH} Room 101 Asha", p["note"]
     assert "tn=" + f"Rent%20{MONTH}%20Room%20101%20Asha" in p["upi_uri"], p["upi_uri"]
+
+
+# ------------------------------------------------------------------ A4: no homes assigned means no homes
+def test_a_manager_with_no_homes_sees_none(http, a):
+    a.repo.create_user(company_id=a.co["id"], role_name="PROPERTY_MANAGER", full_name="New Manager",
+                       password="Manager-Pass-9", email="mgr@test.in")
+    me = a.login("mgr@test.in", "Manager-Pass-9")
+    r = http.get(f"{V}/residents?property_id={a.pg['id']}", headers=me)
+    assert r.status_code in (403, 404), r.text
+
+
+# ------------------------------------------------------------------ A5: the name is locked once KYC is verified
+def test_a_verified_resident_cannot_rename_themselves(http, a, fs):
+    res, me = a.resident()
+    fs.data["residents"][res["id"]]["kyc_status"] = "VERIFIED"
+    r = http.patch(V + "/resident/profile", headers=me, json={"full_name": "Arjun Hacker"})
+    assert r.status_code == 400 and "only your PG" in r.text, r.text
+    assert fs.data["residents"][res["id"]]["full_name"] == "Asha"
+    assert http.patch(V + "/resident/profile", headers=me, json={"full_name": "Asha", "occupation": "Student"}).status_code == 200
+
+
+# ------------------------------------------------------------------ J5: one waiting sign-up per phone
+def test_a_second_sign_up_for_the_same_phone_is_refused(http, a):
+    assert _join(http, a, "9123400002", "first@test.in").status_code == 200
+    # Refused when the second code is asked for, before the whole form is filled in again.
+    r = http.post(V + "/auth/resident/register/otp/request", files={"x": (None, "y")},
+                  data={"primary_phone": "9123400002", "email": "someone-else@test.in", "full_name": "Other", "property_id": a.pg["id"]})
+    assert r.status_code == 409 and "already waiting" in r.text, r.text
+
+
+# ------------------------------------------------------------------ T9: the sign-in code reply is the same for all
+def test_the_sign_in_code_reply_does_not_reveal_who_lives_here(http, a):
+    a.resident(email="asha@test.in")
+    known = http.post(V + "/auth/resident/login/otp/request", json={"phone": "9876500001"}).json()
+    unknown = http.post(V + "/auth/resident/login/otp/request", json={"phone": "9876599999"}).json()
+    assert known["data"] == unknown["data"] and known["message"] == unknown["message"]
+
+
+# ------------------------------------------------------------------ T10: weak passwords are refused for everyone
+def test_weak_passwords_are_refused(http, a):
+    from app.core.exceptions import BadRequestError
+    from app.firestore_db import repo
+
+    for pw in ("123456", "12345678", "priya123", "password1", "short1"):
+        try:
+            repo.ensure_password_allowed({"full_name": "Priya Sharma", "phone": "9876500001"}, pw)
+        except BadRequestError:
+            continue
+        raise AssertionError(f"{pw!r} was accepted")
+    repo.ensure_password_allowed({"full_name": "Priya Sharma"}, "Blue-Kettle-42")
+    r = http.post(V + "/kitchen/staff", headers=a.owner, json={"full_name": "Lakshmi Cook", "username": "lakshmi", "phone": "9876511111", "password": "123456"})
+    assert r.status_code in (400, 422), r.text

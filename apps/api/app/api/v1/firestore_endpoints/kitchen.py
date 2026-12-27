@@ -25,12 +25,12 @@ class StaffCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
     username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9._@-]+$")
     phone: str = Field(min_length=10, max_length=15)
-    password: str = Field(min_length=6, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class StaffUpdate(BaseModel):
     is_active: Optional[bool] = None
-    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class ScanIn(BaseModel):
