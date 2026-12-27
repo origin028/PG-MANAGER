@@ -14,7 +14,7 @@ export function Brand({ suffix = "PGs", size = 30, sub }: { suffix?: "PGs" | "Ad
     <View style={{ flexDirection: "row", alignItems: "center", gap: size * 0.35 }} accessibilityRole="header" accessibilityLabel={`Smart Group ${suffix}`}>
       <Image source={MARK} style={{ height: size, width: size * RATIO }} contentFit="contain" accessible={false} />
       <View style={{ flexShrink: 1 }}>
-        <Text style={[type.label, { fontSize: Math.max(15, size * 0.55), letterSpacing: -0.3, color: color.ink }]} numberOfLines={1}>
+        <Text style={[type.label, { fontSize: Math.max(15, size * 0.55), letterSpacing: -0.3, color: color.ink }]} numberOfLines={2}>
           Smart Group <Text style={{ color: color.accent }}>{suffix}</Text>
         </Text>
         {sub ? <Text style={[type.small, { color: color.ink3 }]} numberOfLines={1}>{sub}</Text> : null}

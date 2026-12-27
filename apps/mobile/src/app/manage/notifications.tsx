@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Bell, CurrencyInr, IdentificationCard, LockKey, UserCheck } from "phosphor-react-native";
+import { Bell, CurrencyInr, IdentificationCard, LockKey, UserCheck } from "@/components/icons";
 import { Header, SmallButton } from "@/components/kit";
 import { Body, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";

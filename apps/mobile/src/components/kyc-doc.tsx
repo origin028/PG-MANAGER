@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, View } from "react-native";
-import { X } from "phosphor-react-native";
+import { X } from "@/components/icons";
 import { Body, Skeleton } from "@/components/ui";
 import { loadProtectedImage } from "@/lib/owner";
 import { color, radius, space } from "@/lib/theme";

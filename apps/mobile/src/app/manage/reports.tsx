@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { CaretLeft, CaretRight, Export, MagnifyingGlass, X } from "phosphor-react-native";
+import { CaretLeft, CaretRight, Export, MagnifyingGlass, X } from "@/components/icons";
 import { Header, NoPropertyState, PropertyPicker, nice } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, pretty, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtDateDMY } from "@/lib/dates";
 import { downloadProtected } from "@/lib/download";
-import { useWide } from "@/lib/layout";
+import { MAX_FONT_SCALE, useFontScale, useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
 import { brandBlack, color, onBrandBlack, radius, rupees, space, type } from "@/lib/theme";
 import { fetchAll, useData, usePaged } from "@/lib/use-data";
@@ -131,12 +131,19 @@ function TableHeader({ cols }: { cols: { label: string; width: number; align?: "
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2.5), borderBottomWidth: 1, borderBottomColor: color.line }}>
       {cols.map((c) => (
-        <Text key={c.label} style={[type.small, { width: c.width, color: color.ink3, fontWeight: "700", textAlign: c.align ?? "left" }]} numberOfLines={1}>
+        <Text key={c.label} style={[type.small, { width: c.width, color: color.ink3, fontWeight: "700", textAlign: c.align ?? "left" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {c.label}
         </Text>
       ))}
     </View>
   );
+}
+
+/** Column widths grow with the phone's text size, so scaled text is not cut off; the table
+ * already scrolls sideways, so wider columns just mean more scrolling. */
+function useScaledCols<T extends { width: number }>(cols: T[]): T[] {
+  const scale = useFontScale();
+  return scale === 1 ? cols : cols.map((c) => ({ ...c, width: Math.round(c.width * scale) }));
 }
 
 const PAY_COLS = [
@@ -165,6 +172,7 @@ const OCC_COLS = [
 ];
 
 function OccupancyTable({ propertyId, propertyName, search }: { propertyId: string; propertyName: string; search: string }) {
+  const OCC = useScaledCols(OCC_COLS);
   const fw = useData<{ floors: Floor[] }>(`/rooms/floor-wise?property_id=${propertyId}`);
   const activeRes = useData<Res[]>(`/residents?status=ACTIVE&property_id=${propertyId}`, fetchAll);
   const noticeRes = useData<Res[]>(`/residents?status=NOTICE_PERIOD&property_id=${propertyId}`, fetchAll);
@@ -258,19 +266,19 @@ function OccupancyTable({ propertyId, propertyName, search }: { propertyId: stri
     <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
       <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
         <View>
-          <TableHeader cols={OCC_COLS} />
+          <TableHeader cols={OCC} />
           {rows.map((r, idx) => (
             <View key={r.key} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-              <Text style={[type.label, { width: OCC_COLS[0].width, color: r.residentName === "-" ? color.ink3 : color.ink }]} numberOfLines={1}>{r.residentName}</Text>
-              <Text style={[type.small, { width: OCC_COLS[1].width, color: color.ink2 }]} numberOfLines={1}>{r.propertyName}</Text>
-              <Text style={[type.small, { width: OCC_COLS[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.roomNumber}</Text>
-              <Text style={[type.small, { width: OCC_COLS[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.bedNumber}</Text>
-              <View style={{ width: OCC_COLS[4].width, alignItems: "center" }}>
+              <Text style={[type.label, { width: OCC[0].width, color: r.residentName === "-" ? color.ink3 : color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
+              <Text style={[type.small, { width: OCC[1].width, color: color.ink2 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.propertyName}</Text>
+              <Text style={[type.small, { width: OCC[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.roomNumber}</Text>
+              <Text style={[type.small, { width: OCC[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.bedNumber}</Text>
+              <View style={{ width: OCC[4].width, alignItems: "center" }}>
                 <View><Badge label={r.bedStatus} tone={r.occupied ? "ok" : "neutral"} /></View>
               </View>
-              <Text style={[type.small, { width: OCC_COLS[5].width, color: color.ink, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.monthlyRent !== null ? rupees(r.monthlyRent) : "-"}</Text>
-              <Text style={[type.small, { width: OCC_COLS[6].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.deposit !== null ? rupees(r.deposit) : "-"}</Text>
-              <Text style={[type.small, { width: OCC_COLS[7].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{fmtDateDMY(r.checkInDate)}</Text>
+              <Text style={[type.small, { width: OCC[5].width, color: color.ink, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.monthlyRent !== null ? rupees(r.monthlyRent) : "-"}</Text>
+              <Text style={[type.small, { width: OCC[6].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.deposit !== null ? rupees(r.deposit) : "-"}</Text>
+              <Text style={[type.small, { width: OCC[7].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{fmtDateDMY(r.checkInDate)}</Text>
             </View>
           ))}
         </View>
@@ -280,6 +288,7 @@ function OccupancyTable({ propertyId, propertyName, search }: { propertyId: stri
 }
 
 function PaymentTable({ propertyId, propertyName, search, modeFilter }: { propertyId: string; propertyName: string; search: string; modeFilter: string }) {
+  const PAY = useScaledCols(PAY_COLS);
   const hist = usePaged<PayRow>(`/payments/history?property_id=${propertyId}&paged=true&page_size=200`);
   const pend = useData<{ items: PayRow[] }>(`/payments?property_id=${propertyId}&page_size=100`);
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
@@ -370,22 +379,22 @@ function PaymentTable({ propertyId, propertyName, search, modeFilter }: { proper
     <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
       <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
         <View>
-          <TableHeader cols={PAY_COLS} />
+          <TableHeader cols={PAY} />
           {rows.map((r, idx) => (
             <View key={r.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-              <Text style={[type.label, { width: PAY_COLS[0].width, color: color.ink }]} numberOfLines={1}>{r.residentName}</Text>
-              <Text style={[type.small, { width: PAY_COLS[1].width, color: color.ink2 }]} numberOfLines={1}>{r.propertyName}</Text>
-              <Text style={[type.small, { width: PAY_COLS[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.roomNo}</Text>
-              <Text style={[type.small, { width: PAY_COLS[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.mobileNo}</Text>
-              <Text style={[type.small, { width: PAY_COLS[4].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.deposit !== null ? rupees(r.deposit) : "-"}</Text>
-              <Text style={[type.small, { width: PAY_COLS[5].width, color: color.ink, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.monthlyRent !== null ? rupees(r.monthlyRent) : "-"}</Text>
-              <Text style={[type.small, { width: PAY_COLS[6].width, color: r.paid > 0 ? color.ok : color.ink3, fontWeight: "700", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(r.paid)}</Text>
-              <View style={{ width: PAY_COLS[7].width, alignItems: "center" }}>
+              <Text style={[type.label, { width: PAY[0].width, color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
+              <Text style={[type.small, { width: PAY[1].width, color: color.ink2 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.propertyName}</Text>
+              <Text style={[type.small, { width: PAY[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.roomNo}</Text>
+              <Text style={[type.small, { width: PAY[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.mobileNo}</Text>
+              <Text style={[type.small, { width: PAY[4].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.deposit !== null ? rupees(r.deposit) : "-"}</Text>
+              <Text style={[type.small, { width: PAY[5].width, color: color.ink, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.monthlyRent !== null ? rupees(r.monthlyRent) : "-"}</Text>
+              <Text style={[type.small, { width: PAY[6].width, color: r.paid > 0 ? color.ok : color.ink3, fontWeight: "700", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{rupees(r.paid)}</Text>
+              <View style={{ width: PAY[7].width, alignItems: "center" }}>
                 <View><Badge label={r.paymentType} tone={statusTone(r.status)} /></View>
               </View>
-              <Text style={[type.small, { width: PAY_COLS[8].width, color: r.due > 0 ? color.bad : color.ink2, fontWeight: r.due > 0 ? "600" : "400", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(r.due)}</Text>
-              <Text style={[type.small, { width: PAY_COLS[9].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.dateMonth}</Text>
-              <Text style={[type.small, { width: PAY_COLS[10].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{r.receiptNo}</Text>
+              <Text style={[type.small, { width: PAY[8].width, color: r.due > 0 ? color.bad : color.ink2, fontWeight: r.due > 0 ? "600" : "400", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{rupees(r.due)}</Text>
+              <Text style={[type.small, { width: PAY[9].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.dateMonth}</Text>
+              <Text style={[type.small, { width: PAY[10].width, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.receiptNo}</Text>
             </View>
           ))}
         </View>
@@ -483,7 +492,7 @@ export default function Reports() {
                 { value: "occupancy", label: "Occupancy Report" },
               ]}
             />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(3.5), height: 42, flex: wide ? 1 : undefined, maxWidth: wide ? 360 : undefined }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(3.5), minHeight: 42, flex: wide ? 1 : undefined, maxWidth: wide ? 360 : undefined }}>
               <MagnifyingGlass size={17} color={color.ink3} />
               <TextInput
                 value={search}

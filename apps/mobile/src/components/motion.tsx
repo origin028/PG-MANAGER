@@ -7,7 +7,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CheckCircle, WarningCircle, X } from "phosphor-react-native";
+import { CheckCircle, WarningCircle, X } from "@/components/icons";
 import { color, radius, shadow, space, tint, type, type Tint } from "@/lib/theme";
 import { fx } from "@/lib/fx";
 import { NarrowContext, useWide } from "@/lib/layout";

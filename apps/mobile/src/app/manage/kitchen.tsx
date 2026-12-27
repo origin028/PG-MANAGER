@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { CookingPot, Plus, Scan } from "phosphor-react-native";
+import { CookingPot, Plus, Scan } from "@/components/icons";
 import { PropertyPicker, Header, ListRow, SmallButton, confirmAction, digits } from "@/components/kit";
 import { Badge, Body, Button, Card, ErrorBox, Field, H2, LoadingCards, Screen } from "@/components/ui";
 import { api } from "@/lib/api";

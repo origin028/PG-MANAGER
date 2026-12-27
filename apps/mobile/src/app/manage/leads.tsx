@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Phone, Plus, UserPlus } from "phosphor-react-native";
+import { Phone, Plus, UserPlus } from "@/components/icons";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { Header, NoPropertyState, SmallButton, confirmAction, digits, nice, wholeRupees } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";

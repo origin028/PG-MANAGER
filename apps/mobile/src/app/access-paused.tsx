@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { LockSimple, Phone } from "phosphor-react-native";
+import { LockSimple, Phone } from "@/components/icons";
 import { Body, Button, Card, Screen } from "@/components/ui";
 import { api } from "@/lib/api";
 import { callPhone, telUrl } from "@/lib/phone";

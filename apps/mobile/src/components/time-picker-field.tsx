@@ -12,7 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import { Clock, X } from "phosphor-react-native";
+import { Clock, X } from "@/components/icons";
 import { Button, tap } from "@/components/ui";
 import { useRoomy } from "@/lib/layout";
 import { color, radius, shadow, space, type } from "@/lib/theme";
@@ -181,7 +181,7 @@ export function TimePickerField({
         accessibilityRole="button"
         accessibilityLabel={`${label}, ${display || "select time"}`}
         style={({ pressed }) => ({
-          height: 46,
+          minHeight: 46,
           borderRadius: radius.md,
           borderWidth: 1,
           borderColor: error ? color.bad : color.line,

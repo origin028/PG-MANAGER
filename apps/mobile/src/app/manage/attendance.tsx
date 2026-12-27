@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { Fingerprint } from "phosphor-react-native";
+import { Fingerprint } from "@/components/icons";
 import { PropertyPicker, Header, NoPropertyState } from "@/components/kit";
 import { Badge, Body, Card, Empty, ErrorBox, LoadingCards, Screen, StatStrip } from "@/components/ui";
 import { useFeatures } from "@/lib/features";

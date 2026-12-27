@@ -42,7 +42,12 @@ export function recordResponse(path: string, method: string, data: unknown) {
 /* ---------------- serving ---------------- */
 
 let db: Fixtures | null = null;
-const load = (): Fixtures => (db ??= JSON.parse(JSON.stringify(require("./data.json"))) as Fixtures);
+// The test is written out (not `DEMO`) so the build folds it to a constant and leaves the
+// 380 KB sample data out of every non-demo bundle.
+const load = (): Fixtures =>
+  (db ??= (process.env.EXPO_PUBLIC_DEMO === "1"
+    ? JSON.parse(JSON.stringify(require("./data.json")))
+    : { owner: {}, resident: {}, kitchen: {} }) as Fixtures);
 
 export const demoToken = (role: Role) => ({ access_token: `demo:${role}`, refresh_token: `demo:${role}`, token_type: "bearer" });
 const roleFromToken = (t?: string | null): Role => (t?.split(":")[1] as Role) || "owner";

@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
-import { Bed, Plus } from "phosphor-react-native";
+import { Bed, Plus } from "@/components/icons";
 import { PropertyPicker, Header, NoPropertyState, SmallButton } from "@/components/kit";
 import { Reveal } from "@/components/motion";
 import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, tap } from "@/components/ui";

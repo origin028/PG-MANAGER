@@ -4,7 +4,7 @@ import { AppState, Pressable, Text, View } from "react-native";
 import {
   Bed, Bell, BowlFood, ClockCountdown, Coffee, CookingPot,
   IdentificationCard, Megaphone, Moon, Sun, Wallet,
-} from "phosphor-react-native";
+} from "@/components/icons";
 import { Brand } from "@/components/brand";
 import { Avatar } from "@/components/kit";
 import { CountUp, IconTile, Reveal, Springy } from "@/components/motion";

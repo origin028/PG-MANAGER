@@ -1,5 +1,4 @@
-import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import * as ImagePicker from "expo-image-picker";
+import type { ImagePickerOptions } from "expo-image-picker";
 import { Platform } from "react-native";
 
 export type Picked = { uri: string; name: string; type: string };
@@ -21,7 +20,9 @@ export const SNAPSHOT = { width: 1200, quality: 0.7 };
 
 /** Opens the camera (or library) and returns a resized, compressed JPEG ready for upload. */
 export async function pickImage(source: "camera" | "library", front = false, size = { width: MAX_WIDTH, quality: JPEG_QUALITIES[0] }): Promise<Picked | null> {
-  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.7, allowsEditing: false, cameraType: front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back };
+  // Loaded on first use so the picker and resizer stay out of the first page load.
+  const [ImagePicker, { ImageManipulator, SaveFormat }] = await Promise.all([import("expo-image-picker"), import("expo-image-manipulator")]);
+  const opts: ImagePickerOptions = { mediaTypes: ["images"], quality: 0.7, allowsEditing: false, cameraType: front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back };
   if (source === "camera" && Platform.OS !== "web") {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) throw new Error("Camera permission is needed. You can also choose from your photos.");

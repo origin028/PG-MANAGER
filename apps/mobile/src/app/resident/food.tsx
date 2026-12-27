@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { ForkKnife, QrCode } from "phosphor-react-native";
+import { ForkKnife, QrCode } from "@/components/icons";
 import { MealPhoto } from "@/components/meal-photo";
 import { Reveal } from "@/components/motion";
 import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, Title, Badge } from "@/components/ui";

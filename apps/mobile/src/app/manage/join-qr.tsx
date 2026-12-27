@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Platform, Share, Text, View } from "react-native";
-import QRCode from "react-native-qrcode-svg";
-import { Copy, Printer, ShareNetwork } from "phosphor-react-native";
+import { QRCode } from "@/components/qr-code";
+import { Copy, Printer, ShareNetwork } from "@/components/icons";
 import { PropertyPicker, Header, NoPropertyState } from "@/components/kit";
 import { Body, Button, Card, LoadingCards, Screen } from "@/components/ui";
 import { APP_URL } from "@/lib/api";

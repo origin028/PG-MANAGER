@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState, Platform, Pressable, Share, Text, View } from "react-native";
-import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "phosphor-react-native";
+import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "@/components/icons";
 import { Brand } from "@/components/brand";
 import { Divider, confirmAction, nice } from "@/components/kit";
 import { CountUp, Reveal, Sheet, toast } from "@/components/motion";

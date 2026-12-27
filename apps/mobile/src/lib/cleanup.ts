@@ -12,7 +12,7 @@ export const atMost = (ms: number, p: Promise<unknown>): Promise<void> =>
 
 export async function clearLocalUserData(): Promise<void> {
   resetOwnerState();
-  clearDownloads();
+  void clearDownloads();
   await atMost(3000, forgetOwnerPhone());
   await clearKycDraft(); // last: the KYC form may still be open and saving until now
 }

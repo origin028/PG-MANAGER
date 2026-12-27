@@ -1,5 +1,5 @@
 import { Alert, Platform, Text, View } from "react-native";
-import { CookingPot, SignOut } from "phosphor-react-native";
+import { CookingPot, SignOut } from "@/components/icons";
 import { PropertyPicker } from "@/components/kit";
 import { Body, Button, Card, Empty, ErrorBox, H2, LoadingCards, Screen, Title, StatStrip } from "@/components/ui";
 import { propertiesError, useProperties } from "@/lib/owner";

@@ -7,11 +7,11 @@ import { router, usePathname, type Href } from "expo-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ArrowLeft, Buildings, CaretDown, CaretRight, Check, X } from "phosphor-react-native";
+import { ArrowLeft, Buildings, CaretDown, CaretRight, Check, X } from "@/components/icons";
 import { Sheet } from "@/components/motion";
 import { Body, Button, Card, Empty, ErrorBox, Field, tap } from "@/components/ui";
 import { fx } from "@/lib/fx";
-import { useWide } from "@/lib/layout";
+import { MAX_FONT_SCALE, useWide } from "@/lib/layout";
 import { propertiesError, reloadProperties } from "@/lib/owner";
 import { color, radius, space, type } from "@/lib/theme";
 
@@ -123,7 +123,7 @@ export function PropertyPicker({
   return (
     <View style={{ alignSelf: "flex-start", maxWidth: "100%", marginBottom: space(4) }}>
       <Pressable {...fx("hover")} onPress={() => { tap(); setOpen(true); }} accessibilityRole="button" accessibilityLabel={`Showing ${current?.name ?? "no PG"}. ${placeholder}`}
-        style={{ flexDirection: "row", alignItems: "center", gap: space(2), height: 40, paddingHorizontal: space(3), borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card }}>
+        style={{ flexDirection: "row", alignItems: "center", gap: space(2), minHeight: 40, paddingVertical: space(1.5), paddingHorizontal: space(3), borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card }}>
         <Buildings size={18} color={color.accent} />
         <Text style={[type.label, { color: color.ink, flexShrink: 1 }]} numberOfLines={1}>{current?.name ?? placeholder}</Text>
         <CaretDown size={14} color={color.ink3} weight="bold" />
@@ -145,9 +145,9 @@ export function SmallButton({ label, onPress, tone = "dark", icon }: { label: st
   const bg = tone === "dark" ? color.accent : color.card;
   const fg = tone === "dark" ? color.onAccent : tone === "danger" ? color.bad : color.ink;
   return (
-    <Pressable {...fx("press")} accessibilityRole="button" onPress={() => { tap(); onPress(); }} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, height: 38, paddingHorizontal: space(3), borderRadius: radius.md, backgroundColor: bg, borderWidth: 1, borderColor: tone === "dark" ? color.accent : color.line, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
+    <Pressable {...fx("press")} accessibilityRole="button" onPress={() => { tap(); onPress(); }} style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, minHeight: 38, paddingVertical: space(1.5), paddingHorizontal: space(3), borderRadius: radius.md, backgroundColor: bg, borderWidth: 1, borderColor: tone === "dark" ? color.accent : color.line, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
       {icon}
-      <Text style={[type.label, { color: fg }]}>{label}</Text>
+      <Text style={[type.label, { color: fg, flexShrink: 1 }]} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
     </Pressable>
   );
 }
@@ -157,7 +157,7 @@ export function ListRow({ title, sub, right, onPress, leading }: { title: string
     <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), minHeight: 56 }}>
       {leading}
       <View style={{ flex: 1 }}>
-        <Text style={[type.label, { color: color.ink, fontSize: 15 }]} numberOfLines={1}>{title}</Text>
+        <Text style={[type.label, { color: color.ink, fontSize: 15 }]} numberOfLines={2}>{title}</Text>
         {sub ? <Text style={[type.small, { color: color.ink3, marginTop: 1 }]} numberOfLines={2}>{sub}</Text> : null}
       </View>
       {right}

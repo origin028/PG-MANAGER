@@ -1,7 +1,7 @@
 /** The "I agree" box shown before ID photos are sent. Starts unticked; the screen keeps the send
  * button disabled until it is ticked, and sends POLICY_VERSION with the photos. */
 import { Pressable, Text, View } from "react-native";
-import { Check } from "phosphor-react-native";
+import { Check } from "@/components/icons";
 import { tap } from "@/components/ui";
 import { PRIVACY_URL, TERMS_URL, openLegal } from "@/lib/legal";
 import { color, radius, space, type } from "@/lib/theme";

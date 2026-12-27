@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import {
   Bed, Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, Fingerprint, ForkKnife, Gear, House, IdentificationBadge,
   Megaphone, QrCode, Receipt, SignOut, User, Users, Wallet,
-} from "phosphor-react-native";
+} from "@/components/icons";
 import { Brand } from "@/components/brand";
 import { confirmAction } from "@/components/kit";
 import { useFeatures } from "@/lib/features";

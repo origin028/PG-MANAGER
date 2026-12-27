@@ -4,7 +4,7 @@
  */
 import { useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
-import { CalendarBlank, CaretLeft, CaretRight, X } from "phosphor-react-native";
+import { CalendarBlank, CaretLeft, CaretRight, X } from "@/components/icons";
 import { fmtDateDMY, localToday } from "@/lib/dates";
 import { useRoomy } from "@/lib/layout";
 import { color, radius, shadow, space, type } from "@/lib/theme";
@@ -138,7 +138,7 @@ export function DatePickerField({
             </View>
 
             {/* Year selector */}
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: color.cream, borderRadius: radius.md, paddingHorizontal: space(2), height: 38 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: color.cream, borderRadius: radius.md, paddingHorizontal: space(2), minHeight: 38 }}>
               <Pressable onPress={() => shiftYear(-1)} hitSlop={8} accessibilityLabel="Previous year" style={{ padding: space(1.5) }}>
                 <CaretLeft size={16} color={color.ink} weight="bold" />
               </Pressable>

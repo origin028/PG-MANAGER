@@ -1,4 +1,4 @@
-import { ForkKnife } from "phosphor-react-native";
+import { ForkKnife } from "@/components/icons";
 import { MenuEditor } from "@/components/menu-editor";
 import { PropertyPicker } from "@/components/kit";
 import { Empty, LoadingCards, Screen, Title } from "@/components/ui";

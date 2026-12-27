@@ -1,7 +1,7 @@
 /** English / ಕನ್ನಡ / हिन्दी switch, shown on the welcome screen and the resident Profile.
  * Each language is labelled in its own script so anyone can find theirs. */
 import { Text, View } from "react-native";
-import { Translate } from "phosphor-react-native";
+import { Translate } from "@/components/icons";
 import { Segmented } from "@/components/ui";
 import { LANGS, useI18n, type Lang } from "@/lib/i18n";
 import { color, space, type } from "@/lib/theme";

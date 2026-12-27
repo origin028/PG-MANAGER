@@ -2,7 +2,7 @@ import { File } from "expo-file-system";
 import { router } from "expo-router";
 import { useState } from "react";
 import { Platform, Text, View } from "react-native";
-import { DownloadSimple, FileArrowUp } from "phosphor-react-native";
+import { DownloadSimple, FileArrowUp } from "@/components/icons";
 import { PropertyPicker, Header, NoPropertyState, digits } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Badge, Body, Button, Card, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";

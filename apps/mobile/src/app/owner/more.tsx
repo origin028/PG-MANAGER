@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { View } from "react-native";
-import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, Receipt } from "phosphor-react-native";
+import { Bell, Buildings, ChartBar, ChartLineUp, ChatCircleDots, Fingerprint, ForkKnife, Gear, IdentificationBadge, Megaphone, QrCode, Receipt } from "@/components/icons";
 import { Divider, Header, ListRow } from "@/components/kit";
 import { Card, H2, Screen } from "@/components/ui";
 import { useFeatures } from "@/lib/features";

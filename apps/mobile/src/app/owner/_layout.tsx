@@ -1,7 +1,7 @@
 import { Tabs } from "expo-router";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
-import { Bed, DotsThreeOutline, House, Users, Wallet } from "phosphor-react-native";
+import { Bed, DotsThreeOutline, House, Users, Wallet } from "@/components/icons";
 import { tabIcon, tabLabel, useTabBarBase } from "@/components/tab-icon";
 import { api } from "@/lib/api";
 import { useWide } from "@/lib/layout";
@@ -46,11 +46,11 @@ export default function OwnerTabs() {
         animation: "none",
       }}
     >
-      <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House), tabBarLabel: tabLabel("Home") }} />
-      <Tabs.Screen name="residents" options={{ title: "Residents", tabBarIcon: icon(Users), tabBarBadge: counts.signups || undefined, tabBarLabel: tabLabel("Residents") }} />
-      <Tabs.Screen name="rooms" options={{ title: "Rooms", tabBarIcon: icon(Bed), tabBarLabel: tabLabel("Rooms") }} />
-      <Tabs.Screen name="money" options={{ title: "Payments", tabBarIcon: icon(Wallet), tabBarLabel: tabLabel("Payments") }} />
-      <Tabs.Screen name="more" options={{ title: "More", tabBarIcon: icon(DotsThreeOutline), tabBarLabel: tabLabel("More") }} />
+      <Tabs.Screen name="index" options={{ title: "Home", tabBarIcon: icon(House), tabBarLabel: tabLabel("Home"), tabBarAccessibilityLabel: "Home" }} />
+      <Tabs.Screen name="residents" options={{ title: "Residents", tabBarIcon: icon(Users), tabBarBadge: counts.signups || undefined, tabBarLabel: tabLabel("Residents"), tabBarAccessibilityLabel: "Residents" }} />
+      <Tabs.Screen name="rooms" options={{ title: "Rooms", tabBarIcon: icon(Bed), tabBarLabel: tabLabel("Rooms"), tabBarAccessibilityLabel: "Rooms" }} />
+      <Tabs.Screen name="money" options={{ title: "Payments", tabBarIcon: icon(Wallet), tabBarLabel: tabLabel("Payments"), tabBarAccessibilityLabel: "Payments" }} />
+      <Tabs.Screen name="more" options={{ title: "More", tabBarIcon: icon(DotsThreeOutline), tabBarLabel: tabLabel("More"), tabBarAccessibilityLabel: "More" }} />
     </Tabs>
   );
 }

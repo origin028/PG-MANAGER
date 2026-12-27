@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import { Buildings, Phone, UserCircle, WhatsappLogo } from "phosphor-react-native";
+import { Buildings, Phone, UserCircle, WhatsappLogo } from "@/components/icons";
 import { Header } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Body, Card, ErrorBox, LoadingCards, Screen } from "@/components/ui";
@@ -64,7 +64,7 @@ function ContactCard({
             alignItems: "center",
             justifyContent: "center",
             gap: space(2),
-            height: 46,
+            minHeight: 46,
             borderRadius: radius.md,
             backgroundColor: color.accent,
           }}
@@ -86,7 +86,7 @@ function ContactCard({
             alignItems: "center",
             justifyContent: "center",
             gap: space(2),
-            height: 46,
+            minHeight: 46,
             borderRadius: radius.md,
             borderWidth: 1,
             borderColor: color.line,

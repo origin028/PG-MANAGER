@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Megaphone, Plus } from "phosphor-react-native";
+import { Megaphone, Plus } from "@/components/icons";
 import { Header, SmallButton, confirmAction } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";

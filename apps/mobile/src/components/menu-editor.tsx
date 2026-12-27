@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { Camera, CheckCircle } from "phosphor-react-native";
+import { Camera, CheckCircle } from "@/components/icons";
 import { MealPhoto } from "@/components/meal-photo";
 import { TimePickerField } from "@/components/time-picker-field";
 import { Body, Button, Card, ErrorBox, Field, LoadingCards, Segmented } from "@/components/ui";
