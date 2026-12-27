@@ -213,8 +213,18 @@ def _payee(company_id: Optional[str] = None) -> tuple[str, str]:
     return vpa, name or vpa
 
 
+def _statement_note(note: str, resident: dict) -> str:
+    """The UPI note, which is what the owner sees on the bank statement: what it is for, plus the room and
+    first name, so 180 lines of "Rent 2026-12" can be told apart. Plain letters and digits only (some UPI
+    apps drop the note otherwise) and short (apps cut it at about 50 characters)."""
+    first = re.sub(r"[^A-Za-z0-9]", "", ((resident.get("full_name") or "").split() or [""])[0])[:12]
+    room = re.sub(r"[^A-Za-z0-9-]", "", str(resident.get("room_number") or ""))[:8]
+    return " ".join(x for x in (note, f"Room {room}" if room else "", first) if x)[:50]
+
+
 def _upi_response(p: dict, note: str, resident: dict):
     vpa, name = _payee(resident.get("company_id"))
+    note = _statement_note(note, resident)
     txn_ref = p.get("txn_ref") or f"TXN{p['id'].replace('-', '')[:12].upper()}"
     if not p.get("txn_ref"):
         repo.update_payment(p["id"], {"txn_ref": txn_ref})
@@ -223,7 +233,7 @@ def _upi_response(p: dict, note: str, resident: dict):
     return APIResponse(success=True, message="UPI payment initiated.", data={
         "payment_id": p["id"], "payment_number": f"PAY-UPI-{p['id'][:8].upper()}", "transaction_ref": txn_ref,
         "amount": p["amount"], "currency": "INR", "payee_vpa": vpa, "payee_name": name, "upi_uri": upi_uri,
-        "status": p.get("status"),
+        "status": p.get("status"), "note": note,
     })
 
 

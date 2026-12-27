@@ -182,3 +182,12 @@ def test_rent_paid_in_advance_beyond_the_dues_is_refunded(http, a):
     out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500}).json()["data"]
     assert (out["net_payable_by_resident"], out["deposit_refund_amount"]) == (0, 6000), out
     assert a.repo.get_settlement(res["id"])["advance_refund"] == 6000
+
+
+# ------------------------------------------------------------------ M11: statement lines name the room and person
+def test_the_upi_note_names_the_room_and_resident(http, a):
+    res, me = a.resident(name="Asha Rao")
+    a.repo.update_resident(res["id"], {"room_number": "101"})
+    p = _initiate(http, me, res)
+    assert p["note"] == f"Rent {MONTH} Room 101 Asha", p["note"]
+    assert "tn=" + f"Rent%20{MONTH}%20Room%20101%20Asha" in p["upi_uri"], p["upi_uri"]

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { AppState, Platform, Pressable, Text, View } from "react-native";
+import { AppState, Platform, Pressable, Share, Text, View } from "react-native";
 import { ArrowSquareOut, CaretRight, CheckCircle, FilePdf, Receipt, ShieldCheck } from "phosphor-react-native";
 import { Brand } from "@/components/brand";
 import { Divider, confirmAction, nice } from "@/components/kit";
@@ -62,6 +62,8 @@ type UpiInitiate = {
   google_pay_uri?: string;
   phonepe_uri?: string;
   navi_uri?: string | null;
+  /** The note on the owner's bank statement, e.g. "Rent 2026-12 Room 101 Asha". */
+  note?: string;
 };
 
 type PickerState = {
@@ -121,7 +123,9 @@ const newAttemptKey = (invoiceId: string) =>
 
 /**
  * Resident Rent & Invoice screen:
- * - Zero manual payment confirmation for UPI: status flips to "Paid" strictly from verified backend status.
+ * - A UPI payment shows as Paid only once the owner confirms it against their bank. The resident tells the
+ *   owner with "I've paid" (or their UPI app reports success); after that they can no longer cancel it.
+ * - Closing a sheet only closes it: it never cancels a payment that may already have left their bank.
  * - Pending payments poll automatically while app is active.
  * - Cash payments remain manually confirmed by the owner.
  * - Professional Invoice preview and real PDF generation with Smart Group PG logo.
@@ -149,11 +153,8 @@ export default function Pay() {
     const p = pending.current;
     if (!p) return;
     pending.current = null;
-    await api(`/payments/upi/${p.payment_id}/return`, { method: "POST", json: {} }).catch(() => {});
-    setSubmittedNote("Payment is pending verification. It will show as Paid automatically once verified.");
-    setActive(null);
-    inv.reload();
-    pays.reload();
+    // Coming back is not proof of paying: keep the payment open and let them say "I've paid".
+    setActive(p);
   });
 
   useEffect(() => {
@@ -390,6 +391,39 @@ export default function Pay() {
     }
   }
 
+  /** "I've paid": tells the owner to look for the money. Until the owner confirms, it shows as waiting. */
+  async function reportPaid(upi: UpiInitiate) {
+    setBusy(`paid-${upi.payment_id}`);
+    try {
+      await api(`/payments/upi/${upi.payment_id}/return`, { method: "POST", json: {} });
+      pending.current = null;
+      setActive(null);
+      setPicker(null);
+      setSubmittedNote(`Your PG has been told you paid ${rupees(upi.amount)}. It shows as Paid once they see it in their bank.`);
+      inv.reload();
+      pays.reload();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyUpiId(vpa: string) {
+    if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.clipboard) {
+      try { await navigator.clipboard.writeText(vpa); toast("UPI ID copied"); } catch { toast("Couldn't copy. Select the UPI ID and copy it.", "error"); }
+    } else {
+      Share.share({ message: vpa }).catch(() => {});
+    }
+  }
+
+  /** Closing a sheet keeps the payment as it is: they may already have paid in another app. */
+  function closeSheets() {
+    setPicker(null);
+    setPickerError(null);
+    setActive(null);
+  }
+
   async function cancelActiveAttempt(upi: UpiInitiate) {
     attemptKeys.current = {};
     pending.current = null;
@@ -404,22 +438,6 @@ export default function Pay() {
     }
     inv.reload();
     pays.reload();
-  }
-
-  async function startAgain(i: Invoice) {
-    setBusy(i.id);
-    setError(null);
-    try {
-      const waitingPayment = await api<UpiInitiate>("/payments/upi/initiate", { method: "POST", json: { invoice_id: i.id, idempotency_key: newAttemptKey(i.id) } });
-      await api(`/payments/upi/${waitingPayment.payment_id}/cancel`, { method: "POST", json: {} });
-      setSubmittedNote(null);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
-      inv.reload();
-      pays.reload();
-    }
   }
 
   async function startCashPay(invoice: Invoice) {
@@ -458,14 +476,19 @@ export default function Pay() {
 
   const isWeb = Platform.OS === "web";
 
-  // Read-only UPI reference details (NO manual confirmation button).
+  // Pay to this UPI ID in any UPI app, then tap "I've paid" so the PG knows to look for it.
   const activeDetails = (a: UpiInitiate) => (
     <>
-      <Row label="UPI ID" value={a.payee_vpa} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+        <View style={{ flex: 1 }}><Row label="UPI ID" value={<Text selectable style={{ color: color.ink, fontWeight: "600" }}>{a.payee_vpa}</Text>} /></View>
+        <Button title={Platform.OS === "web" ? "Copy" : "Share"} variant="secondary" onPress={() => copyUpiId(a.payee_vpa)} />
+      </View>
       <Row label="Payee" value={a.payee_name} />
-      <Row label="Reference" value={a.transaction_ref} />
-      <Badge label="Pending verification" tone="warn" />
-      <Button title="Cancel attempt" variant="ghost" onPress={() => cancelActiveAttempt(a)} />
+      <Row label="Amount" value={rupees(a.amount)} />
+      {a.note ? <Row label="Note to add" value={<Text selectable style={{ color: color.ink }}>{a.note}</Text>} /> : null}
+      <Body muted>Pay exactly {rupees(a.amount)} to this UPI ID in your UPI app{a.note ? ", with this note" : ""}, then come back and tap I've paid.</Body>
+      <Button title="I've paid" onPress={() => reportPaid(a)} loading={busy === `paid-${a.payment_id}`} />
+      <Button title="I didn't pay, cancel" variant="ghost" onPress={() => cancelActiveAttempt(a)} disabled={busy === `paid-${a.payment_id}`} />
     </>
   );
 
@@ -512,17 +535,11 @@ export default function Pay() {
                   <Badge label="Pending" tone="warn" />
                 </View>
                 <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(i.outstanding_balance)}</Text>
-                <Body muted>{pendingCash ? "Cash awaiting owner confirmation." : "UPI verification in progress."}</Body>
+                <Body muted>{pendingCash
+                  ? "Cash waiting for your PG to confirm."
+                  : "You said you paid. Your PG confirms it once they see it in their bank. If no money left your account, ask your PG to reject it."}</Body>
                 <View style={{ flexDirection: "row", gap: space(2) }}>
                   <Button title="View invoice" variant="secondary" icon={<FilePdf size={17} color={color.ink} />} onPress={() => setInvoiceView(buildFromInvoice(i))} style={{ flex: 1 }} />
-                  {!pendingCash ? (
-                    <Button
-                      title="Retry"
-                      variant="ghost"
-                      loading={busy === i.id}
-                      onPress={() => confirmAction("Restart payment?", "Only restart if no amount was deducted.", "Restart", () => startAgain(i), false)}
-                    />
-                  ) : null}
                 </View>
               </Card>
             );
@@ -587,7 +604,7 @@ export default function Pay() {
 
       <Sheet
         open={!!picker}
-        onClose={() => { if (picker) cancelActiveAttempt(picker.upi); }}
+        onClose={closeSheets}
         title="Choose UPI app"
       >
         {picker ? (
@@ -664,12 +681,12 @@ export default function Pay() {
               onPress={() => handleChooseUpiApp(null, "UPI chooser")}
             />
             <Button
-              title="Show UPI ID"
+              title="Pay to the UPI ID instead"
               variant="ghost"
               disabled={!!launchingApp}
               onPress={() => { setActive(picker.upi); setPicker(null); setPickerError(null); }}
             />
-            <Button title="Cancel" variant="ghost" disabled={!!launchingApp} onPress={() => cancelActiveAttempt(picker.upi)} />
+            <Button title="I've already paid" variant="ghost" disabled={!!launchingApp} onPress={() => reportPaid(picker.upi)} />
           </View>
         ) : null}
       </Sheet>
@@ -677,7 +694,7 @@ export default function Pay() {
       {isWeb ? (
         <Sheet
           open={!!active && !submittedNote && !picker}
-          onClose={() => { if (active) cancelActiveAttempt(active); }}
+          onClose={closeSheets}
           title={active ? `Pay ${rupees(active.amount)}` : "Pay"}
         >
           {active ? (
