@@ -8,7 +8,7 @@ import { Reveal, toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
-import { fmtDate, fmtDateDMY, localToday, monthName } from "@/lib/dates";
+import { fmtDate, fmtDateDMY, localToday, monthName, indiaDay } from "@/lib/dates";
 import { newFormKey } from "@/lib/form-key";
 import { useWide } from "@/lib/layout";
 import { fx } from "@/lib/fx";
@@ -64,7 +64,7 @@ const shortMonth = (ym?: string | null) => {
   return new Date(`${iso}-01T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
 };
 
-const datePart = (iso?: string | null) => (iso ? String(iso).slice(0, 10) : "");
+const datePart = (iso?: string | null) => indiaDay(iso) ?? "";
 
 const inDateRange = (rawDate: string | null | undefined, fromDate: string, toDate: string) => {
   if (!fromDate && !toDate) return true;

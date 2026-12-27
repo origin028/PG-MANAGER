@@ -11,10 +11,10 @@ from typing import List, Optional, Sequence, Tuple
 
 
 def _escape_pdf_text(value: str) -> bytes:
-    """Escapes a string for use inside a PDF literal string operand."""
-    text = str(value).encode("latin-1", errors="replace").decode("latin-1")
-    text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    return text.encode("latin-1", errors="replace")
+    """Escapes a string for use inside a PDF literal string operand. The fonts use WinAnsiEncoding, which is
+    cp1252: encoding as latin-1 turned the em dash and the rupee-adjacent punctuation into "?"."""
+    text = str(value).replace("₹", "Rs. ").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return text.encode("cp1252", errors="replace")
 
 
 def build_text_pdf(
@@ -103,27 +103,30 @@ def build_receipt_pdf(
     issued_at: str,
     transaction_ref: Optional[str] = None,
     billing_month: Optional[str] = None,
+    property_address: Optional[str] = None,
 ) -> bytes:
     """Builds a formatted official payment receipt PDF."""
+    cash = (payment_mode or "").upper() == "CASH"
     lines: List[Tuple[str, int, bool]] = [
-        ("SMART GROUP PG'S — OFFICIAL PAYMENT RECEIPT", 16, True),
+        (f"{property_name} - PAYMENT RECEIPT", 16, True),
         ("--------------------------------------------------------------------------------", 10, False),
         ("", 8, False),
         (f"Receipt Number:       {receipt_number}", 12, True),
         (f"Date & Time:          {issued_at}", 10, False),
         (f"Property:             {property_name}", 11, False),
+        *([(f"Address:              {property_address}", 10, False)] if property_address else []),
         (f"Resident Name:        {resident_name}", 11, False),
         ("", 8, False),
         ("PAYMENT DETAILS", 13, True),
         ("--------------------------------------------------------------------------------", 10, False),
         (f"Invoice Number:       {invoice_number}", 11, False),
         (f"Billing Cycle:        {billing_month or 'N/A'}", 11, False),
-        (f"Payment Mode:         {payment_mode}", 11, False),
+        (f"Payment Mode:         {'Cash' if cash else (payment_mode or '').replace('_', ' ').title().replace('Upi', 'UPI')}", 11, False),
         (f"Payment Number:       {payment_number}", 11, False),
-        (f"Transaction / UTR:    {transaction_ref or 'Verified System Credit'}", 11, False),
+        (f"Transaction / UTR:    {transaction_ref or ('Cash received by the PG' if cash else '-')}", 11, False),
         (f"Amount Paid:          INR {amount:,.2f}", 13, True),
         ("", 8, False),
-        ("STATUS: PAID / SETTLED", 12, True),
+        ("STATUS: PAID", 12, True),
         ("", 8, False),
         ("--------------------------------------------------------------------------------", 10, False),
         ("This is a computer-generated digital receipt and requires no physical signature.", 9, False),

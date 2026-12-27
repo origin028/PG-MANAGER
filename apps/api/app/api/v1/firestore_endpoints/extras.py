@@ -333,6 +333,7 @@ def receipt_pdf(receipt_id: str, current_user: FSUser = Depends(get_current_fs_u
         resident_name=p.get("resident_name") or "Resident", property_name=prop.get("name") or "PG",
         issued_at=f"{to_local(p.get('paid_at') or p.get('created_at')).replace('T', ' ')} {now_local().tzname()}",
         transaction_ref=p.get("bank_reference"), billing_month=p.get("billing_month"),
+        property_address=", ".join(x for x in (prop.get("address_line1"), prop.get("city"), prop.get("state"), prop.get("pincode")) if x) or None,
     )
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="receipt_{number}.pdf"'})

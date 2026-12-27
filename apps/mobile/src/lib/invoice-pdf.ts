@@ -36,6 +36,7 @@ const pdfText = (s: string) =>
   String(s)
     .replace(/₹/g, "Rs. ")
     .replace(/[•·]/g, " - ")
+    .replace(/[\u0900-\u0DFF]+(?:[\s\u0900-\u0DFF]*[\u0900-\u0DFF])?/g, "(name in app)")
     .replace(/[^\x20-\x7E]/g, " ")
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
@@ -144,7 +145,9 @@ export function buildInvoicePdfBytes(d: InvoicePdfData, logo: JpegInfo | null): 
     text(M, H - 50, "SMART GROUP PGs", 19, true, "1 1 1");
     text(M, H - 68, d.propertyName || "Resident Invoice", 11, false, "0.78 0.90 0.83");
   }
-  rightText(W - M, H - 48, "INVOICE", 18, true, "1 1 1");
+  // Fully paid is a receipt; anything still owed is an invoice.
+  const paidUp = d.remainingBalance <= 0 && d.amountPaid > 0;
+  rightText(W - M, H - 48, paidUp ? "RECEIPT" : "INVOICE", 18, true, "1 1 1");
   rightText(W - M, H - 66, d.invoiceNumber, 10, false, "0.78 0.90 0.83");
 
   // Status pill
