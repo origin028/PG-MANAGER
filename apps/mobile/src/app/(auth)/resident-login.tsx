@@ -15,14 +15,14 @@ import { color, space, type } from "@/lib/theme";
 
 const PHOTO = require("../../../assets/images/pg_property_02.jpg"); // twin-sharing room
 
-/** Resident sign-in: mobile number -> 6-digit code sent to the registered email -> in. */
+/** Resident sign-in: email or mobile + password, or a 6-digit code sent to their email (never by SMS). */
 export default function ResidentLogin() {
   const { signInWithTokens } = useSession();
   const { t } = useI18n();
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
-  const [step, setStep] = useState<"phone" | "otp" | "password">(mode === "password" ? "password" : "phone");
+  const [step, setStep] = useState<"phone" | "otp" | "password">(mode === "code" ? "phone" : "password");
   const [password, setPassword] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,11 +31,12 @@ export default function ResidentLogin() {
   const digits = phone.replace(/\D/g, "").slice(-10);
   const isEmail = phone.includes("@");
   const identifier = isEmail ? phone.trim().toLowerCase() : digits;
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(phone.trim());
 
   async function requestCode() {
     setBusy(true); setError(null);
     try {
-      const d = await api<{ email_masked?: string }>("/auth/resident/login/otp/request", { method: "POST", json: { phone: digits }, auth: false });
+      const d = await api<{ email_masked?: string }>("/auth/resident/login/otp/request", { method: "POST", json: { email: identifier }, auth: false });
       setSentTo(d.email_masked ?? t("login.yourEmail"));
       setStep("otp");
     } catch (e) {
@@ -58,7 +59,7 @@ export default function ResidentLogin() {
   async function verify() {
     setBusy(true); setError(null);
     try {
-      const d = await api<{ access_token: string; refresh_token: string }>("/auth/resident/login/otp/verify", { method: "POST", json: { phone: digits, otp }, auth: false });
+      const d = await api<{ access_token: string; refresh_token: string }>("/auth/resident/login/otp/verify", { method: "POST", json: { email: identifier, otp }, auth: false });
       await signInWithTokens(d.access_token, d.refresh_token, "resident_mobile");
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -75,9 +76,9 @@ export default function ResidentLogin() {
         <>
           <Title sub={t("login.subCode")}>{t("login.welcomeBack")}</Title>
           {DEMO && <DemoHint login="0000000000" password="0000000000" onUse={() => { setPhone("0000000000"); setPassword("0000000000"); setStep("password"); }} />}{/* DEMO-MODE */}
-          <Field label={t("common.mobileNumber")} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" maxLength={14} autoFocus />
+          <Field label={t("login.emailLabel")} value={phone} onChangeText={setPhone} keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress" maxLength={120} autoFocus />
           {error ? <ErrorBox message={error} /> : null}
-          <Button title={t("login.sendCode")} onPress={requestCode} loading={busy} disabled={digits.length !== 10} style={{ marginTop: space(2) }} />
+          <Button title={t("login.sendCode")} onPress={requestCode} loading={busy} disabled={!emailOk} style={{ marginTop: space(2) }} />
           <Pressable onPress={() => { setError(null); setStep("password"); }} style={{ marginTop: space(5), alignSelf: "center" }}>
             <Text style={[type.label, { color: color.ink }]}>{t("login.usePassword")}</Text>
           </Pressable>
@@ -93,7 +94,7 @@ export default function ResidentLogin() {
           <Pressable onPress={() => router.push(isEmail ? { pathname: "/set-password", params: { email: identifier } } : "/set-password")} style={{ marginTop: space(5), alignSelf: "center" }}>
             <Text style={[type.label, { color: color.ink }]}>{t("login.forgot")}</Text>
           </Pressable>
-          <Pressable onPress={() => { setError(null); setStep("phone"); }} style={{ marginTop: space(5), alignSelf: "center" }}>
+          <Pressable onPress={() => { setError(null); if (!isEmail) setPhone(""); setStep("phone"); }} style={{ marginTop: space(5), alignSelf: "center" }}>
             <Text style={[type.label, { color: color.ink }]}>{t("login.useCode")}</Text>
           </Pressable>
         </>

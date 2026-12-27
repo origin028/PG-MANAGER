@@ -481,12 +481,24 @@ def verify_resident_registration_otp(payload: RegisterOtpVerify):
 
 
 class ResidentOtpRequest(BaseModel):
-    phone: str = Field(min_length=10, max_length=15)
+    """The code always goes to the email. The app sends the email; older app versions send the phone,
+    which only finds the account (no SMS is ever sent)."""
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = Field(default=None, max_length=15)
 
 
-class ResidentOtpVerify(BaseModel):
-    phone: str = Field(min_length=10, max_length=15)
+class ResidentOtpVerify(ResidentOtpRequest):
     otp: str = Field(min_length=4, max_length=10)
+
+
+def _login_key(payload: ResidentOtpRequest) -> str:
+    """The account a sign-in code is for: the email, or for older apps the last 10 digits of the phone."""
+    if payload.email:
+        return str(payload.email).strip().lower()
+    digits = "".join(ch for ch in (payload.phone or "") if ch.isdigit())[-10:]
+    if len(digits) != 10:
+        raise BadRequestError("Enter the email on your account.")
+    return digits
 
 
 def _resident_user_by_phone(phone: str) -> Optional[dict]:
@@ -505,7 +517,7 @@ def _resident_user_by_phone(phone: str) -> Optional[dict]:
 def request_resident_login_otp(payload: ResidentOtpRequest):
     """Resident sign-in without a password: a 6-digit code goes to the email on their account.
     Answers the same way for unknown numbers, so it can't be used to find out who lives here."""
-    phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    phone = _login_key(payload)
     password_links.ensure_email_works()
     wait = hit(f"fs-login-otp-request:{phone}", 1, 60)
     if wait:
@@ -517,13 +529,13 @@ def request_resident_login_otp(payload: ResidentOtpRequest):
         get_email_provider().send_email(user["email"], "Your Smart Group PGs sign-in code",
                                         f"Your sign-in code is {otp}. It expires in 10 minutes.")
     # The same reply for every number: a masked email only for real accounts told strangers who lives here.
-    return APIResponse(success=True, message="If that number has an account, a code was sent.",
+    return APIResponse(success=True, message="If that email has an account, a code was sent.",
                         data={"email_masked": "the email on your account"})
 
 
 @router.post("/resident/login/otp/verify", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
 def verify_resident_login_otp(payload: ResidentOtpVerify):
-    phone = "".join(ch for ch in payload.phone if ch.isdigit())[-10:]
+    phone = _login_key(payload)
     user = _resident_user_by_phone(phone)
     _limit_code_guesses(f"fs-login-otp-verify:{phone}", user)
     if not user or not repo.consume_password_otp(f"login-{phone}", payload.otp):

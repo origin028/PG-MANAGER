@@ -42,18 +42,19 @@ export const en = {
 
   // Resident sign-in
   "login.welcomeBack": "Welcome back",
-  "login.subCode": "We'll send a 6-digit code to the email on your account.",
+  "login.subCode": "We'll email a 6-digit code to the email address on your account. No SMS is sent.",
+  "login.emailLabel": "Email on your account",
   "login.subPassword": "Sign in with your mobile number or email and your password.",
   "login.sendCode": "Send code",
   "login.usePassword": "Use password instead",
   "login.mobileOrEmail": "Mobile or email",
   "login.password": "Password",
   "login.forgot": "Set or forgot password?",
-  "login.useCode": "Use a code instead",
+  "login.useCode": "Email me a sign-in code instead",
   "login.enterCode": "Enter the code we sent to {to}.",
   "login.yourEmail": "your email",
   "login.codeUnavailable": "Sign-in by code is not available right now. Use your password instead.",
-  "login.noCode": "No code? Check spam and the number you typed. If you have just asked to join, you can sign in once your PG approves you.",
+  "login.noCode": "No code? Check your spam folder and the email you typed. If you have just asked to join, you can sign in once your PG approves you.",
   "login.footer": "Added by your PG? Check your email for a code, then tap \"Set or forgot password\". Joining a new PG? Choose \"Join a home\" on the first screen.",
 
   // Set / reset password with a code

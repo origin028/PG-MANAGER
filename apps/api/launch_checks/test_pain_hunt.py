@@ -389,3 +389,21 @@ def test_a_move_out_cannot_be_undone_once_the_bed_is_taken(http, a):
     r = http.post(f"{V}/residents/{res['id']}/checkout/undo", headers=a.owner, json={"reason": "Clicked by mistake"})
     assert r.status_code == 400 and "given to someone else" in r.text, r.text
     assert a.repo.get_resident(res["id"])["status"] == "CHECKED_OUT"
+
+
+# ------------------------------------------------------------------ codes only ever go to the email
+def test_sign_in_code_is_asked_for_by_email_and_sent_to_it(http, a):
+    from app.integrations.email import DevMockEmailProvider
+
+    a.resident(email="codes@test.in")
+    r = http.post(V + "/auth/resident/login/otp/request", json={"email": "Codes@Test.in"})
+    assert r.status_code == 200, r.text
+    known = r.json()["data"]
+    mail = DevMockEmailProvider._last_sent_emails.get("codes@test.in")
+    assert mail and "sign-in code" in str(mail).lower()
+    code = next(w for w in str(mail).replace(".", " ").split() if w.isdigit() and len(w) == 6)
+    r = http.post(V + "/auth/resident/login/otp/verify", json={"email": "codes@test.in", "otp": code})
+    assert r.status_code == 200, r.text
+    assert http.post(V + "/auth/resident/login/otp/request", json={}).status_code == 400
+    # The same reply for an unknown email, so the form can't be used to find out who lives here.
+    assert http.post(V + "/auth/resident/login/otp/request", json={"email": "nobody@test.in"}).json()["data"] == known
