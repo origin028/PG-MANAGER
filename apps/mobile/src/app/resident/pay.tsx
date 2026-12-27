@@ -579,7 +579,7 @@ export default function Pay() {
                   <Body muted>{t("pay.totalPaid", { total: rupees(i.amount), paid: rupees(i.paid_amount ?? i.amount - i.outstanding_balance) })}</Body>
                 ) : null}
                 <Body muted>{t("pay.due", { date: fmtDateDMY(i.due_date) })}</Body>
-                <Button title={t("pay.payUpi")} onPress={() => startUpiPay(i)} loading={busy === i.id} />
+                <Button title={t("pay.payUpi")} onPress={() => startUpiPay(i)} loading={busy === i.id} style={{ alignSelf: "stretch" }} />
                 <View style={{ flexDirection: "row", gap: space(2) }}>
                   <Button
                     title={t("pay.payCash")}
@@ -588,7 +588,7 @@ export default function Pay() {
                     loading={busy === `cash-${i.id}`}
                     onPress={() => confirmAction(t("pay.cashQ"), t("pay.cashQBody", { amount: rupees(i.outstanding_balance) }), t("pay.submitCash"), () => startCashPay(i), false, t("common.cancel"))}
                   />
-                  <Button title={t("pay.invoice")} variant="secondary" icon={<FilePdf size={17} color={color.ink} />} onPress={() => setInvoiceView(buildFromInvoice(i))} />
+                  <Button title={t("pay.invoice")} variant="secondary" icon={<FilePdf size={17} color={color.ink} />} onPress={() => setInvoiceView(buildFromInvoice(i))} style={{ flex: 1 }} />
                 </View>
               </Card>
             </Reveal>

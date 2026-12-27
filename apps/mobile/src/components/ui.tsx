@@ -173,7 +173,7 @@ export function Field({ label, error, hint, onFocus, onBlur, ...p }: TextInputPr
   const [focused, setFocused] = useState(false);
   const roomy = useRoomy();
   return (
-    <View style={{ marginBottom: space(4), maxWidth: roomy ? 520 : undefined }}>
+    <View style={{ marginBottom: space(4) }}>
       <Text style={[type.label, { color: color.ink, marginBottom: space(1.5) }]}>{label}</Text>
       <TextInput
         accessibilityLabel={label}

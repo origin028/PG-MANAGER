@@ -130,8 +130,8 @@ function buildLookup(residents: Res[]) {
 function TableHeader({ cols }: { cols: { label: string; width: number; align?: "left" | "center" | "right" }[] }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2.5), borderBottomWidth: 1, borderBottomColor: color.line }}>
-      {cols.map((c) => (
-        <Text key={c.label} style={[type.small, { width: c.width, color: color.ink3, fontWeight: "700", textAlign: c.align ?? "left" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
+      {cols.map((c, i) => (
+        <Text key={c.label} style={[type.small, { ...(i === 0 ? { flex: 1, minWidth: c.width } : { width: c.width }), color: color.ink3, fontWeight: "700", textAlign: c.align ?? "left" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
           {c.label}
         </Text>
       ))}
@@ -264,12 +264,12 @@ function OccupancyTable({ propertyId, propertyName, search }: { propertyId: stri
 
   return (
     <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
-        <View>
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5), flexGrow: 1 }}>
+        <View style={{ flexGrow: 1 }}>
           <TableHeader cols={OCC} />
           {rows.map((r, idx) => (
             <View key={r.key} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-              <Text style={[type.label, { width: OCC[0].width, color: r.residentName === "-" ? color.ink3 : color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
+              <Text style={[type.label, { flex: 1, minWidth: OCC[0].width, color: r.residentName === "-" ? color.ink3 : color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
               <Text style={[type.small, { width: OCC[1].width, color: color.ink2 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.propertyName}</Text>
               <Text style={[type.small, { width: OCC[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.roomNumber}</Text>
               <Text style={[type.small, { width: OCC[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.bedNumber}</Text>
@@ -377,12 +377,12 @@ function PaymentTable({ propertyId, propertyName, search, modeFilter }: { proper
 
   return (
     <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
-        <View>
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5), flexGrow: 1 }}>
+        <View style={{ flexGrow: 1 }}>
           <TableHeader cols={PAY} />
           {rows.map((r, idx) => (
             <View key={r.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-              <Text style={[type.label, { width: PAY[0].width, color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
+              <Text style={[type.label, { flex: 1, minWidth: PAY[0].width, color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.residentName}</Text>
               <Text style={[type.small, { width: PAY[1].width, color: color.ink2 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.propertyName}</Text>
               <Text style={[type.small, { width: PAY[2].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.roomNo}</Text>
               <Text style={[type.small, { width: PAY[3].width, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{r.mobileNo}</Text>

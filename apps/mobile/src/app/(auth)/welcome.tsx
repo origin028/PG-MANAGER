@@ -5,7 +5,7 @@ import { AccessibilityInfo, Platform, ScrollView, Text, View, type NativeScrollE
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Brand } from "@/components/brand";
 import { LanguagePicker } from "@/components/language-picker";
-import { LegalLinks } from "@/components/consent";
+import { AppFooter } from "@/components/consent";
 import { Reveal } from "@/components/motion";
 import { Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -200,8 +200,8 @@ function Actions() {
   return (
     <View style={{ gap: space(3) }}>
       {DEMO && <DemoEntry />}{/* DEMO-MODE */}
-      <Button title={t("welcome.liveHere")} onPress={() => router.push("/resident-login")} />
-      <Button title={t("welcome.join")} variant="secondary" onPress={() => router.push("/join")} />
+      <Button title={t("welcome.liveHere")} onPress={() => router.push("/resident-login")} style={{ alignSelf: "stretch" }} />
+      <Button title={t("welcome.join")} variant="secondary" onPress={() => router.push("/join")} style={{ alignSelf: "stretch" }} />
     </View>
   );
 }
@@ -221,7 +221,8 @@ export default function Welcome() {
             <PgPropertyGallery height={420} />
           </View>
         </View>
-        <View style={{ flex: 1, justifyContent: "center", paddingHorizontal: space(16) }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space(12), paddingTop: space(10), paddingBottom: space(6) }}>
+          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
           <View style={{ maxWidth: 440, width: "100%", gap: space(9) }}>
             <Reveal index={0}><Brand size={34} /></Reveal>
             <Reveal index={1}>
@@ -230,10 +231,10 @@ export default function Welcome() {
             </Reveal>
             <Reveal index={2}><Actions /></Reveal>
             <LanguagePicker />
-            <LegalLinks />
-            <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>{t("common.developedBy")}</Text>
           </View>
-        </View>
+          </View>
+          <AppFooter style={{ marginTop: space(10) }} />
+        </ScrollView>
       </View>
     );
   }
@@ -258,8 +259,7 @@ export default function Welcome() {
         </Reveal>
         <Reveal index={2}><Actions /></Reveal>
         <View style={{ alignSelf: "center" }}><LanguagePicker showLabel={false} /></View>
-        <LegalLinks />
-        <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>{t("common.developedBy")}</Text>
+        <AppFooter />
       </View>
     </SafeAreaView>
   );

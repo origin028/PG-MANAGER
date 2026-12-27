@@ -1,3 +1,4 @@
+import { AppFooter } from "@/components/consent";
 import { useState } from "react";
 import { Alert, Platform, Text, View } from "react-native";
 import { router } from "expo-router";
@@ -151,8 +152,7 @@ export default function Me() {
       )}
       {p.data ? <AccountSecurity /> : null}
       <Button title={t("common.signOut")} variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
-      <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Smart Group PGs</Body>
-      <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(1) }]}>{t("common.developedBy")}</Text>
+      <AppFooter style={{ marginTop: space(6) }} />
     </Screen>
   );
 }

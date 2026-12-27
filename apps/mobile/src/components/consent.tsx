@@ -31,6 +31,16 @@ export function ConsentBox({ checked, onChange }: { checked: boolean; onChange: 
 }
 
 /** Small "Privacy · Terms" links for signed-out screens. Nothing when the website address isn't set. */
+/** The page footer: Privacy Policy · Terms, then "Developed by Origin", centred as one block. */
+export function AppFooter({ style }: { style?: object }) {
+  return (
+    <View style={[{ alignItems: "center", gap: space(2), width: "100%" }, style]}>
+      <LegalLinks />
+      <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>Developed by Origin</Text>
+    </View>
+  );
+}
+
 export function LegalLinks() {
   if (!PRIVACY_URL) return null;
   const link = (label: string, url: string) => (

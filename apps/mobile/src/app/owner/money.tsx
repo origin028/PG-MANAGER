@@ -281,8 +281,8 @@ function PendingTab({
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left") => (
-    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
+  const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left", grow = false) => (
+    <Text style={[type.small, grow ? { flex: 1, minWidth: width } : { width }, { color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
   );
 
   return (
@@ -341,10 +341,10 @@ function PendingTab({
         <View style={{ gap: space(3) }}>
           {dues.length ? (
             <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
-              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
-                <View>
+              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5), flexGrow: 1 }}>
+                <View style={{ flexGrow: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
-                    {headerCell("Resident", COL.resident)}
+                    {headerCell("Resident", COL.resident, "left", true)}
                     {headerCell("Room No.", COL.room, "center")}
                     {headerCell("Month", COL.month, "center")}
                     {headerCell("Monthly Rent", COL.rent, "right")}
@@ -363,7 +363,7 @@ function PendingTab({
                     const iconBtn = { width: 34, height: 34, borderRadius: radius.sm, borderWidth: 1, borderColor: color.line, alignItems: "center" as const, justifyContent: "center" as const };
                     return (
                       <Reveal key={i.id} index={idx} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-                        <View style={{ width: COL.resident }}>
+                        <View style={{ flex: 1, minWidth: COL.resident }}>
                           <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{i.resident_name ?? "Resident"}</Text>
                           <Text style={[type.small, { color: late > 0 ? color.bad : color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                             {late > 0 ? `${late}d late` : `Due ${fmtDateDMY(i.due_date)}`} · {rupees(bal)}
@@ -400,10 +400,10 @@ function PendingTab({
           {awaiting.length ? (
             <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
               <Text style={[type.label, { color: color.ink, paddingHorizontal: space(3.5), paddingBottom: space(2) }]}>Waiting for you to confirm (check your bank or cash, then confirm under Confirm)</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
-                <View>
+              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5), flexGrow: 1 }}>
+                <View style={{ flexGrow: 1 }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
-                    {headerCell("Resident", COL.resident)}
+                    {headerCell("Resident", COL.resident, "left", true)}
                     {headerCell("Room No.", COL.room, "center")}
                     {headerCell("Month", COL.month, "center")}
                     {headerCell("Monthly Rent", COL.rent, "right")}
@@ -416,7 +416,7 @@ function PendingTab({
                     const modeUpper = (p.payment_mode ?? "").toUpperCase();
                     return (
                       <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-                        <View style={{ width: COL.resident }}>
+                        <View style={{ flex: 1, minWidth: COL.resident }}>
                           <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.resident_name ?? "Resident"}</Text>
                           <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{fmtDateDMY(p.created_at)}</Text>
                         </View>
@@ -493,8 +493,8 @@ function CollectedTab({
   const receipt = (p: Hist) =>
     downloadProtected(`/receipts/${p.receipt_id}/pdf`, `${p.receipt_number ?? "receipt"}.pdf`, "application/pdf").catch((e) => setError((e as Error).message));
 
-  const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left") => (
-    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
+  const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left", grow = false) => (
+    <Text style={[type.small, grow ? { flex: 1, minWidth: width } : { width }, { color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
   );
 
   return (
@@ -510,10 +510,10 @@ function CollectedTab({
       ) : null}
       {h.loading ? <LoadingCards /> : h.error && !h.isEmptyError ? <ErrorBox message={h.error} onRetry={h.reload} /> : rows.length ? (
         <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
-            <View>
+          <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5), flexGrow: 1 }}>
+            <View style={{ flexGrow: 1 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
-                {headerCell("Resident", COL.resident)}
+                {headerCell("Resident", COL.resident, "left", true)}
                 {headerCell("Room No.", COL.room, "center")}
                 {headerCell("Month", COL.month, "center")}
                 {headerCell("Monthly Rent", COL.rent, "right")}
@@ -526,7 +526,7 @@ function CollectedTab({
                 const ref = p.bank_reference || p.utr_number || p.transaction_ref;
                 return (
                   <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
-                    <View style={{ width: COL.resident }}>
+                    <View style={{ flex: 1, minWidth: COL.resident }}>
                       <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.resident_name ?? "Resident"}</Text>
                       <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                         {fmtDateDMY(p.paid_at ?? p.created_at)}{ref ? ` · ${ref}` : ""}
