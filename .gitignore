@@ -116,3 +116,6 @@ test3.txt
 # Accidentally generated files / temporary artifacts
 gr.py
 t *
+
+# Local notes for Claude (never commit)
+CLAUDE.md
