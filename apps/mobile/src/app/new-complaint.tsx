@@ -8,10 +8,11 @@ import { ApiError, api } from "@/lib/api";
 import { SNAPSHOT, appendFile, pickImage, type Picked } from "@/lib/upload";
 import { color, radius, space, type } from "@/lib/theme";
 
-const CATS = ["CLEANING", "ELECTRICAL", "PLUMBING", "WIFI", "FOOD", "CARPENTRY", "OTHER"];
+const CATS = ["CLEANING", "ELECTRICAL", "PLUMBING", "WIFI", "FOOD", "CARPENTRY", "SAFETY", "OTHER"];
+const LABELS: Record<string, string> = { WIFI: "Wi-Fi", SAFETY: "Safety or theft" };
 
 export default function NewComplaint() {
-  const [category, setCategory] = useState("CLEANING");
+  const [category, setCategory] = useState("OTHER");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [photo, setPhoto] = useState<Picked | null>(null);
@@ -48,7 +49,7 @@ export default function NewComplaint() {
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
         {CATS.map((c) => {
           const on = c === category;
-          const label = c === "WIFI" ? "Wi-Fi" : c.charAt(0) + c.slice(1).toLowerCase();
+          const label = LABELS[c] ?? c.charAt(0) + c.slice(1).toLowerCase();
           return (
             <Choice key={c} label={label} on={on} onPress={() => setCategory(c)} />
           );

@@ -152,7 +152,8 @@ def create_my_complaint(payload: ComplaintCreateRequest, current_user: FSUser = 
         resident_id=r["id"], resident_name=r.get("full_name", ""), room_number=r.get("room_number", ""),
         category=payload.category, title=payload.title, description=payload.description, photo_path=payload.photo_path or None,
     )
-    ops.notify_owners(c["company_id"], title=f"New complaint: {payload.title}",
+    urgent = (payload.category or "").upper() == "SAFETY"
+    ops.notify_owners(c["company_id"], title=f"{'Safety issue' if urgent else 'New complaint'}: {payload.title}",
                       body=f"{r.get('full_name')} (Room {r.get('room_number') or '-'}) reported: {payload.title}.",
                       kind="COMPLAINT", link="/manage/complaints", dedupe_key=f"COMPLAINT:{r['id']}", property_id=c.get("property_id"))
     return APIResponse(success=True, message="Complaint sent.", data=c)

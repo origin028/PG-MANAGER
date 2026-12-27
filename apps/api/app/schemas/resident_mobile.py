@@ -282,7 +282,7 @@ class ResidentPropertyDetailsResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 VALID_COMPLAINT_CATEGORIES = {
-    "ELECTRICAL", "PLUMBING", "CLEANING", "WIFI", "FOOD", "CARPENTRY", "OTHER"
+    "ELECTRICAL", "PLUMBING", "CLEANING", "WIFI", "FOOD", "CARPENTRY", "SAFETY", "OTHER"
 }
 VALID_COMPLAINT_PRIORITIES = {"LOW", "MEDIUM", "HIGH", "EMERGENCY"}
 

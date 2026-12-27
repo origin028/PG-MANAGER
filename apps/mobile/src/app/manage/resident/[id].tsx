@@ -65,6 +65,11 @@ type Deposit = {
   refund_if_moving_out_today: string;
   retained_by_policy: string;
   entries: { type: string; amount: string; note?: string; at: string }[];
+  /** The move-out settlement, once they have left. */
+  settlement?: {
+    check_out_date?: string; deposit_held?: number; kept_by_policy?: number; unpaid_dues?: number; damage_charges?: number;
+    damage_reason?: string | null; deducted_from_deposit?: number; refund?: number; balance_owed?: number; advance_credit?: number;
+  } | null;
 };
 
 type Panel = null | "edit" | "move" | "deposit" | "checkout" | "reject" | "password";
@@ -391,6 +396,7 @@ export default function ResidentDetail() {
 
   const d = r.data;
   const active = d?.status === "ACTIVE" || d?.status === "NOTICE_PERIOD";
+  const left = d?.status === "CHECKED_OUT" || d?.status === "MOVED_OUT";
 
   return (
     <Screen onRefresh={refresh} refreshing={r.refreshing}>
@@ -416,13 +422,30 @@ export default function ResidentDetail() {
       ) : (
         d && (
           <>
+            {/* A moved-out resident: what was settled, not their rent and KYC to-dos */}
+            {left && dep.data?.settlement ? (() => {
+              const st = dep.data.settlement;
+              return (
+                <Card tone="cream" style={{ paddingVertical: space(2), marginBottom: space(3) }}>
+                  <Text style={[type.label, { color: color.ink, paddingVertical: space(1.5) }]}>Moved out on {fmtDate(st.check_out_date ?? d.actual_check_out_date)}</Text>
+                  <Row label="Deposit held" value={rupees(Number(st.deposit_held || 0))} />
+                  {Number(st.kept_by_policy) > 0 ? <Row label="Kept under the move-out rule" value={rupees(Number(st.kept_by_policy))} /> : null}
+                  {Number(st.unpaid_dues) > 0 ? <Row label="Unpaid dues" value={rupees(Number(st.unpaid_dues))} /> : null}
+                  {Number(st.damage_charges) > 0 ? <Row label={`Damage${st.damage_reason ? ` (${st.damage_reason})` : ""}`} value={rupees(Number(st.damage_charges))} /> : null}
+                  {Number(st.advance_credit) > 0 ? <Row label="Rent paid in advance" value={rupees(Number(st.advance_credit))} /> : null}
+                  <Divider />
+                  <Row label="Refund due to them" value={rupees(Number(st.refund || 0))} />
+                  {Number(st.balance_owed) > 0 ? <Row label="They still owe" value={rupees(Number(st.balance_owed))} /> : null}
+                </Card>
+              );
+            })() : null}
             {/* Top Room & Stay Card */}
             <Card style={{ paddingVertical: space(2) }}>
               <Row label="Room / bed" value={d.room_number ? `Room ${d.room_number}, bed ${d.bed_number}` : "Not assigned"} />
               <Divider />
               <Row
-                label="Monthly rent"
-                value={d.room_number || d.monthly_rent ? `${rupees(d.monthly_rent)} / mo` : "Set when you assign a bed"}
+                label={left ? "Last monthly rent" : "Monthly rent"}
+                value={d.room_number || d.monthly_rent ? `${rupees(d.monthly_rent)} / mo` : left ? "-" : "Set when you assign a bed"}
               />
               <Divider />
               <Row label="Security deposit" value={rupees(Number(d.security_deposit || 0))} />
@@ -657,7 +680,7 @@ export default function ResidentDetail() {
                       <Body style={{ fontWeight: "600" }}>KYC verification</Body>
                       <View style={{ flexDirection: "row", gap: space(1), alignItems: "center" }}>
                         <Badge label={d.kyc_status === "SUBMITTED" ? "Ready to check" : nice(d.kyc_status ?? "PENDING")} tone={statusTone(d.kyc_status)} />
-                        {d.kyc_days_left != null ? <Badge label={d.kyc_days_left > 0 ? `${d.kyc_days_left}d left` : "Overdue"} tone={d.kyc_days_left <= 2 ? (d.kyc_days_left > 0 ? "warn" : "bad") : "neutral"} /> : null}
+                        {!left && d.kyc_days_left != null ? <Badge label={d.kyc_days_left > 0 ? `${d.kyc_days_left}d left` : "Overdue"} tone={d.kyc_days_left <= 2 ? (d.kyc_days_left > 0 ? "warn" : "bad") : "neutral"} /> : null}
                       </View>
                     </View>
                     <Divider />
@@ -670,7 +693,7 @@ export default function ResidentDetail() {
                     ) : null}
                   </Card>
 
-                  {d.kyc_status === "PENDING" && !d.kyc_submitted ? (
+                  {!left && d.kyc_status === "PENDING" && !d.kyc_submitted ? (
                     <Body muted style={{ marginBottom: space(3), fontSize: 14 }}>
                       Waiting for {d.full_name.split(" ")[0]} to upload ID documents in the resident app.
                     </Body>
@@ -693,7 +716,7 @@ export default function ResidentDetail() {
               );
             })()}
 
-            {d.kyc_status !== "VERIFIED" ? (
+            {d.kyc_status !== "VERIFIED" && !left ? (
               <View style={{ gap: space(2), marginTop: space(3) }}>
                 <Segmented value={panel === "reject" ? "reject" : "verify"} onChange={(v) => setPanel(v === "reject" ? "reject" : null)} options={[{ value: "verify", label: "Verify" }, { value: "reject", label: "Reject" }]} />
                 {panel === "reject" ? (
