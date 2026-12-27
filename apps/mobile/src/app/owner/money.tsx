@@ -361,7 +361,7 @@ function PendingTab({
                         <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{monthlyRent !== undefined ? rupees(monthlyRent) : "-"}</Text>
                         <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(i.paid_amount)}</Text>
                         <View style={{ width: COL.mode, alignItems: "center" }}>
-                          <Badge label={waitingOn(i) > 0 ? `${rupees(waitingOn(i))} to confirm` : i.paid_amount > 0 ? "Partial" : "Pending"} tone={waitingOn(i) > 0 ? "neutral" : "warn"} />
+                          <Badge label={waitingOn(i) > 0 ? `${rupees(waitingOn(i))} to confirm` : i.paid_amount > 0 ? "Part paid" : "Unpaid"} tone={waitingOn(i) > 0 ? "neutral" : "warn"} />
                         </View>
                         <View style={{ width: COL.actions, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space(1.5) }}>
                           <SmallButton label="Collect Cash" tone="light" onPress={() => { setBill(null); setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "", key: newFormKey() }); setError(null); }} />
@@ -735,7 +735,7 @@ export default function PaymentsTab() {
             </View>
           </View>
 
-          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Pending" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm" }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Unpaid" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm" }]} />
           <View style={{ height: space(4) }} key={`spacer-${key}`} />
           {tab === "dues" ? (
             <PendingTab key={key} propertyId={current} search={search} fromDate={fromDate} toDate={toDate} onUpdated={reloadOv} />

@@ -422,7 +422,7 @@ export default function Reports() {
                 { label: "Available", value: occ.data ? String(occ.data.available_beds) : "-" },
                 { label: "Occupancy", value: occ.data ? `${Math.round(occ.data.occupancy_rate_percent)}%` : "-", highlight: "#9fd9b8" },
                 { label: "Collected", value: fin.data?.current ? rupees(fin.data.current.collected) : "-" },
-                { label: "Pending", value: fin.data?.current ? rupees(fin.data.current.unpaid_now) : "-", highlight: (fin.data?.current?.unpaid_now ?? 0) > 0 ? "#ffb4ab" : undefined },
+                { label: "Still due", value: fin.data?.current ? rupees(fin.data.current.unpaid_now) : "-", highlight: (fin.data?.current?.unpaid_now ?? 0) > 0 ? "#ffb4ab" : undefined },
               ].map((st) => (
                 <View key={st.label} style={{ width: wide ? "16.66%" : "33.33%", paddingRight: space(2) }}>
                   <Text style={{ fontSize: 19, lineHeight: 24, fontWeight: "700", color: st.highlight ?? onBrandBlack, fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit>

@@ -61,7 +61,8 @@ const TODOS: ToDo[] = [
 
 /** One PG at a glance in "Your PGs". Tapping it focuses the whole app on that PG. */
 function HomeCard({ h, onPress, width, photo }: { h: HomeRow; onPress: () => void; width: number | `${number}%`; photo: number }) {
-  const todo = h.signups_waiting + h.kyc_to_verify + (h.cash_to_confirm ?? 0) + h.open_complaints + h.access_paused;
+  // The same things "Needs your attention" counts, plus sign-ups, so a PG card never disagrees with the home list.
+  const todo = h.signups_waiting + h.kyc_to_verify + (h.upi_to_confirm ?? 0) + (h.cash_to_confirm ?? 0) + h.open_complaints + h.access_paused;
   return (
     <Springy fx="hover" onPress={() => { tap(); onPress(); }} accessibilityLabel={`Open ${h.name}`} scaleTo={0.985}
       style={{ width, backgroundColor: color.card, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: color.line }}>
@@ -280,7 +281,7 @@ export default function Home() {
       <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between" }}>
         <View>
           <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: "700", color: s.rent_due ? color.bad : color.ink, fontVariant: ["tabular-nums"] }}>{rupees(s.rent_due)}</Text>
-          <Text style={[type.small, { color: color.ink3 }]}>Still due</Text>
+          <Text style={[type.small, { color: color.ink3 }]}>Still due, all months</Text>
         </View>
         <Text style={[type.small, { color: color.ink3 }]}>{billed ? `${collectedPct}% collected` : "No rent billed yet"}</Text>
       </View>
@@ -318,7 +319,7 @@ export default function Home() {
   ) : (
     <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
       <CheckCircle size={22} color={color.ok} weight="fill" />
-      <Body style={{ flex: 1 }}>All caught up. Nothing needs you right now.</Body>
+      <Body style={{ flex: 1 }}>{s?.signups_waiting ? "Nothing else needs you. Just the sign-ups above." : "All caught up. Nothing needs you right now."}</Body>
     </Card>
   );
 

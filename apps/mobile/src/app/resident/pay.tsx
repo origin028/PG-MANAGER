@@ -104,7 +104,10 @@ const monthOf = (p: Payment) => {
 const payStatusLabel = (raw?: string): string => {
   const s = (raw ?? "").toUpperCase();
   if (s === "SUCCESS" || s === "PAID") return "Paid";
-  if (s === "PENDING" || s === "PENDING_VERIFICATION" || s === "SUBMITTED") return "Pending";
+  // "Pending" meant three things; say which one it is.
+  if (s === "PENDING_VERIFICATION" || s === "SUBMITTED") return "Waiting for PG to confirm";
+  if (s === "PENDING") return "Unpaid";
+  if (s === "PARTIALLY_PAID") return "Part paid";
   if (s === "FAILED" || s === "REJECTED") return "Failed";
   if (s === "CANCELLED") return "Cancelled";
   return pretty(raw);
@@ -532,7 +535,7 @@ export default function Pay() {
                   <Text style={[type.label, { color: color.ink, fontSize: 16, flex: 1 }]}>
                     {i.invoice_type ? `${pretty(i.invoice_type)} · ` : ""}{monthName(i.billing_month)}
                   </Text>
-                  <Badge label="Pending" tone="warn" />
+                  <Badge label="Unpaid" tone="warn" />
                 </View>
                 <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(i.outstanding_balance)}</Text>
                 <Body muted>{pendingCash
