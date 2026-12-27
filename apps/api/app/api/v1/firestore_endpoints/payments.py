@@ -74,6 +74,11 @@ def _out(p: dict) -> dict:
         "is_settled": p["status"] == "SUCCESS", "paid_at": p.get("paid_at"), "billing_month": p.get("billing_month"),
         "receipt_id": p["id"] if p["status"] == "SUCCESS" else None,
         "receipt_number": f"RCPT-{p['id'][:8].upper()}" if p["status"] == "SUCCESS" else None,
+        # The resident said they paid (cash requests count as said). An open UPI attempt nobody reported is
+        # just someone who opened their UPI app.
+        "reported_paid": bool(p.get("alerted")) or (p.get("method") or "").upper() == "CASH",
+        "resident_reference": p.get("upi_txn_id") or p.get("upi_approval_ref"),
+        "room_number": p.get("room_number"),
     }
 
 
@@ -307,8 +312,7 @@ def reconcile_upi_payment(payment_id: str, payload: ReconcileRequest, current_us
     if (p_cur.get("method") or "UPI").upper() == "CASH":
         raise BadRequestError("Cash payments must be confirmed or rejected through the cash confirmation workflow.")
     if payload.action == "APPROVE":
-        if not (payload.bank_reference or "").strip():
-            raise BadRequestError("Enter the bank reference (UTR) to confirm.")
+        ops.check_bank_reference(payload.bank_reference)
         p, newly_settled = ops.settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
         if not newly_settled:
             raise BadRequestError("This payment is already confirmed.")
@@ -335,8 +339,7 @@ def admin_settle_upi_payment(payment_id: str, payload: SettleRequest, current_us
     p_cur = _own_payment(payment_id, current_user)
     if (p_cur.get("method") or "UPI").upper() == "CASH":
         raise BadRequestError("Cash payments must be confirmed through the cash confirmation workflow.")
-    if not payload.bank_reference.strip():
-        raise BadRequestError("Enter the bank reference (UTR) to confirm.")
+    ops.check_bank_reference(payload.bank_reference)
     p, newly_settled = ops.settle_payment(payment_id, bank_reference=payload.bank_reference, notes=payload.notes)
     if newly_settled:
         _audit("PAYMENT_CONFIRMED", p, current_user)
@@ -427,20 +430,19 @@ def admin_request_cash_payment(payload: CashAdminRequest, current_user: FSUser =
     if not resident or resident.get("property_id") != payload.property_id:
         raise NotFoundError("Resident not found in this PG.")
     billing_month = parsed_due.isoformat()[:7]
-    p, created = ops.open_admin_cash_payment(
-        resident,
-        billing_month=billing_month,
-        amount=payload.amount,
-        notes=payload.notes,
-        key=payload.idempotency_key,
-    )
-    if created:
-        _audit("CASH_PAYMENT_REQUESTED", p, current_user, invoice_type="RENT")
-    return APIResponse(
-        success=True,
-        message="Cash payment recorded and awaiting manual confirmation." if created else "Cash payment is already pending confirmation.",
-        data=_out(p),
-    )
+    if billing_month > ops.this_month():
+        raise BadRequestError("Rent for a future month can't be recorded yet. Record it once that month's bill is out.")
+    bill = ops.resolve_bill(f"{resident['id']}:{billing_month}")
+    if not bill:
+        raise BadRequestError(f"There is no rent bill for {billing_month} for this resident.")
+    # Cash the owner or manager has in hand is final straight away, like Record payment on a bill:
+    # there is nobody else to confirm it.
+    p, still_due = ops.collect_on_bill(bill, resident, amount=payload.amount, method="CASH", bank_reference=None,
+                                       notes=(payload.notes or "").strip() or None, key=payload.idempotency_key)
+    _audit("PAYMENT_RECORDED", p, current_user, invoice_type="RENT", bill_id=bill["id"])
+    left = f" {ops._inr(still_due)} is still due." if still_due > 0 else ""
+    return APIResponse(success=True, message=f"Cash recorded.{left}",
+                       data={**_out(p), "remaining_balance": still_due})
 
 
 @router.post("/cash/initiate", status_code=status.HTTP_201_CREATED)
@@ -528,6 +530,11 @@ def collect_payment(payload: CollectRequest, current_user: FSUser = Depends(requ
     resident = repo.get_resident(payload.resident_id)
     if not resident:
         raise NotFoundError("Resident not found.")
+    if not bill["id"].startswith("chg_") and bill["billing_month"] > ops.this_month():
+        raise BadRequestError("Rent for a future month can't be recorded yet. Record it once that month's bill is out.")
+    mode = (payload.payment_mode or "CASH").upper()
+    if mode != "CASH":
+        ops.check_bank_reference(payload.transaction_reference)
     p, still_due = ops.collect_on_bill(
         bill, resident, amount=payload.collect_amount, method=(payload.payment_mode or "CASH").upper(),
         bank_reference=(payload.transaction_reference or "").strip() or None, key=payload.idempotency_key,

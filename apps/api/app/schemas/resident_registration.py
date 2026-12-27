@@ -137,7 +137,7 @@ class ResidentApprovalActionRequest(BaseModel):
     room_id: Optional[uuid.UUID] = None
     bed_id: Optional[uuid.UUID] = None
     monthly_rent: Optional[Rupees] = None
-    security_deposit: Optional[float] = None
+    security_deposit: Optional[Rupees] = None
     check_in_date: Optional[date] = None
     rent_due_day: Optional[int] = Field(default=None, ge=1, le=28, description="Day of the month rent is due (1-28)")
 

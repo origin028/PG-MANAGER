@@ -103,7 +103,10 @@ def get_my_invoices(current_user: FSUser = Depends(require_active_resident)):
     identified as "{resident_id}:{billing_month}" so /payments/upi/initiate can parse it back
     without a lookup table. Matches pay.tsx's Invoice shape and its "INV-YYYYMM..." regex."""
     r = _my_resident(current_user)
-    waiting = {(p.get("charge_id") or p.get("billing_month")) for p in repo.list_waiting_payments(r["id"])}
+    # A bill waits only on money someone said was paid: a cash request, or a UPI payment the resident
+    # reported. Merely opening the UPI app and coming back must not block paying (Pay reuses that attempt).
+    waiting = {(p.get("charge_id") or p.get("billing_month")) for p in repo.list_waiting_payments(r["id"])
+               if p.get("alerted") or (p.get("method") or "").upper() == "CASH"}
     out = []
     for bill in ops.resident_open_bills(r, repo.list_rent_payments(r["id"], ops.this_month())):
         outstanding = max(0.0, round(float(bill["amount"]) - float(bill.get("paid_amount") or 0), 2))

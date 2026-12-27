@@ -87,15 +87,24 @@ def _rent_paid(payments: list[dict], resident_id: str, month: str) -> float:
                      and p.get("status") == "SUCCESS" and not p.get("charge_id")), 2)
 
 
+def rent_for(resident: dict, month: str) -> float:
+    """The rent a resident owes for `month`. A rent change applies from the next month, so the month it was
+    changed in keeps the rent it had (stored as rent_pinned); every other month uses their monthly rent."""
+    pin = resident.get("rent_pinned") or {}
+    if pin.get("month") == month:
+        return float(pin.get("amount") or 0)
+    return float(resident.get("monthly_rent") or 0)
+
+
 def rent_invoice(resident: dict, payments: list[dict], billing_month: Optional[str] = None,
                  paid: Optional[float] = None) -> Optional[dict]:
     """A month's rent for one resident (this month's by default), or None if they don't pay rent yet
     (no rent set, or they move in later). Nobody is late before the day they moved in. `paid`: the rent
     already paid that month, when the caller knows it (then `payments` is not looked at)."""
-    rent = float(resident.get("monthly_rent") or 0)
+    month = billing_month or this_month()
+    rent = rent_for(resident, month)
     if rent <= 0 or resident.get("status") not in LIVE_STATUSES:
         return None
-    month = billing_month or this_month()
     joined = to_local(resident.get("check_in_date"))[:10]
     if joined[:7] > month:
         return None
@@ -306,6 +315,20 @@ def normalize_bank_reference(raw: Optional[str]) -> Optional[str]:
     return out or None
 
 
+def check_bank_reference(raw: Optional[str]) -> str:
+    """A bank or UPI reference the owner typed, refused when it can't be a real one. A UPI reference (UTR)
+    is the 12-digit number in the bank app; other bank references mix letters and digits."""
+    ref = normalize_bank_reference(raw)
+    if not ref:
+        raise BadRequestError("Enter the bank reference (UTR) to confirm.")
+    if ref.isdigit():
+        if len(ref) != 12:
+            raise BadRequestError(f"A UPI reference (UTR) is the 12-digit number in your bank app. This one has {len(ref)} digits.")
+    elif len(ref) < 6 or sum(c.isdigit() for c in ref) < 4:
+        raise BadRequestError("That doesn't look like a bank reference. Copy the UTR from your bank app.")
+    return ref
+
+
 def _claim_bank_reference(txn, company_id: str, utr: str, payment_id: str, typed: Optional[str] = None) -> tuple:
     """Reads (no writes) the one document that says which payment a UTR settled, so two payments can never
     both use it, even at the same moment. Payments confirmed before these documents existed are found by
@@ -343,7 +366,7 @@ def settle_payment(payment_id: str, *, bank_reference: str, notes: Optional[str]
         if charge:
             total = float(charge["amount"])
         else:  # the rent may have changed since the resident paid: the first payment always fits
-            rent = float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0)
+            rent = rent_for(get_resident(p["resident_id"]) or {}, p["billing_month"])
             total = max(rent, amount)
         if paid + amount > total + 0.005:
             raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so confirming ₹{amount:,.0f} more would overpay it. "
@@ -496,7 +519,7 @@ def settle_cash_payment(payment_id: str, *, notes: Optional[str] = None) -> tupl
         if charge:
             total = float(charge["amount"])
         else:
-            rent = float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0)
+            rent = rent_for(get_resident(p["resident_id"]) or {}, p["billing_month"])
             total = max(rent, amount)
         if paid + amount > total + 0.005:
             raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so confirming ₹{amount:,.0f} more would overpay it. "
@@ -543,7 +566,7 @@ def settle_upi_webhook_payment(
             raise ConflictError(f"Payment cannot be settled from status '{p.get('status')}'.")
         _, claim, claim_doc = _claim_bank_reference(txn, p["company_id"], clean_utr, p["id"], bank_reference)
         paid, charge, record = _read_bill(txn, resident_id=p["resident_id"], month=p["billing_month"], charge_id=p.get("charge_id"))
-        total = float(charge["amount"]) if charge else max(float((get_resident(p["resident_id"]) or {}).get("monthly_rent") or 0), expected)
+        total = float(charge["amount"]) if charge else max(rent_for(get_resident(p["resident_id"]) or {}, p["billing_month"]), expected)
         if paid + expected > total + 0.005:
             raise ConflictError(f"₹{paid:,.0f} is already recorded on this bill, so settling ₹{expected:,.0f} more would overpay it.")
         patch = {"status": "SUCCESS", "bank_reference": clean_utr, "paid_at": now_iso(), "notes": "Settled via bank UPI webhook",
@@ -619,7 +642,7 @@ def open_admin_cash_payment(
                 return existing, False
             raise ConflictError("A UPI payment is already pending verification for this rent bill.")
         paid, _, _ = _read_bill(txn, resident_id=resident["id"], month=billing_month, charge_id=None)
-        rent_total = float(resident.get("monthly_rent") or 0)
+        rent_total = rent_for(resident, billing_month)
         if billing_month == this_month() and rent_total > 0:
             remaining = round(rent_total - paid, 2)
             if remaining <= 0:
@@ -696,6 +719,10 @@ def resident_payment_update(payment_id: str, resident_id: str, status: str, deta
         p = _with_id(ref.get(transaction=txn))
         if p.get("status") == "SUCCESS" or p.get("reconcile_notes"):
             return p
+        if status in ("CANCELLED", "FAILED") and p.get("alerted") and p.get("status") == "PENDING_VERIFICATION":
+            # They told the owner the money was sent: only the owner, who can see the bank, may close it now.
+            raise ConflictError("You told your PG this payment was made, so it can't be cancelled here. "
+                                "Ask your PG to check their bank.")
         patch = {**(details or {}), "status": status}
         if status == "PENDING_VERIFICATION" and p.get("status") != status:
             lock, waiting = _lock_resident_pending(txn, resident_id)
@@ -1062,7 +1089,7 @@ def finance_report_slow(company_id: str, property_id: Optional[str], month: str,
             return carried[r["id"], m]
         if start <= m < current and (left or "")[:7] != m:
             return rent_paid.get((r["id"], m), 0.0)  # the month ended with nothing owed
-        return float(r.get("monthly_rent") or 0)
+        return rent_for(r, m)
 
     def summary(m: str) -> dict:
         paid = [x for x in payments if to_local(x.get("paid_at") or x.get("created_at"))[:7] == m]

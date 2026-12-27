@@ -182,7 +182,8 @@ def finance(company_id: str, property_id: Optional[str], month: str, months: int
             return x.carried[r["id"]] / 100
         if start <= m < current and (left or "")[:7] != m:
             return x.rent_paid.get(r["id"], 0) / 100  # the month ended with nothing owed
-        return float(r.get("monthly_rent") or 0)
+        pin = r.get("rent_pinned") or {}  # same rule as ops.rent_for: a change applies from the next month
+        return float(pin.get("amount") or 0) if pin.get("month") == m else float(r.get("monthly_rent") or 0)
 
     def summary(m: str) -> dict:
         x = mon(m)

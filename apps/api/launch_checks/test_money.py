@@ -97,7 +97,11 @@ def test_arrears_keep_the_rent_of_their_month(http, a, fs, since):
     fs.data["residents"][res["id"]]["check_in_date"] = f"{_shift(MONTH, -1)}-01"
     assert http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"monthly_rent": 9500}).status_code == 200
     bills = _owner_bills(http, a, res)
-    assert (bills[_shift(MONTH, -1)]["amount"], bills[MONTH]["amount"]) == (8000, 9500)
+    # A rent change applies from next month: the month it is made in keeps the rent it was billed at.
+    assert (bills[_shift(MONTH, -1)]["amount"], bills[MONTH]["amount"]) == (8000, 8000)
+    from app.firestore_db import ops
+
+    assert ops.rent_for(fs.data["residents"][res["id"]], _shift(MONTH, 1)) == 9500
 
 
 def test_migration_can_list_arrears_without_writing(a, since):
@@ -130,7 +134,7 @@ def test_cash_then_upi_or_manual_never_overpays(http, a):
     res, me = a.resident()
     p = _initiate(http, me, _rent(http, a, res))
     assert _collect(http, a, res, _rent(http, a, res), 8000).status_code == 201
-    r = _settle(http, a, p["payment_id"], "UTR-CASH-1")
+    r = _settle(http, a, p["payment_id"], "UTR-CASH-0001")
     assert r.status_code == 409 and "already recorded" in r.text, r.text
     assert http.post(V + "/payments/manual", headers=a.owner, json={"resident_id": res["id"], "amount": 1}).status_code == 400
     assert _collect(http, a, res, _rent(http, a, res), 1).status_code == 400
@@ -139,12 +143,12 @@ def test_cash_then_upi_or_manual_never_overpays(http, a):
 def test_a_confirmed_payment_never_changes_again(http, a):
     res, me = a.resident()
     p = _initiate(http, me, _rent(http, a, res))
-    assert _settle(http, a, p["payment_id"], "UTR-A").status_code == 200
-    assert _settle(http, a, p["payment_id"], "UTR-A").status_code == 200  # the same request again is harmless
+    assert _settle(http, a, p["payment_id"], "UTR-A-0001").status_code == 200
+    assert _settle(http, a, p["payment_id"], "UTR-A-0001").status_code == 200  # the same request again is harmless
     assert http.post(f"{V}/payments/upi/{p['payment_id']}/reconcile", headers=a.owner,
                      json={"action": "REJECT", "notes": "x"}).status_code == 400
     got = a.repo.get_payment(p["payment_id"])
-    assert (got["status"], got["bank_reference"]) == ("SUCCESS", "UTR-A")
+    assert (got["status"], got["bank_reference"]) == ("SUCCESS", "UTR-A-0001")
 
 
 def test_one_utr_settles_one_payment_however_it_is_typed(http, a, fs):
@@ -164,8 +168,8 @@ def test_a_utr_confirmed_before_the_claim_documents_still_counts(http, a, fs):
     r1, m1 = a.resident()
     r2, m2 = a.resident(phone="9876500002", bed=1)
     p1, p2 = _initiate(http, m1, _rent(http, a, r1)), _initiate(http, m2, _rent(http, a, r2))
-    fs.data["payments"][p1["payment_id"]].update(status="SUCCESS", bank_reference="OLD-77")  # settled by an older version
-    assert _settle(http, a, p2["payment_id"], "old-77").status_code == 409
+    fs.data["payments"][p1["payment_id"]].update(status="SUCCESS", bank_reference="OLD-7700")  # settled by an older version
+    assert _settle(http, a, p2["payment_id"], "old-7700").status_code == 409
 
 
 # ------------------------------------------------------------------ 3.7 deposits

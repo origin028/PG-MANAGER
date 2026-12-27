@@ -37,7 +37,7 @@ LIVE = ("ACTIVE", "NOTICE_PERIOD")
 MOVE_OUT_BALANCE = "MOVE_OUT_BALANCE"
 R_FIELDS = ("full_name", "phone", "room_id", "room_number", "bed_id", "bed_number", "check_in_date", "created_at",
             "status", "approval_status", "kyc_status", "kyc_submitted", "kyc_due_at", "portal_enabled", "portal_reason",
-            "monthly_rent", "rent_due_day", "actual_check_out_date", "rent_carried")
+            "monthly_rent", "rent_pinned", "rent_due_day", "actual_check_out_date", "rent_carried")
 B_FIELDS = ("resident_id", "resident_name", "resident_phone", "room_number", "invoice_number", "invoice_type",
             "amount", "paid_amount", "due_date", "billing_month", "notes", "carried", "closed_at_checkout", "created_at")
 META = ("built_at", "version", "gen", "property_id", "company_id", "month", "shard")

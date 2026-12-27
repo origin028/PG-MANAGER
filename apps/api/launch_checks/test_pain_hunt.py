@@ -1,0 +1,160 @@
+"""Launch checks for the Wave 1 fixes from the user pain hunt (see "PG Manager - Fix Plan.pdf"). Each test names
+the problem number from the findings report, on the same in-memory Firestore as test_firestore_security.py.
+
+    cd apps/api
+    .venv/bin/pytest launch_checks/test_pain_hunt.py -v
+"""
+from launch_checks.test_firestore_security import MONTH, V, _join, a, b, fs, http  # noqa: F401 -- fixtures
+
+
+def _shift(month, by):
+    y, m = map(int, month.split("-"))
+    m += by
+    y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+    return f"{y:04d}-{m:02d}"
+
+
+def _rent_bill(http, a, res):
+    rows = http.get(f"{V}/invoices?property_id={a.pg['id']}", headers=a.owner).json()["data"]
+    return next(b for b in rows if b["resident_id"] == res["id"] and b["billing_month"] == MONTH and b["invoice_type"] == "RENT")
+
+
+def _initiate(http, me, res):
+    r = http.post(V + "/payments/upi/initiate", headers=me, json={"invoice_id": f"{res['id']}:{MONTH}"})
+    assert r.status_code == 201, r.text
+    return r.json()["data"]
+
+
+def _cash(http, a, res, amount, due):
+    return http.post(V + "/payments/cash/request", headers=a.owner, json={
+        "property_id": a.pg["id"], "resident_id": res["id"], "amount": amount, "due_date": due})
+
+
+# ------------------------------------------------------------------ M2: a reported payment keeps its record
+def test_a_payment_the_resident_reported_cannot_be_cancelled_by_them(http, a):
+    res, me = a.resident()
+    p = _initiate(http, me, res)
+    assert http.post(f"{V}/payments/upi/{p['payment_id']}/return", headers=me).status_code == 200  # "I've paid"
+    r = http.post(f"{V}/payments/upi/{p['payment_id']}/cancel", headers=me)
+    assert r.status_code == 409 and "Ask your PG" in r.text, r.text
+    r = http.post(V + "/payments/upi/response", headers=me, json={"payment_id": p["payment_id"], "status": "FAILURE"})
+    assert r.status_code == 409, r.text
+    assert a.repo.get_payment(p["payment_id"])["status"] == "PENDING_VERIFICATION"
+    # The owner can still confirm it with the bank reference.
+    r = http.post(f"{V}/payments/upi/{p['payment_id']}/admin-settle", headers=a.owner, json={"bank_reference": "412345678901"})
+    assert r.status_code == 200, r.text
+    assert _rent_bill(http, a, res)["status"] == "PAID"
+
+
+def test_an_attempt_nobody_reported_can_still_be_cancelled(http, a):
+    res, me = a.resident()
+    p = _initiate(http, me, res)
+    assert http.post(f"{V}/payments/upi/{p['payment_id']}/cancel", headers=me).status_code == 200
+    assert a.repo.get_payment(p["payment_id"])["status"] == "CANCELLED"
+
+
+# ------------------------------------------------------------------ M3: opening the UPI app is not a payment
+def test_opening_the_upi_app_and_coming_back_does_not_block_paying(http, a):
+    res, me = a.resident()
+    p = _initiate(http, me, res)
+    mine = next(b for b in http.get(V + "/resident/invoices", headers=me).json()["data"] if b["invoice_type"] == "RENT")
+    assert (mine["status"], mine["can_pay"]) == ("UNPAID", True)
+    assert _initiate(http, me, res)["payment_id"] == p["payment_id"]  # Pay again reuses the same attempt
+    listed = http.get(f"{V}/payments?property_id={a.pg['id']}", headers=a.owner).json()["data"]["items"]
+    assert [x["reported_paid"] for x in listed if x["id"] == p["payment_id"]] == [False]
+    http.post(f"{V}/payments/upi/{p['payment_id']}/return", headers=me)
+    mine = next(b for b in http.get(V + "/resident/invoices", headers=me).json()["data"] if b["invoice_type"] == "RENT")
+    assert (mine["status"], mine["can_pay"]) == ("PENDING_VERIFICATION", False)
+    listed = http.get(f"{V}/payments?property_id={a.pg['id']}", headers=a.owner).json()["data"]["items"]
+    assert [x["reported_paid"] for x in listed if x["id"] == p["payment_id"]] == [True]
+
+
+# ------------------------------------------------------------------ M6, M9: owner cash
+def test_owner_cash_is_paid_at_once_and_never_above_what_is_owed(http, a):
+    res, _ = a.resident()
+    r = _cash(http, a, res, 3000, f"{MONTH}-10")
+    assert r.status_code == 201, r.text
+    assert r.json()["data"]["status"] == "SUCCESS" and r.json()["data"]["remaining_balance"] == 5000
+    bill = _rent_bill(http, a, res)
+    assert (bill["paid_amount"], bill["status"] in ("PARTIALLY_PAID", "OVERDUE")) == (3000, True)
+    r = _cash(http, a, res, 50000, f"{MONTH}-10")
+    assert r.status_code == 400 and "more than what's due" in r.text, r.text
+
+
+def test_owner_cash_for_a_future_month_is_refused(http, a):
+    res, _ = a.resident()
+    r = _cash(http, a, res, 8000, f"{_shift(MONTH, 5)}-01")
+    assert r.status_code == 400 and "future month" in r.text, r.text
+    r = http.post(V + "/payments/collect", headers=a.owner, json={
+        "resident_id": res["id"], "invoice_id": f"{res['id']}:{_shift(MONTH, 1)}", "property_id": a.pg["id"], "collect_amount": 8000})
+    assert r.status_code == 400 and "future month" in r.text, r.text
+    assert not [p for p in a.repo.list_payments(a.pg["id"]) if p.get("resident_id") == res["id"]]
+
+
+# ------------------------------------------------------------------ M7: references that can't be real
+def test_a_bank_reference_must_look_like_one(http, a):
+    res, me = a.resident()
+    p = _initiate(http, me, res)
+    url = f"{V}/payments/upi/{p['payment_id']}/admin-settle"
+    for bad in ("ok", "61234567890", "FAKE", "1234567890123"):
+        r = http.post(url, headers=a.owner, json={"bank_reference": bad})
+        assert r.status_code == 400, (bad, r.text)
+    assert "11 digits" in http.post(url, headers=a.owner, json={"bank_reference": "61234567890"}).text
+    r = http.post(V + "/payments/collect", headers=a.owner, json={
+        "resident_id": res["id"], "invoice_id": f"{res['id']}:{MONTH}", "property_id": a.pg["id"], "collect_amount": 100,
+        "payment_mode": "UPI", "transaction_reference": "ok"})
+    assert r.status_code == 400, r.text
+    assert http.post(url, headers=a.owner, json={"bank_reference": "6123 4567 8901"}).status_code == 200
+
+
+# ------------------------------------------------------------------ D1: deposit at approval is held
+def test_the_deposit_typed_at_approval_is_held(http, a):
+    r = _join(http, a, "9123400001", "joiner@test.in")
+    assert r.status_code == 200, r.text
+    rid = r.json()["data"]["resident_id"]
+    r = http.post(f"{V}/residents/{rid}/approve", headers=a.owner, json={
+        "room_id": a.room["id"], "bed_id": a.beds[2]["id"], "monthly_rent": 9000, "rent_due_day": 5, "security_deposit": 18000})
+    assert r.status_code == 200, r.text
+    held = http.get(f"{V}/residents/{rid}/deposit", headers=a.owner).json()["data"]
+    assert held["deposit_held"] == 18000, held
+
+
+# ------------------------------------------------------------------ B2: a rent change applies from next month
+def test_a_rent_change_keeps_this_months_bill(http, a, fs):
+    res, _ = a.resident()
+    fs.data["residents"][res["id"]]["check_in_date"] = f"{_shift(MONTH, -2)}-01"
+    assert http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"monthly_rent": 12000}).status_code == 200
+    assert _rent_bill(http, a, res)["amount"] == 8000
+    from app.firestore_db import ops
+
+    assert ops.rent_for(fs.data["residents"][res["id"]], _shift(MONTH, 1)) == 12000
+    # A second change in the same month still leaves this month's bill alone.
+    assert http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"monthly_rent": 9000}).status_code == 200
+    assert _rent_bill(http, a, res)["amount"] == 8000
+
+
+def test_correcting_the_rent_of_someone_who_just_joined_applies_now(http, a):
+    res, _ = a.resident()  # joined today, nothing paid yet: the owner is fixing what they typed
+    assert http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"monthly_rent": 8500}).status_code == 200
+    assert _rent_bill(http, a, res)["amount"] == 8500
+
+
+def test_a_rent_change_after_paying_part_of_this_month_keeps_the_bill(http, a):
+    res, _ = a.resident()
+    assert _cash(http, a, res, 2000, f"{MONTH}-10").status_code == 201
+    assert http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"monthly_rent": 12000}).status_code == 200
+    bill = _rent_bill(http, a, res)
+    assert (bill["amount"], bill["paid_amount"]) == (8000, 2000)
+
+
+# ------------------------------------------------------------------ B4: honest message for another PG's bed
+def test_moving_to_a_bed_in_another_pg_says_so(http, a, b):
+    res, _ = a.resident()
+    pg2 = a.repo.create_property(company_id=a.co["id"], name="PG1 second", code="P1B")
+    room2 = a.repo.create_room(property_id=pg2["id"], room_number="G1", total_beds=1)
+    bed2 = a.repo.create_bed(property_id=pg2["id"], room_id=room2["id"], room_number="G1", bed_number="A", monthly_rent=8000)
+    r = http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"bed_id": bed2["id"]})
+    assert r.status_code == 400 and "another PG" in r.text, r.text
+    # Another company's bed is never described.
+    r = http.patch(f"{V}/residents/{res['id']}", headers=a.owner, json={"bed_id": b.beds[0]["id"]})
+    assert r.status_code == 400 and "another PG" not in r.text, r.text

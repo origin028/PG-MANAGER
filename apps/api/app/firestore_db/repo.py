@@ -25,7 +25,7 @@ from app.core.security import clean_identifier, get_password_hash, verify_passwo
 from app.firestore_db import summaries
 from app.firestore_db.client import db
 from app.firestore_db.fsutil import (
-    is_repeat, month_start_utc, newest, newest_first_id, run_transaction, stream_all, this_month, today_iso,
+    is_repeat, month_start_utc, newest, newest_first_id, run_transaction, stream_all, this_month, to_local, today_iso,
 )
 
 # ---------------------------------------------------------------------------
@@ -910,11 +910,14 @@ def _plan_bed(txn, resident: dict, bed_id: str, room_id: Optional[str] = None) -
     `resident` needs id, company_id, property_id and, for a move, its current status and bed_id."""
     ref = db().collection("beds").document(_doc_key(bed_id))
     bed = ref.get(transaction=txn).to_dict()
-    if not bed or bed.get("is_active") is False or bed.get("property_id") != resident["property_id"]:
+    if not bed or bed.get("is_active") is False:
         raise BadRequestError(BED_TAKEN)
     prop = db().collection("properties").document(bed["property_id"]).get(transaction=txn).to_dict()
     if not prop or prop.get("company_id") != resident["company_id"] or prop.get("is_active") is False:
         raise BadRequestError(BED_TAKEN)
+    if bed.get("property_id") != resident["property_id"]:
+        # Only said for the business's own beds, so another company's beds stay invisible.
+        raise BadRequestError("That bed is in another PG. Residents can only move to a bed in their own PG for now.")
     if room_id and room_id != bed.get("room_id"):
         raise BadRequestError("That bed is not in the selected room.")
     room = db().collection("rooms").document(bed["room_id"]).get(transaction=txn).to_dict()
@@ -1396,11 +1399,31 @@ def edit_resident(resident_id: str, patch: dict, *, actor: Optional[dict] = None
                 ops += deposit_ops
                 write_audit("DEPOSIT_CORRECTED", company_id=r["company_id"], resource_id=resident_id, actor=actor,
                             details={"from": r.get("security_deposit"), "to": held["security_deposit"]}, txn=txn)
+        if "monthly_rent" in fields and round(float(fields["monthly_rent"] or 0), 2) != round(float(r.get("monthly_rent") or 0), 2):
+            if pin := _rent_pin(txn, r):
+                fields["rent_pinned"] = pin
         change = {**fields, "updated_at": now_iso()}
         _apply(txn, ops + [("update", ref, change), *summaries.resident_ops(r, summaries.merged(r, change))])
 
     run_txn(run)
     return get_resident(resident_id) or {}
+
+
+def _rent_pin(txn, r: dict) -> Optional[dict]:
+    """A rent change applies from next month (as the edit form says): this month's bill keeps the rent it
+    had. Not for someone who joined this month and has paid nothing yet: then the owner is correcting the
+    rent they typed. Reads only."""
+    month = this_month()
+    old = float(r.get("monthly_rent") or 0)
+    if old <= 0 or (r.get("rent_pinned") or {}).get("month") == month:
+        return None
+    joined = to_local(r.get("check_in_date") or r.get("created_at"))[:7]
+    if not joined or joined > month:
+        return None
+    ledger = db().collection("rent_ledger").document(f"{r['id']}:{month}").get(transaction=txn).to_dict() or {}
+    if joined == month and float(ledger.get("paid_amount") or 0) <= 0:
+        return None
+    return {"month": month, "amount": old}
 
 
 def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = False, actor: Optional[dict] = None) -> dict:

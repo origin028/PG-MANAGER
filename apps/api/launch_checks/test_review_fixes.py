@@ -211,7 +211,7 @@ def test_payment_mode_must_be_one_the_app_offers(http, a, fs, mode, code):
     res, _ = a.resident()
     r = http.post(V + "/payments/collect", headers=a.owner, json={
         "resident_id": res["id"], "invoice_id": f"{res['id']}:{MONTH}", "property_id": a.pg["id"], "collect_amount": 100,
-        "payment_mode": mode})
+        "payment_mode": mode, "transaction_reference": "UTR-MODE-0001"})
     assert r.status_code == code, r.text
     from app.firestore_db.summaries import COL
 

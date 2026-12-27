@@ -554,16 +554,16 @@ def test_confirming_twice_does_not_rewrite_a_paid_payment(http, a):
     res, me = a.resident()
     p = _pay(http, me, f"{res['id']}:{MONTH}")
     url = f"{V}/payments/upi/{p['payment_id']}/admin-settle"
-    assert http.post(url, headers=a.owner, json={"bank_reference": "UTR-1"}).status_code == 200
-    http.post(url, headers=a.owner, json={"bank_reference": "UTR-2"})
-    assert a.repo.get_payment(p["payment_id"])["bank_reference"] == "UTR-1"
+    assert http.post(url, headers=a.owner, json={"bank_reference": "UTR-000001"}).status_code == 200
+    http.post(url, headers=a.owner, json={"bank_reference": "UTR-000002"})
+    assert a.repo.get_payment(p["payment_id"])["bank_reference"] == "UTR-000001"
 
 
 def test_same_bank_reference_cannot_settle_two_payments(http, a):
     r1, m1 = a.resident()
     r2, m2 = a.resident(phone="9876500002", bed=1)
     codes = [http.post(f"{V}/payments/upi/{_pay(http, m, r['id'] + ':' + MONTH)['payment_id']}/admin-settle", headers=a.owner,
-                       json={"bank_reference": "UTR-SAME"}).status_code for r, m in ((r1, m1), (r2, m2))]
+                       json={"bank_reference": "UTR-SAME-0001"}).status_code for r, m in ((r1, m1), (r2, m2))]
     assert codes[1] in (400, 409)
 
 

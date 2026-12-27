@@ -228,6 +228,11 @@ def approve_resident_registration(resident_id: str, payload: ResidentApprovalAct
     )
     repo.write_audit("SIGNUP_APPROVED", company_id=current_user.company_id, resource_id=resident_id, actor=_actor(current_user),
                      details={"bed_id": doc.get("bed_id"), "monthly_rent": doc.get("monthly_rent")})
+    if payload.security_deposit and payload.security_deposit > 0:
+        # The deposit typed on the approval screen is money received: hold it now, or move-out refunds nothing.
+        held = repo.record_deposit(resident_id, float(payload.security_deposit), note="Deposit received at joining",
+                                   actor=_actor(current_user), key=f"approve:{resident_id}")
+        doc = {**doc, "security_deposit": held["deposit_held"]}
     doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident approved.", data=_detail(doc))
 
