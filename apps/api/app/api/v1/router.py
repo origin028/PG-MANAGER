@@ -39,6 +39,9 @@ if FIRESTORE:
     from app.api.v1.firestore_endpoints import privacy as privacy_module
 
     resident_mobile.router.include_router(privacy_module.resident_router)
+    from app.api.v1.firestore_endpoints import jobs as jobs_module
+
+    jobs_router = jobs_module.router
     public_router.include_router(privacy_module.public_router)
 else:
     from app.api.v1.endpoints import (
@@ -59,6 +62,7 @@ else:
     leads_router, public_router, receipts_router = leads.router, public.router, receipts.router
     expenses_router, users_router, notices_router = expenses.router, users.router, notices.router
     audit_logs_router = audit_logs.router
+    jobs_router = None
 
 v1_router = APIRouter()
 
@@ -94,3 +98,5 @@ v1_router.include_router(settings_ep.router, prefix="/settings", tags=["Settings
 v1_router.include_router(attendance.router, prefix="/attendance", tags=["Attendance (Fingerprint)"])
 if audit_logs_router is not None:
     v1_router.include_router(audit_logs_router, prefix="/audit-logs", tags=["Audit & Security"])
+if jobs_router is not None:
+    v1_router.include_router(jobs_router, prefix="/jobs", tags=["Scheduled jobs"])

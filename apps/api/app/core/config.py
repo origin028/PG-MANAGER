@@ -174,6 +174,12 @@ class Settings(BaseSettings):
     # DATA_BACKEND=firestore: sign-in and password-reset code emails per day, counted apart from sign-ups so an
     # abused sign-up form can't stop residents signing in. Keep the two together below the provider's daily quota.
     LOGIN_CODE_EMAILS_DAILY: int = 1000
+    # Rent reminder emails per day, all PGs together (the rest of the provider's daily quota). Past it, residents
+    # still get the phone and in-app reminder.
+    RENT_REMINDER_EMAILS_DAILY: int = 300
+    # DATA_BACKEND=firestore: the shared secret Cloud Scheduler sends (X-Jobs-Secret header) to start the daily
+    # jobs over HTTP (POST /api/v1/jobs/rent-reminders). Empty: those endpoints are switched off (404).
+    JOBS_SECRET: str = ""
     # Refuse ID photos sent without the "I agree" consent. Off until every phone runs an app that sends it.
     REQUIRE_ID_PHOTO_CONSENT: bool = False
     # LOGIN_MAX_ATTEMPTS counts per account and address; this is the ceiling across all addresses.
