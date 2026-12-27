@@ -73,7 +73,7 @@ export function WebShell({ mode, children }: { mode: Role; children: ReactNode }
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg }}>
       <View style={{ width: 236, backgroundColor: color.card, borderRightWidth: 1, borderRightColor: color.line }}>
         <View style={{ paddingHorizontal: space(5), paddingTop: space(5), paddingBottom: space(4) }}>
-          <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={17} sub={role} />
+          <Brand suffix={mode === "owner" ? "Admin" : "PGs"} size={14} sub={role} />
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: space(3), paddingBottom: space(6) }}>
           {nav.map((g, gi) => (
