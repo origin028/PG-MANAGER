@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import { Image, type ImageSource } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { CONTENT_MAX, NarrowContext, useRoomy, useWide } from "@/lib/layout";
+import { CONTENT_MAX, MAX_FONT_SCALE, NarrowContext, useRoomy, useWide } from "@/lib/layout";
 import { Springy } from "@/components/motion";
 import { brandBlack, color, onBrandBlack, radius, space, type } from "@/lib/theme";
 import { fx } from "@/lib/fx";
@@ -156,12 +156,12 @@ export function Button({
       fx="press"
       disabled={off}
       onPress={() => { tap(); onPress(); }}
-      style={[s.btn, roomy ? { height: 42 } : null, fit, { backgroundColor: c.bg, borderColor: c.border }, style]}
+      style={[s.btn, roomy ? { minHeight: 42 } : null, fit, { backgroundColor: c.bg, borderColor: c.border }, style]}
     >
       {loading ? <ActivityIndicator color={c.fg} /> : (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
           {icon}
-          <Text style={[type.label, { color: c.fg, fontSize: roomy ? 14 : 15 }]} numberOfLines={1}>{title}</Text>
+          <Text style={[type.label, { color: c.fg, fontSize: roomy ? 14 : 15, textAlign: "center", flexShrink: 1 }]} numberOfLines={2} maxFontSizeMultiplier={MAX_FONT_SCALE}>{title}</Text>
         </View>
       )}
     </Springy>
@@ -177,6 +177,7 @@ export function Field({ label, error, hint, onFocus, onBlur, ...p }: TextInputPr
       <TextInput
         accessibilityLabel={label}
         placeholderTextColor={color.ink3}
+        maxFontSizeMultiplier={MAX_FONT_SCALE}
         onFocus={(e) => { setFocused(true); onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); onBlur?.(e); }}
         style={[
@@ -184,7 +185,7 @@ export function Field({ label, error, hint, onFocus, onBlur, ...p }: TextInputPr
           { borderColor: color.field, backgroundColor: color.card, color: color.ink },
           focused ? { borderColor: color.accent, ...(Platform.OS === "web" ? { outlineStyle: "none", boxShadow: `0 0 0 2px ${color.accent}` } as object : null) } : null,
           error ? { borderColor: color.bad } : null,
-          p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null,
+          p.multiline ? { minHeight: 110, paddingTop: 14, textAlignVertical: "top" } : null,
         ]}
         {...p}
       />
@@ -307,7 +308,7 @@ export function StatStrip({ items, tone = "white", style }: { items: { label: st
     <View style={[{ flexDirection: "row", backgroundColor: brand ? brandBlack : color.card, borderRadius: radius.lg, borderWidth: 1, borderColor: brand ? brandBlack : color.line, paddingVertical: space(4) }, style]}>
       {items.map((it, i) => (
         <View key={it.label} style={{ flex: 1, paddingHorizontal: space(wide ? 5 : 3.5), borderLeftWidth: i ? 1 : 0, borderLeftColor: line }}>
-          <Text style={{ fontSize: wide ? 24 : 20, lineHeight: wide ? 30 : 26, fontWeight: "700", letterSpacing: -0.5, color: it.tone ?? (brand ? onBrandBlack : color.ink), fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit>{it.value}</Text>
+          <Text style={{ fontSize: wide ? 24 : 20, lineHeight: wide ? 30 : 26, fontWeight: "700", letterSpacing: -0.5, color: it.tone ?? (brand ? onBrandBlack : color.ink), fontVariant: ["tabular-nums"] }} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={MAX_FONT_SCALE}>{it.value}</Text>
           <Text style={[type.small, { color: brand ? "#ffffffb8" : color.ink3 }]}>{it.label}</Text>
         </View>
       ))}
@@ -320,8 +321,9 @@ export function StatStrip({ items, tone = "white", style }: { items: { label: st
  * reaches these. See `safe`/`input`/`chip` call sites below, which merge the live color in. */
 const s = StyleSheet.create({
   card: { borderRadius: radius.lg, padding: space(4) },
-  btn: { height: 48, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: space(4), borderWidth: 1 },
-  input: { height: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space(3.5), fontSize: 16 },
+  // minHeight, not height: with a large system text size the label grows and must not be clipped.
+  btn: { minHeight: 48, paddingVertical: 10, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: space(4), borderWidth: 1 },
+  input: { minHeight: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space(3.5), fontSize: 16 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingVertical: space(2.5), gap: space(4) },
-  chip: { paddingHorizontal: space(3.5), height: 36, borderRadius: radius.sm, borderWidth: 1, borderColor: "transparent", justifyContent: "center" },
+  chip: { paddingHorizontal: space(3.5), minHeight: 36, paddingVertical: 6, borderRadius: radius.sm, borderWidth: 1, borderColor: "transparent", justifyContent: "center" },
 });

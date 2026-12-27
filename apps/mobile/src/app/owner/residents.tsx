@@ -1,13 +1,13 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
-import { CaretRight, MagnifyingGlass, Plus, UserCheck, Users, X } from "phosphor-react-native";
+import { CaretRight, MagnifyingGlass, Plus, UserCheck, Users, X } from "@/components/icons";
 import { Reveal } from "@/components/motion";
 import { Divider, Header, NoPropertyState, PropertyPicker, SmallButton } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, LoadingCards, Screen, Segmented, statusTone } from "@/components/ui";
 import { fmtDateDMY } from "@/lib/dates";
 import { fx } from "@/lib/fx";
-import { useWide } from "@/lib/layout";
+import { useStacked, useWide } from "@/lib/layout";
 import { listOf, useProperties } from "@/lib/owner";
 import { color, radius, space, type } from "@/lib/theme";
 import { useData, usePaged } from "@/lib/use-data";
@@ -38,6 +38,7 @@ export default function ResidentsTab() {
   const [search, setSearch] = useState("");
   useEffect(() => { const t = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   const wide = useWide();
+  const stacked = useStacked();
 
   const qParam = search ? `&q=${encodeURIComponent(search)}` : "";
   const list = usePaged<R>(current ? `/residents?status=${status}&property_id=${current}&page=1&page_size=50${qParam}` : null);
@@ -135,7 +136,7 @@ export default function ResidentsTab() {
 
       {current ? (
         <>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), height: 46, marginBottom: space(3), maxWidth: wide ? 420 : undefined }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), minHeight: 46, marginBottom: space(3), maxWidth: wide ? 420 : undefined }}>
             <MagnifyingGlass size={18} color={color.ink3} />
             <TextInput
               value={q}
@@ -168,13 +169,13 @@ export default function ResidentsTab() {
         <NoPropertyState title="No PG added yet" body="Add your first PG property to start adding and managing residents." />
       ) : list.error && !list.isEmptyError ? <ErrorBox message={list.error} onRetry={list.reload} /> : items.length ? (
         <Card style={{ paddingVertical: space(1), paddingHorizontal: space(wide ? 3 : 2.5) }}>
-          {/* Column headers */}
-          <View style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(2.5), gap: space(wide ? 2 : 1.5), borderBottomWidth: 1, borderBottomColor: color.line }}>
+          {/* Column headers. Large text or a very narrow window stacks each row instead (below). */}
+          {stacked ? null : <View style={{ flexDirection: "row", alignItems: "center", paddingVertical: space(2.5), gap: space(wide ? 2 : 1.5), borderBottomWidth: 1, borderBottomColor: color.line }}>
             <Text style={[type.small, { flex: 1, color: color.ink3, fontWeight: "700", fontSize: wide ? 13 : 11.5 }]} numberOfLines={1}>Name</Text>
             <Text style={[type.small, { width: wide ? 110 : 40, color: color.ink3, fontWeight: "700", textAlign: "center", fontSize: wide ? 13 : 11.5 }]} numberOfLines={1}>Room</Text>
             <Text style={[type.small, { width: wide ? 130 : 76, color: color.ink3, fontWeight: "700", textAlign: "center", fontSize: wide ? 13 : 11.5 }]} numberOfLines={1} adjustsFontSizeToFit>Joining Date</Text>
             <Text style={[type.small, { width: wide ? 110 : 82, color: color.ink3, fontWeight: "700", textAlign: "right", fontSize: wide ? 13 : 11.5 }]} numberOfLines={1}>Status</Text>
-          </View>
+          </View>}
           {items.map((r, i) => (
             <Reveal key={r.id} index={i} from={8}>
               {i ? <Divider /> : null}
@@ -185,6 +186,17 @@ export default function ResidentsTab() {
                 onPress={() => router.push({ pathname: "/manage/resident/[id]", params: { id: r.id } })}
                 style={{ flexDirection: "row", alignItems: "center", gap: space(wide ? 2 : 1.5), minHeight: 54, paddingVertical: space(2), borderRadius: radius.sm }}
               >
+                {stacked ? (
+                  <View style={{ flex: 1, gap: space(1) }}>
+                    <Text style={[type.label, { color: color.ink, fontSize: 13.5 }]} numberOfLines={2}>{r.full_name}</Text>
+                    <Text style={[type.small, { color: color.ink2, fontVariant: ["tabular-nums"] }]}>
+                      Room {r.room_number || "-"} · Joined {fmtDateDMY(r.check_in_date)}
+                    </Text>
+                    <View style={{ alignSelf: "flex-start" }}>
+                      <Badge label={statusLabel(r.status)} tone={statusTone(r.status)} />
+                    </View>
+                  </View>
+                ) : <>
                 <Text style={[type.label, { flex: 1, color: color.ink, fontSize: wide ? 14 : 13.5 }]} numberOfLines={1}>{r.full_name}</Text>
                 <Text style={[type.small, { width: wide ? 110 : 40, color: color.ink2, textAlign: "center", fontSize: wide ? 13 : 12, fontVariant: ["tabular-nums"] }]} numberOfLines={1}>
                   {r.room_number || "-"}
@@ -197,6 +209,7 @@ export default function ResidentsTab() {
                     <Badge label={statusLabel(r.status)} tone={statusTone(r.status)} />
                   </View>
                 </View>
+                </>}
               </Pressable>
             </Reveal>
           ))}

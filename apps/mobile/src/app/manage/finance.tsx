@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { ArrowRight, CaretLeft, CaretRight, TrendUp } from "phosphor-react-native";
+import { ArrowRight, CaretLeft, CaretRight, TrendUp } from "@/components/icons";
 import { AreaChart, Chip, Donut, FlowBars, Ring, compact, useTween, type Unit } from "@/components/charts";
 import { Header, NoPropertyState, PropertyPicker, nice } from "@/components/kit";
 import { ProgressBar } from "@/components/motion";
@@ -155,7 +155,7 @@ export default function Finance() {
               tone={m.key === "spent" || m.key === "unpaid_now" ? color.warn : color.accent}
             />
             {focusMonth !== c.month && !hover ? (
-              <Pressable onPress={() => goMonth(focusMonth)} style={{ flexDirection: "row", alignItems: "center", gap: space(2), alignSelf: "flex-start", backgroundColor: color.accent, borderRadius: radius.md, paddingHorizontal: space(3.5), height: 38 }}>
+              <Pressable onPress={() => goMonth(focusMonth)} style={{ flexDirection: "row", alignItems: "center", gap: space(2), alignSelf: "flex-start", backgroundColor: color.accent, borderRadius: radius.md, paddingHorizontal: space(3.5), minHeight: 38, paddingVertical: space(1.5) }}>
                 <Text style={[type.label, { color: color.onAccent }]}>Open {label(focusMonth)} in full</Text>
                 <ArrowRight size={16} color={color.onAccent} />
               </Pressable>

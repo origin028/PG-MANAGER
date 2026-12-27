@@ -1,7 +1,7 @@
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo, X } from "phosphor-react-native";
+import { CheckCircle, FilePdf, MagnifyingGlass, Phone, Plus, Receipt, Wallet, WhatsappLogo, X } from "@/components/icons";
 import { DatePickerField } from "@/components/date-picker-field";
 import { Header, NoPropertyState, PropertyPicker, SmallButton, money, nice } from "@/components/kit";
 import { Reveal, toast } from "@/components/motion";
@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 import { downloadProtected } from "@/lib/download";
 import { fmtDate, fmtDateDMY, localToday, monthName, indiaDay } from "@/lib/dates";
 import { newFormKey } from "@/lib/form-key";
-import { useWide } from "@/lib/layout";
+import { MAX_FONT_SCALE, useFontScale, useWide } from "@/lib/layout";
 import { fx } from "@/lib/fx";
 import { listOf, useProperties } from "@/lib/owner";
 import { callPhone, openWhatsapp, telUrl, whatsappUrl } from "@/lib/phone";
@@ -102,7 +102,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   const picked = residents.find((r) => r.id === value);
   if (picked && !q) {
     return (
-      <Pressable onPress={() => onChange("")} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", height: 50, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4) }}>
+      <Pressable onPress={() => onChange("")} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 50, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, backgroundColor: color.card, paddingHorizontal: space(4) }}>
         <Text style={[type.body, { color: color.ink, flex: 1, marginRight: space(2) }]} numberOfLines={1}>{picked.full_name}{picked.room_number ? `, room ${picked.room_number}` : ""}</Text>
         <Text style={[type.small, { color: color.ink3, fontWeight: "600" }]}>Change</Text>
       </Pressable>
@@ -112,7 +112,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   const matches = t ? residents.filter((r) => r.full_name.toLowerCase().includes(t) || (r.room_number ?? "").toLowerCase().includes(t)) : residents;
   return (
     <View style={{ gap: space(2) }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), height: 50 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(4), minHeight: 50 }}>
         <MagnifyingGlass size={18} color={color.ink3} />
         <TextInput value={q} onChangeText={setQ} placeholder="Search resident by name or room" placeholderTextColor={color.ink3} style={{ flex: 1, fontSize: 16, color: color.ink }} autoFocus />
       </View>
@@ -127,7 +127,7 @@ function ResidentSearchPicker({ residents, value, onChange }: { residents: Res[]
   );
 }
 
-const COL = {
+const BASE_COL = {
   resident: 140,
   room: 76,
   month: 96,
@@ -136,7 +136,18 @@ const COL = {
   mode: 106,
   status: 132,
   actions: 196,
+  receipt: 72,
 };
+
+/** Column widths grow with the phone's text size so scaled text is not cut off; these tables
+ * already scroll sideways. */
+function useCols(): typeof BASE_COL {
+  const scale = useFontScale();
+  if (scale === 1) return BASE_COL;
+  const out = { ...BASE_COL };
+  for (const k of Object.keys(out) as (keyof typeof BASE_COL)[]) out[k] = Math.round(out[k] * scale);
+  return out;
+}
 
 function PendingTab({
   propertyId,
@@ -151,6 +162,7 @@ function PendingTab({
   toDate: string;
   onUpdated?: () => void;
 }) {
+  const COL = useCols();
   const inv = useData<Invoice[]>(`/invoices?property_id=${propertyId}`);
   const pendingPay = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
   const living = useData<Res[]>(`/residents?status=ACTIVE&property_id=${propertyId}`, fetchAll);
@@ -269,7 +281,7 @@ function PendingTab({
   }
 
   const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left") => (
-    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1}>{label}</Text>
+    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
   );
 
   return (
@@ -351,15 +363,15 @@ function PendingTab({
                     return (
                       <Reveal key={i.id} index={idx} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
                         <View style={{ width: COL.resident }}>
-                          <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{i.resident_name ?? "Resident"}</Text>
-                          <Text style={[type.small, { color: late > 0 ? color.bad : color.ink3, fontSize: 12 }]} numberOfLines={1}>
+                          <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{i.resident_name ?? "Resident"}</Text>
+                          <Text style={[type.small, { color: late > 0 ? color.bad : color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                             {late > 0 ? `${late}d late` : `Due ${fmtDateDMY(i.due_date)}`} · {rupees(bal)}
                           </Text>
                         </View>
-                        <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{roomNo}</Text>
-                        <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1}>{shortMonth(i.billing_month)}</Text>
-                        <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{monthlyRent !== undefined ? rupees(monthlyRent) : "-"}</Text>
-                        <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(i.paid_amount)}</Text>
+                        <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{roomNo}</Text>
+                        <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{shortMonth(i.billing_month)}</Text>
+                        <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{monthlyRent !== undefined ? rupees(monthlyRent) : "-"}</Text>
+                        <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{rupees(i.paid_amount)}</Text>
                         <View style={{ width: COL.mode, alignItems: "center" }}>
                           <Badge label={waitingOn(i) > 0 ? `${rupees(waitingOn(i))} to confirm` : i.paid_amount > 0 ? "Part paid" : "Unpaid"} tone={waitingOn(i) > 0 ? "neutral" : "warn"} />
                         </View>
@@ -404,14 +416,14 @@ function PendingTab({
                     return (
                       <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
                         <View style={{ width: COL.resident }}>
-                          <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{p.resident_name ?? "Resident"}</Text>
-                          <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1}>{fmtDateDMY(p.created_at)}</Text>
+                          <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.resident_name ?? "Resident"}</Text>
+                          <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{fmtDateDMY(p.created_at)}</Text>
                         </View>
-                        <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{p.room_number || res?.room_number || "-"}</Text>
-                        <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1}>{shortMonth(p.billing_month || datePart(p.created_at))}</Text>
-                        <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{res?.monthly_rent !== undefined ? rupees(res.monthly_rent) : "-"}</Text>
-                        <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(p.amount)}</Text>
-                        <Text style={[type.small, { width: COL.mode, color: color.ink2, textAlign: "center" }]} numberOfLines={1}>{nice(p.payment_mode) || "-"}</Text>
+                        <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.room_number || res?.room_number || "-"}</Text>
+                        <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{shortMonth(p.billing_month || datePart(p.created_at))}</Text>
+                        <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{res?.monthly_rent !== undefined ? rupees(res.monthly_rent) : "-"}</Text>
+                        <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{rupees(p.amount)}</Text>
+                        <Text style={[type.small, { width: COL.mode, color: color.ink2, textAlign: "center" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{nice(p.payment_mode) || "-"}</Text>
                         <View style={{ width: COL.status, alignItems: "flex-end" }}>
                           <View><Badge label={modeUpper === "CASH" ? "Cash · to confirm" : "Waiting for you to confirm"} tone="warn" /></View>
                         </View>
@@ -445,6 +457,7 @@ function CollectedTab({
   fromDate: string;
   toDate: string;
 }) {
+  const COL = useCols();
   const h = usePaged<Hist>(`/payments/history?property_id=${propertyId}&paged=true&page_size=50`);
   const living = useData<Res[]>(`/residents?status=ACTIVE&property_id=${propertyId}`, fetchAll);
   const leaving = useData<Res[]>(`/residents?status=NOTICE_PERIOD&property_id=${propertyId}`, fetchAll);
@@ -478,7 +491,7 @@ function CollectedTab({
     downloadProtected(`/receipts/${p.receipt_id}/pdf`, `${p.receipt_number ?? "receipt"}.pdf`, "application/pdf").catch((e) => setError((e as Error).message));
 
   const headerCell = (label: string, width: number, align: "left" | "right" | "center" = "left") => (
-    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1}>{label}</Text>
+    <Text style={[type.small, { width, color: color.ink3, fontWeight: "700", textAlign: align }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{label}</Text>
   );
 
   return (
@@ -497,7 +510,7 @@ function CollectedTab({
                 {headerCell("Monthly Rent", COL.rent, "right")}
                 {headerCell("Paid", COL.paid, "right")}
                 {headerCell("Payment Mode", COL.mode, "center")}
-                {headerCell("Receipt", 72, "right")}
+                {headerCell("Receipt", COL.receipt, "right")}
               </View>
               {rows.map((p, idx) => {
                 const res = findRes(p.resident_id, p.resident_name);
@@ -505,19 +518,19 @@ function CollectedTab({
                 return (
                   <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(3), borderTopWidth: idx ? 1 : 0, borderTopColor: color.line }}>
                     <View style={{ width: COL.resident }}>
-                      <Text style={[type.label, { color: color.ink }]} numberOfLines={1}>{p.resident_name ?? "Resident"}</Text>
-                      <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1}>
+                      <Text style={[type.label, { color: color.ink }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.resident_name ?? "Resident"}</Text>
+                      <Text style={[type.small, { color: color.ink3, fontSize: 12 }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>
                         {fmtDateDMY(p.paid_at ?? p.created_at)}{ref ? ` · ${ref}` : ""}
                       </Text>
                     </View>
-                    <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{p.room_number || res?.room_number || "-"}</Text>
-                    <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1}>{shortMonth(p.billing_month || datePart(p.paid_at ?? p.created_at))}</Text>
-                    <Text style={[type.small, { width: COL.rent, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{res?.monthly_rent !== undefined ? rupees(res.monthly_rent) : "-"}</Text>
-                    <Text style={[type.small, { width: COL.paid, color: color.ok, fontWeight: "700", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(p.amount)}</Text>
+                    <Text style={[type.small, { width: COL.room, color: color.ink2, textAlign: "center", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{p.room_number || res?.room_number || "-"}</Text>
+                    <Text style={[type.small, { width: COL.month, color: color.ink2, textAlign: "center" }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{shortMonth(p.billing_month || datePart(p.paid_at ?? p.created_at))}</Text>
+                    <Text style={[type.small, { width: COL.rent, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{res?.monthly_rent !== undefined ? rupees(res.monthly_rent) : "-"}</Text>
+                    <Text style={[type.small, { width: COL.paid, color: color.ok, fontWeight: "700", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1} maxFontSizeMultiplier={MAX_FONT_SCALE}>{rupees(p.amount)}</Text>
                     <View style={{ width: COL.mode, alignItems: "center" }}>
                       <View><Badge label={nice(p.payment_mode) || "-"} tone={statusTone(p.status)} /></View>
                     </View>
-                    <View style={{ width: 72, alignItems: "flex-end" }}>
+                    <View style={{ width: COL.receipt, alignItems: "flex-end" }}>
                       {p.receipt_id ? (
                         <Pressable onPress={() => receipt(p)} hitSlop={10} accessibilityLabel="Download receipt PDF">
                           <FilePdf size={20} color={color.ink} />
@@ -709,7 +722,7 @@ export default function PaymentsTab() {
 
           {/* Search bar & calendar date filter */}
           <View style={{ gap: space(2.5), marginBottom: space(3) }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(3.5), height: 44, maxWidth: wide ? 460 : undefined }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), backgroundColor: color.card, borderRadius: radius.md, borderWidth: 1, borderColor: color.line, paddingHorizontal: space(3.5), minHeight: 44, maxWidth: wide ? 460 : undefined }}>
               <MagnifyingGlass size={18} color={color.ink3} />
               <TextInput
                 value={search}

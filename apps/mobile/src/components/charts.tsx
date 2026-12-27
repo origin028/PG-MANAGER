@@ -216,7 +216,7 @@ export function FlowBars({ items, focus, onFocus, onHover, progress }: { items: 
 export function Chip({ on, onPress, children }: { on: boolean; onPress: () => void; children: ReactNode }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }}
-      style={{ paddingHorizontal: 12, height: 34, borderRadius: radius.sm, borderWidth: 1, borderColor: on ? color.accent : color.line, justifyContent: "center", backgroundColor: on ? color.accentSoft : color.card }}>
+      style={{ paddingHorizontal: 12, minHeight: 34, paddingVertical: 4, borderRadius: radius.sm, borderWidth: 1, borderColor: on ? color.accent : color.line, justifyContent: "center", backgroundColor: on ? color.accentSoft : color.card }}>
       <Text style={[type.label, { fontSize: 13, color: on ? color.accent : color.ink2 }]}>{children}</Text>
     </Pressable>
   );
