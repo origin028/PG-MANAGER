@@ -45,6 +45,9 @@ export default function Join() {
   const [skipIdDocs, setSkipIdDocs] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [homes, setHomes] = useState<Home[]>([]);
+  // A failed load is not the same as "no homes open": say so and offer a retry.
+  const [homesFailed, setHomesFailed] = useState(false);
+  const [homesTry, setHomesTry] = useState(0);
   const [f, setF] = useState({
     full_name: "",
     date_of_birth: "",
@@ -80,12 +83,13 @@ export default function Join() {
   const nativeFaceReady = Platform.OS === "android" && hasNativeFaceDetectorModule();
 
   useEffect(() => {
+    setHomesFailed(false);
     api<Home[]>("/auth/resident/properties", { auth: false }).then((h) => {
       setHomes(h);
       const fromQr = home && h.some((x) => x.id === home) ? home : null;
       if (fromQr || h.length === 1) setF((p) => ({ ...p, property_id: fromQr ?? h[0].id }));
-    }).catch(() => setHomes([]));
-  }, [home]);
+    }).catch(() => { setHomes([]); setHomesFailed(true); });
+  }, [home, homesTry]);
 
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
@@ -341,6 +345,8 @@ export default function Join() {
           ) : <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Which home are you joining?</Text>}
           {home && f.property_id === home ? null : homes.length ? (
             <Segmented value={f.property_id} onChange={set("property_id")} options={homes.map((h) => ({ value: h.id, label: h.name }))} />
+          ) : homesFailed ? (
+            <ErrorBox message="Couldn't load the list of PGs. Check your internet connection." onRetry={() => setHomesTry((n) => n + 1)} />
           ) : <Body muted>No homes are open for joining right now.</Body>}
           <Button title="Continue" onPress={() => setStep(2)} disabled={!validAddress} style={{ marginTop: space(6) }} />
         </>
