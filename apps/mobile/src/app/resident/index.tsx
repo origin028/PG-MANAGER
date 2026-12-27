@@ -9,7 +9,8 @@ import { Brand } from "@/components/brand";
 import { Avatar } from "@/components/kit";
 import { CountUp, IconTile, Reveal, Springy } from "@/components/motion";
 import { Badge, Body, Button, Card, ErrorBox, H2, LoadingCards, Screen, tap } from "@/components/ui";
-import { fmtDate, fmtDateDMY, greeting, todayKey } from "@/lib/dates";
+import { fmtDate, fmtDateDMY, todayKey } from "@/lib/dates";
+import { t, useI18n } from "@/lib/i18n";
 import { scheduledMealSlot } from "@/lib/meals";
 import { useProtectedImage } from "@/lib/owner";
 import { color, onBrandBlack, radius, rupees, space, type, type Tint } from "@/lib/theme";
@@ -39,9 +40,14 @@ function daysUntil(d?: string) {
   return Math.round((b.getTime() - a.getTime()) / 86_400_000);
 }
 const dueText = (n: number | null) =>
-  n === null ? null : n < 0 ? `${-n} day${n === -1 ? "" : "s"} late` : n === 0 ? "Due today" : n === 1 ? "Due tomorrow" : `Due in ${n} days`;
+  n === null ? null : n === -1 ? t("home.dayLate") : n < 0 ? t("home.daysLate", { n: -n }) : n === 0 ? t("home.dueToday") : n === 1 ? t("home.dueTomorrow") : t("home.dueIn", { n });
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 12 ? t("home.morning") : h < 17 ? t("home.afternoon") : t("home.evening");
+};
 
 export default function Home() {
+  useI18n(); // re-render on a language change (this screen also uses the plain `t` helpers above)
   const dash = useData<Dashboard>("/resident/dashboard");
   const menu = useData<Menu>("/resident/food-menu");
   const news = useData<Announcement[]>("/announcements/resident");
@@ -82,7 +88,7 @@ export default function Home() {
           <Pressable
             onPress={() => { tap(); router.push("/notifications"); }}
             hitSlop={10}
-            accessibilityLabel="Notifications"
+            accessibilityLabel={t("home.notifications")}
             style={{ width: 42, height: 42, borderRadius: radius.md, backgroundColor: color.card, borderWidth: 1, borderColor: color.line, alignItems: "center", justifyContent: "center" }}
           >
             <Bell size={20} color={color.ink} weight="regular" />
@@ -93,14 +99,14 @@ export default function Home() {
         </View>
 
         <View style={{ marginBottom: space(4), flexDirection: "row", alignItems: "center", gap: space(3.5) }}>
-          <Springy onPress={() => { tap(); router.push("/resident/me"); }} accessibilityLabel="Personal details" scaleTo={0.92}>
+          <Springy onPress={() => { tap(); router.push("/resident/me"); }} accessibilityLabel={t("home.personal")} scaleTo={0.92}>
             <View style={{ padding: 2, borderRadius: 99, borderWidth: 2, borderColor: color.accent }}>
               <Avatar name={name || "?"} photoUrl={avatarUri} size={50} />
             </View>
           </Springy>
           <View style={{ flex: 1 }}>
             <Body muted style={{ fontSize: 13 }}>{greeting()}</Body>
-            <Text style={[type.h1, { color: color.ink }]} numberOfLines={1}>{name ? name.split(" ")[0] : "Welcome"}</Text>
+            <Text style={[type.h1, { color: color.ink }]} numberOfLines={1}>{name ? name.split(" ")[0] : t("home.welcome")}</Text>
           </View>
         </View>
       </Reveal>
@@ -111,10 +117,10 @@ export default function Home() {
             <IconTile icon={IdentificationCard} tone="amber" />
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={[type.label, { color: color.ink, fontSize: 15 }]}>
-                {k?.kyc_status === "REJECTED" ? "Resubmit your KYC" : "Complete your KYC"}
+                {k?.kyc_status === "REJECTED" ? t("home.kycResubmit") : t("home.kycComplete")}
               </Text>
               <Body muted style={{ fontSize: 13 }}>
-                {k?.kyc_status === "REJECTED" && k.kyc_notes ? k.kyc_notes : k?.days_left != null ? `${k.days_left} day${k.days_left === 1 ? "" : "s"} remaining.` : "Upload your ID documents to keep full access."}
+                {k?.kyc_status === "REJECTED" && k.kyc_notes ? k.kyc_notes : k?.days_left != null ? (k.days_left === 1 ? t("home.kycDayLeft") : t("home.kycDaysLeft", { n: k.days_left })) : t("home.kycUpload")}
               </Body>
             </View>
           </Card>
@@ -122,7 +128,7 @@ export default function Home() {
       ) : kycWaiting ? (
         <Card tone="cream" style={{ marginBottom: space(3), flexDirection: "row", alignItems: "center", gap: space(3) }}>
           <IconTile icon={ClockCountdown} tone="blue" size={38} />
-          <Body style={{ flex: 1, fontSize: 14 }}>Your KYC is under review by your PG.</Body>
+          <Body style={{ flex: 1, fontSize: 14 }}>{t("home.kycReview")}</Body>
         </Card>
       ) : null}
 
@@ -132,32 +138,32 @@ export default function Home() {
           <Reveal index={1}>
             {!d.stay_details.room_number && due <= 0 ? (
               <View style={{ backgroundColor: "#143d2c", borderRadius: radius.lg, padding: space(5), gap: space(2) }}>
-                <Text style={[type.small, { color: "#9fd9b8", fontWeight: "700" }]}>WELCOME</Text>
-                <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: onBrandBlack }}>Your bed is being arranged</Text>
-                <Text style={[type.body, { color: "#d5e8dd" }]}>Your PG will assign your room shortly.</Text>
+                <Text style={[type.small, { color: "#9fd9b8", fontWeight: "700" }]}>{t("home.welcomeCaps")}</Text>
+                <Text style={{ fontSize: 28, fontWeight: "700", letterSpacing: -0.8, color: onBrandBlack }}>{t("home.bedTitle")}</Text>
+                <Text style={[type.body, { color: "#d5e8dd" }]}>{t("home.bedSub")}</Text>
               </View>
             ) : d.stay_details.room_number && due <= 0 ? (
               <View style={{ backgroundColor: "#143d2c", borderRadius: radius.lg, padding: space(5), gap: space(4) }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space(2) }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[type.small, { color: "#9fd9b8", fontWeight: "700" }]}>ALL CAUGHT UP</Text>
+                    <Text style={[type.small, { color: "#9fd9b8", fontWeight: "700" }]}>{t("home.caughtUp")}</Text>
                     <Text style={[type.h2, { color: onBrandBlack, marginTop: 2 }]} numberOfLines={1}>{d.stay_details.property_name}</Text>
                   </View>
                   <View style={{ backgroundColor: "#23684a", borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 5 }}>
-                    <Text style={[type.small, { color: "#e6f5ec", fontWeight: "700" }]}>Rent Paid</Text>
+                    <Text style={[type.small, { color: "#e6f5ec", fontWeight: "700" }]}>{t("home.rentPaid")}</Text>
                   </View>
                 </View>
                 <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: "#ffffff24", paddingTop: space(3.5), gap: space(2) }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={[type.small, { color: "#b7d9c6" }]}>Room / Bed</Text>
+                    <Text style={[type.small, { color: "#b7d9c6" }]}>{t("home.roomBed")}</Text>
                     <Text style={[type.label, { color: onBrandBlack, fontSize: 16 }]}>{d.stay_details.room_number} · {d.stay_details.bed_number ?? "-"}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[type.small, { color: "#b7d9c6" }]}>Floor</Text>
+                    <Text style={[type.small, { color: "#b7d9c6" }]}>{t("home.floor")}</Text>
                     <Text style={[type.label, { color: onBrandBlack, fontSize: 16 }]}>{d.stay_details.floor_number != null ? String(d.stay_details.floor_number) : "-"}</Text>
                   </View>
                   <View style={{ flex: 1.2 }}>
-                    <Text style={[type.small, { color: "#b7d9c6" }]}>Joined</Text>
+                    <Text style={[type.small, { color: "#b7d9c6" }]}>{t("home.joined")}</Text>
                     <Text style={[type.label, { color: onBrandBlack, fontSize: 15 }]}>{fmtDateDMY(d.stay_details.living_since)}</Text>
                   </View>
                 </View>
@@ -165,7 +171,7 @@ export default function Home() {
             ) : (
               <View style={{ backgroundColor: "#143d2c", borderRadius: radius.lg, padding: space(5), gap: space(3) }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                  <Text style={[type.small, { color: "#c2e0d0", fontWeight: "600" }]}>RENT DUE</Text>
+                  <Text style={[type.small, { color: "#c2e0d0", fontWeight: "600" }]}>{t("home.rentDue")}</Text>
                   {days !== null ? (
                     <View style={{ backgroundColor: days < 0 ? "#b3261e" : "#ffffff22", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 }}>
                       <Text style={[type.small, { color: "#ffffff", fontWeight: "700" }]}>{dueText(days)}</Text>
@@ -174,9 +180,9 @@ export default function Home() {
                 </View>
                 <CountUp value={due} format={rupees} style={{ fontSize: 44, fontWeight: "700", letterSpacing: -1.5, color: onBrandBlack }} />
                 {d.rent_summary.rent_due_date ? (
-                  <Text style={[type.small, { color: "#c2e0d0" }]}>Due {fmtDate(d.rent_summary.rent_due_date)}</Text>
+                  <Text style={[type.small, { color: "#c2e0d0" }]}>{t("home.dueOn", { date: fmtDate(d.rent_summary.rent_due_date) })}</Text>
                 ) : null}
-                <Button title="Pay now" variant="secondary" icon={<Wallet size={18} color={color.ink} weight="bold" />} onPress={() => router.push("/resident/pay")} />
+                <Button title={t("home.payNow")} variant="secondary" icon={<Wallet size={18} color={color.ink} weight="bold" />} onPress={() => router.push("/resident/pay")} />
               </View>
             )}
           </Reveal>
@@ -189,7 +195,7 @@ export default function Home() {
                 <View style={{ flex: 1 }}>
                   <Text style={[type.label, { color: color.ink, fontSize: 15 }]}>{d.stay_details.property_name}</Text>
                   <Body muted style={{ fontSize: 13 }}>
-                    {d.stay_details.room_number ? `Room ${d.stay_details.room_number}, Bed ${d.stay_details.bed_number ?? "-"}` : "Room not assigned yet"}
+                    {d.stay_details.room_number ? t("home.roomLine", { room: d.stay_details.room_number, bed: d.stay_details.bed_number ?? "-" }) : t("home.noRoom")}
                   </Body>
                 </View>
               </Card>
@@ -198,7 +204,7 @@ export default function Home() {
         </>
       )}
 
-      <H2>Food today</H2>
+      <H2>{t("home.foodToday")}</H2>
       {menu.error && !menu.isEmptyError ? (
         <ErrorBox message={menu.error} onRetry={menu.reload} />
       ) : menu.loading ? (
@@ -210,11 +216,11 @@ export default function Home() {
               <IconTile icon={(MEAL_ICON[slot.mealType] ?? [BowlFood])[0]} tone={(MEAL_ICON[slot.mealType] ?? [BowlFood, "sand"])[1]} />
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
-                  <Text style={[type.h2, { color: color.ink }]}>{slot.label}</Text>
-                  <Badge label={slot.isCurrent ? "Serving now" : "Up next"} tone={slot.isCurrent ? "ok" : "neutral"} />
+                  <Text style={[type.h2, { color: color.ink }]}>{t(`meal.${slot.mealType}`)}</Text>
+                  <Badge label={slot.isCurrent ? t("common.servingNow") : t("common.upNext")} tone={slot.isCurrent ? "ok" : "neutral"} />
                 </View>
                 <Body muted style={{ fontSize: 13 }}>
-                  {activeMeal?.start_time ? `${activeMeal.start_time}${activeMeal.end_time ? ` to ${activeMeal.end_time}` : ""}` : slot.window}
+                  {activeMeal?.start_time ? (activeMeal.end_time ? t("common.timeRange", { from: activeMeal.start_time, to: activeMeal.end_time }) : activeMeal.start_time) : slot.window}
                 </Body>
               </View>
             </View>
@@ -228,14 +234,14 @@ export default function Home() {
               </View>
             ) : (
               <Body muted style={{ fontSize: 14 }}>
-                {`Today's ${slot.label.toLowerCase()} menu hasn't been added yet.`}
+                {t("home.noMenu", { meal: t(`meal.${slot.mealType}`).toLowerCase() })}
               </Body>
             )}
           </Card>
         </Reveal>
       )}
 
-      <H2>From the owner</H2>
+      <H2>{t("home.fromOwner")}</H2>
       {news.data?.length ? (
         <View style={{ gap: space(2.5) }}>
           {news.data.slice(0, 3).map((a, i) => (
@@ -253,7 +259,7 @@ export default function Home() {
             </Reveal>
           ))}
         </View>
-      ) : news.error && !news.isEmptyError ? <ErrorBox message={news.error} onRetry={news.reload} /> : news.loading ? <LoadingCards n={1} /> : <Card tone="cream"><Body muted>No announcements right now.</Body></Card>}
+      ) : news.error && !news.isEmptyError ? <ErrorBox message={news.error} onRetry={news.reload} /> : news.loading ? <LoadingCards n={1} /> : <Card tone="cream"><Body muted>{t("home.noNews")}</Body></Card>}
     </Screen>
   );
 }

@@ -186,7 +186,6 @@ export function Avatar({ name, photoUrl, size = 42 }: { name: string; photoUrl?:
   return <ExpoImage source={photoUrl} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color.cream }} contentFit="cover" />;
 }
 
-/** Native confirm on iOS/Android, window.confirm on web. */
 /** Owner-only "undo a mistake": a reason is required and goes in the activity log. Shown only to the owner
  * login (SUPER_ADMIN); the server refuses everyone else anyway. `onUndo` throws to show its message. */
 export function UndoPanel({ role, title, body, action, onUndo, startOpen = false, onClose }: {
@@ -218,12 +217,13 @@ export function UndoPanel({ role, title, body, action, onUndo, startOpen = false
   );
 }
 
-export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive = true) {
+/** Native confirm on iOS/Android, window.confirm on web. */
+export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive = true, cancelLabel = "Cancel") {
   if (Platform.OS === "web") {
     if (globalThis.confirm?.(`${title}\n\n${message}`)) onConfirm();
     return;
   }
-  Alert.alert(title, message, [{ text: "Cancel", style: "cancel" }, { text: confirmLabel, style: destructive ? "destructive" : "default", onPress: onConfirm }]);
+  Alert.alert(title, message, [{ text: cancelLabel, style: "cancel" }, { text: confirmLabel, style: destructive ? "destructive" : "default", onPress: onConfirm }]);
 }
 
 const ACRONYMS: Record<string, string> = { UPI: "UPI", KYC: "KYC", PAN: "PAN", CASH: "Cash", BANK_TRANSFER: "Bank transfer" };

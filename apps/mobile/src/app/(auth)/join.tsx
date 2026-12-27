@@ -11,6 +11,7 @@ import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/
 import { Body, Button, Card, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
 import { localToday } from "@/lib/dates";
+import { useI18n } from "@/lib/i18n";
 import { POLICY_VERSION } from "@/lib/legal";
 import { goBack } from "@/lib/nav";
 import { color, radius, space, type } from "@/lib/theme";
@@ -49,6 +50,7 @@ async function compressSelfie(uri: string): Promise<{ uri: string; name: string;
 
 export default function Join() {
   const { home } = useLocalSearchParams<{ home?: string }>();
+  const { t } = useI18n();
   const [step, setStep] = useState(0);
   const [skipIdDocs, setSkipIdDocs] = useState(false);
   const [agreed, setAgreed] = useState(false);
@@ -82,7 +84,8 @@ export default function Join() {
   const [busy, setBusy] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [faceReady, setFaceReady] = useState(false);
-  const [faceHint, setFaceHint] = useState("Position your face inside the oval");
+  // null: the default hint, in the current language; otherwise the face detector's own message.
+  const [faceHint, setFaceHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
@@ -120,7 +123,7 @@ export default function Join() {
   const emergencyDigits = last10Digits(f.emergency_phone);
   const sameMobileError =
     mainDigits.length === 10 && emergencyDigits.length === 10 && mainDigits === emergencyDigits
-      ? "Emergency mobile number must be different from the main mobile number."
+      ? t("join.sameMobile")
       : null;
 
   const idDocsNeeded = neededDocs(method, false);
@@ -170,7 +173,7 @@ export default function Join() {
         // Keep inactive state on transient camera/low-light errors without breaking the loop
         if (alive && !capturedRef.current) {
           setFaceReady(false);
-          setFaceHint("Position your face inside the oval");
+          setFaceHint(null);
         }
       } finally {
         if (tempUri) {
@@ -194,7 +197,7 @@ export default function Join() {
         const picked = await pickImage("library", true, { width: 1000, quality: 0.8 });
         if (picked) setDocs((prev) => ({ ...prev, resident_selfie_file: picked }));
       } catch (e) {
-        setError((e as Error).message || "Could not pick selfie.");
+        setError((e as Error).message || t("join.pickFail"));
       } finally {
         setCapturing(false);
       }
@@ -204,7 +207,7 @@ export default function Join() {
     if (!camPerm?.granted) {
       const granted = await requestCamPerm();
       if (!granted.granted) {
-        setError("Camera permission is required to capture your selfie.");
+        setError(t("join.camRequired"));
         return;
       }
     }
@@ -213,7 +216,7 @@ export default function Join() {
     setCapturing(true);
     try {
       const shot = await cameraRef.current.takePictureAsync({ quality: 0.8, shutterSound: false });
-      if (!shot?.uri) throw new Error("Could not capture photo.");
+      if (!shot?.uri) throw new Error(t("join.captureFail"));
       if (nativeFaceReady) {
         const detection = await detectFacesAsync(shot.uri);
         const verdict = evaluateFaceInGuide(detection);
@@ -229,7 +232,7 @@ export default function Join() {
       const compressed = await compressSelfie(shot.uri);
       setDocs((prev) => ({ ...prev, resident_selfie_file: compressed }));
     } catch (e) {
-      setError((e as Error).message || "Could not capture selfie. Please try again.");
+      setError((e as Error).message || t("join.captureFail"));
     } finally {
       setCapturing(false);
     }
@@ -249,7 +252,7 @@ export default function Join() {
       return;
     }
     if (!docs.resident_selfie_file) {
-      setError("Please capture a clear selfie before submitting.");
+      setError(t("join.needSelfie"));
       return;
     }
     setBusy(true);
@@ -310,13 +313,13 @@ export default function Join() {
       <Screen narrow photo={PHOTO}>
         <View style={{ alignItems: "center", marginTop: space(20), gap: space(3) }}>
           <Clock size={56} color={color.accent} weight="light" />
-          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>You&apos;re in the queue</Text>
+          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>{t("join.queueTitle")}</Text>
           <Body muted style={{ textAlign: "center", maxWidth: 300 }}>
             {skipIdDocs
-              ? "The owner will approve you and assign your bed. After that, sign in and upload your ID documents."
-              : "The owner will check your documents and selfie and assign your bed. You can sign in once approved."}
+              ? t("join.queueLater")
+              : t("join.queueDocs")}
           </Body>
-          <Button title="Back to start" variant="secondary" onPress={() => router.replace("/welcome")} style={{ marginTop: space(6), alignSelf: "stretch" }} />
+          <Button title={t("join.backToStart")} variant="secondary" onPress={() => router.replace("/welcome")} style={{ marginTop: space(6), alignSelf: "stretch" }} />
         </View>
       </Screen>
     );
@@ -324,7 +327,7 @@ export default function Join() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={stepBack} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={stepBack} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel={t("common.back")}>
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <View style={{ flexDirection: "row", gap: 6, marginTop: space(5) }}>
@@ -333,11 +336,11 @@ export default function Join() {
 
       {step === 0 && (
         <>
-          <Title sub="Takes about two minutes.">Join Smart Group PGs</Title>
-          <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" textContentType="name" />
+          <Title sub={t("join.titleSub")}>{t("join.title")}</Title>
+          <Field label={t("join.fullName")} value={f.full_name} onChangeText={set("full_name")} autoComplete="name" textContentType="name" />
           {/* Typed, not picked: the calendar opened on this year and took 20 to 34 taps to reach a birth year. */}
           <Field
-            label="Date of birth"
+            label={t("join.dob")}
             value={dobText}
             onChangeText={(t) => {
               const d = t.replace(/\D/g, "").slice(0, 8);
@@ -348,64 +351,64 @@ export default function Join() {
             keyboardType="number-pad"
             placeholder="DD/MM/YYYY"
             maxLength={10}
-            error={dobText.length === 10 && !f.date_of_birth ? "Check the date of birth (DD/MM/YYYY)." : null}
-            hint="For example 15/08/2003."
+            error={dobText.length === 10 && !f.date_of_birth ? t("join.dobError") : null}
+            hint={t("join.dobHint")}
           />
-          <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Gender</Text>
-          <Segmented value={f.gender} onChange={set("gender")} options={[{ value: "Female", label: "Female" }, { value: "Male", label: "Male" }, { value: "Other", label: "Other" }]} />
+          <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>{t("join.gender")}</Text>
+          <Segmented value={f.gender} onChange={set("gender")} options={[{ value: "Female", label: t("join.female") }, { value: "Male", label: t("join.male") }, { value: "Other", label: t("join.other") }]} />
           <View style={{ height: space(4) }} />
-          <Field label="Occupation" value={f.occupation} onChangeText={set("occupation")} placeholder="Student, software engineer..." />
-          <Field label="Mobile number" value={f.primary_phone} onChangeText={set("primary_phone")} keyboardType="phone-pad" autoComplete="tel" maxLength={15} />
-          <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" hint="Verification code will be sent here." />
-          <Field label="Emergency contact name" value={f.emergency_name} onChangeText={set("emergency_name")} placeholder="Parent or guardian name" />
+          <Field label={t("join.occupation")} value={f.occupation} onChangeText={set("occupation")} placeholder={t("join.occupationPh")} />
+          <Field label={t("common.mobileNumber")} value={f.primary_phone} onChangeText={set("primary_phone")} keyboardType="phone-pad" autoComplete="tel" maxLength={15} />
+          <Field label={t("common.email")} value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" autoComplete="email" hint={t("join.emailHint")} />
+          <Field label={t("join.emergencyName")} value={f.emergency_name} onChangeText={set("emergency_name")} placeholder={t("join.emergencyNamePh")} />
           <Field
-            label="Emergency mobile number"
+            label={t("join.emergencyPhone")}
             value={f.emergency_phone}
             onChangeText={set("emergency_phone")}
             keyboardType="phone-pad"
             maxLength={15}
             error={sameMobileError}
           />
-          <Button title="Continue" onPress={() => setStep(1)} disabled={!validAbout} />
+          <Button title={t("common.continue")} onPress={() => setStep(1)} disabled={!validAbout} />
         </>
       )}
 
       {step === 1 && (
         <>
-          <Title sub="Your permanent home address.">Address</Title>
-          <Field label="House / flat no." value={f.house_flat_no} onChangeText={set("house_flat_no")} />
-          <Field label="Street" value={f.street} onChangeText={set("street")} />
-          <Field label="Landmark (optional)" value={f.landmark} onChangeText={set("landmark")} />
-          <Field label="City" value={f.city} onChangeText={set("city")} />
-          <Field label="State" value={f.state} onChangeText={set("state")} />
-          <Field label="PIN code" value={f.pincode} onChangeText={(t) => set("pincode")(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" />
+          <Title sub={t("join.addressSub")}>{t("join.addressTitle")}</Title>
+          <Field label={t("join.house")} value={f.house_flat_no} onChangeText={set("house_flat_no")} />
+          <Field label={t("join.street")} value={f.street} onChangeText={set("street")} />
+          <Field label={t("join.landmark")} value={f.landmark} onChangeText={set("landmark")} />
+          <Field label={t("join.city")} value={f.city} onChangeText={set("city")} />
+          <Field label={t("join.state")} value={f.state} onChangeText={set("state")} />
+          <Field label={t("join.pincode")} value={f.pincode} onChangeText={(t) => set("pincode")(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" />
           {home && f.property_id === home ? (
-            <Body muted style={{ marginBottom: space(2) }}>Joining <Text style={{ fontWeight: "700", color: color.ink }}>{homes.find((h) => h.id === home)?.name}</Text></Body>
-          ) : <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Which home are you joining?</Text>}
+            <Body muted style={{ marginBottom: space(2) }}>{t("join.joining").split("{name}")[0]}<Text style={{ fontWeight: "700", color: color.ink }}>{homes.find((h) => h.id === home)?.name}</Text>{t("join.joining").split("{name}")[1]}</Body>
+          ) : <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>{t("join.whichHome")}</Text>}
           {home && f.property_id === home ? null : homes.length ? (
             <Segmented value={f.property_id} onChange={set("property_id")} options={homes.map((h) => ({ value: h.id, label: h.name }))} />
           ) : homesFailed ? (
-            <ErrorBox message="Couldn't load the list of PGs. Check your internet connection." onRetry={() => { setHomesFailed(false); setHomesTry((n) => n + 1); }} />
-          ) : <Body muted>No homes are open for joining right now.</Body>}
-          <Button title="Continue" onPress={() => setStep(2)} disabled={!validAddress} style={{ marginTop: space(6) }} />
+            <ErrorBox message={t("join.homesFailed")} onRetry={() => { setHomesFailed(false); setHomesTry((n) => n + 1); }} />
+          ) : <Body muted>{t("join.noHomes")}</Body>}
+          <Button title={t("common.continue")} onPress={() => setStep(2)} disabled={!validAddress} style={{ marginTop: space(6) }} />
         </>
       )}
 
       {step === 2 && (
         <>
-          <Title sub="Clear photos with all four corners visible. Next, you'll take a mandatory selfie.">ID documents</Title>
+          <Title sub={t("join.idSub")}>{t("join.idTitle")}</Title>
           <KycDocPicker method={method} onMethod={setMethod} docs={docs} onDocs={setDocs} onError={setError} includeSelfie={false} />
           {error ? <View style={{ marginTop: space(4) }}><ErrorBox message={error} /></View> : null}
-          <Button title="Continue to selfie" onPress={() => { setError(null); setSkipIdDocs(false); setStep(3); }} disabled={!hasAllIdDocs} style={{ marginTop: space(6) }} />
+          <Button title={t("join.toSelfie")} onPress={() => { setError(null); setSkipIdDocs(false); setStep(3); }} disabled={!hasAllIdDocs} style={{ marginTop: space(6) }} />
           <Pressable onPress={() => { setError(null); setSkipIdDocs(true); setStep(3); }} style={{ marginTop: space(5), alignSelf: "center" }} accessibilityRole="button">
-            <Text style={[type.label, { color: color.ink }]}>Add ID photos later</Text>
+            <Text style={[type.label, { color: color.ink }]}>{t("join.idLater")}</Text>
           </Pressable>
         </>
       )}
 
       {step === 3 && (
         <>
-          <Title sub="A clear front-facing selfie is mandatory to complete registration.">Take your selfie</Title>
+          <Title sub={t("join.selfieSub")}>{t("join.selfieTitle")}</Title>
 
           {docs.resident_selfie_file ? (
             <Card style={{ alignItems: "center", gap: space(4), paddingVertical: space(6) }}>
@@ -419,15 +422,15 @@ export default function Join() {
                   <CheckCircle size={32} color={color.ok} weight="fill" />
                 </View>
               </View>
-              <Text style={[type.label, { color: color.ok }]}>Selfie captured</Text>
+              <Text style={[type.label, { color: color.ok }]}>{t("join.selfieCaptured")}</Text>
               <Button
-                title="Retake selfie"
+                title={t("join.retake")}
                 variant="secondary"
                 icon={<ArrowClockwise size={18} color={color.ink} />}
                 onPress={() => {
                   capturedRef.current = false;
                   setFaceReady(false);
-                  setFaceHint("Position your face inside the oval");
+                  setFaceHint(null);
                   setDocs((prev) => ({ ...prev, resident_selfie_file: undefined }));
                   setError(null);
                 }}
@@ -438,17 +441,17 @@ export default function Join() {
               <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
                 <Camera size={40} color={color.accent} />
               </View>
-              <Body muted style={{ textAlign: "center" }}>Upload a clear front-facing photo of yourself.</Body>
-              <Button title="Choose selfie photo" icon={<Camera size={18} color={color.onAccent} />} loading={capturing} onPress={captureSelfie} />
+              <Body muted style={{ textAlign: "center" }}>{t("join.uploadSelfie")}</Body>
+              <Button title={t("join.chooseSelfie")} icon={<Camera size={18} color={color.onAccent} />} loading={capturing} onPress={captureSelfie} />
             </Card>
           ) : !camPerm?.granted ? (
             <Card style={{ alignItems: "center", gap: space(3), paddingVertical: space(6) }}>
               <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: color.accentSoft, alignItems: "center", justifyContent: "center" }}>
                 <Camera size={38} color={color.accent} />
               </View>
-              <Text style={[type.label, { color: color.ink, textAlign: "center" }]}>Camera access needed</Text>
-              <Body muted style={{ textAlign: "center" }}>Allow camera access to take your mandatory verification selfie.</Body>
-              <Button title="Allow camera" onPress={requestCamPerm} />
+              <Text style={[type.label, { color: color.ink, textAlign: "center" }]}>{t("join.camNeeded")}</Text>
+              <Body muted style={{ textAlign: "center" }}>{t("join.camNeededSub")}</Body>
+              <Button title={t("join.allowCamera")} onPress={requestCamPerm} />
             </Card>
           ) : (
             <View style={{ gap: space(3) }}>
@@ -470,13 +473,13 @@ export default function Join() {
                 <View style={{ position: "absolute", bottom: space(3), left: space(3), right: space(3), alignItems: "center" }}>
                   <View style={{ backgroundColor: faceReady ? "#166534dd" : "#000000aa", borderRadius: radius.pill, paddingHorizontal: space(3.5), paddingVertical: space(1.5) }}>
                     <Text style={[type.small, { color: "#ffffff", fontWeight: "600", textAlign: "center" }]}>
-                      {nativeFaceReady ? faceHint : "Position your face inside the oval"}
+                      {(nativeFaceReady && faceHint) || t("join.faceHint")}
                     </Text>
                   </View>
                 </View>
               </View>
               <Button
-                title="Capture selfie"
+                title={t("join.capture")}
                 icon={<Camera size={20} color={nativeFaceReady && !faceReady ? color.ink3 : color.onAccent} weight="bold" />}
                 loading={capturing}
                 disabled={capturing || (nativeFaceReady && !faceReady)}
@@ -490,7 +493,7 @@ export default function Join() {
           </View>
           {error ? <View style={{ marginTop: space(3) }}><ErrorBox message={error} /></View> : null}
           <Button
-            title="Submit and verify email"
+            title={t("join.submit")}
             onPress={submit}
             loading={busy}
             disabled={!hasSelfie || !agreed || busy}
@@ -501,12 +504,12 @@ export default function Join() {
 
       {step === 4 && (
         <>
-          <Title sub={`Enter the 6-digit code we sent to ${sentTo}.`}>Verify your email</Title>
-          <Field label="6-digit code" value={otp} onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus />
+          <Title sub={t("join.verifySub", { to: sentTo })}>{t("join.verifyTitle")}</Title>
+          <Field label={t("common.code6")} value={otp} onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus />
           {error ? <ErrorBox message={error} /> : null}
-          <Button title="Finish" onPress={verify} loading={busy} disabled={otp.length !== 6} style={{ marginTop: space(2) }} />
-          <Button title={resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"} variant="secondary" onPress={() => { setOtp(""); submit(); }} disabled={busy || resendIn > 0} style={{ marginTop: space(2) }} />
-          <Button title="Wrong email? Change it" variant="ghost" onPress={() => { setError(null); setOtp(""); setStep(0); }} disabled={busy} />
+          <Button title={t("join.finish")} onPress={verify} loading={busy} disabled={otp.length !== 6} style={{ marginTop: space(2) }} />
+          <Button title={resendIn > 0 ? t("join.resendIn", { s: resendIn }) : t("join.resend")} variant="secondary" onPress={() => { setOtp(""); submit(); }} disabled={busy || resendIn > 0} style={{ marginTop: space(2) }} />
+          <Button title={t("join.wrongEmail")} variant="ghost" onPress={() => { setError(null); setOtp(""); setStep(0); }} disabled={busy} />
         </>
       )}
     </Screen>

@@ -4,6 +4,7 @@ import { Pressable, Text, View } from "react-native";
 import { ArrowLeft, CheckCircle } from "phosphor-react-native";
 import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { goBack } from "@/lib/nav";
 import { color, space, type } from "@/lib/theme";
 import { IS_ADMIN_APP } from "@/lib/variant";
@@ -16,6 +17,7 @@ const PHOTO = require("../../../assets/images/pg_property_10.jpg"); // elevator 
  */
 export default function SetPassword() {
   const params = useLocalSearchParams<{ email?: string; code?: string }>();
+  const { t } = useI18n();
   const [email, setEmail] = useState(params.email ?? "");
   // The welcome-email link already carries a real code, so it opens straight on this step --
   // no extra "email me a code" tap and no second email.
@@ -36,9 +38,9 @@ export default function SetPassword() {
   const cleanEmail = email.trim().toLowerCase();
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
   const rules = [
-    { ok: pw.length >= 8, label: "At least 8 characters" },
-    { ok: /[A-Za-z]/.test(pw) && /\d/.test(pw), label: "A letter and a number" },
-    { ok: pw.length > 0 && pw === pw2, label: "Both passwords match" },
+    { ok: pw.length >= 8, label: t("common.min8") },
+    { ok: /[A-Za-z]/.test(pw) && /\d/.test(pw), label: t("setpw.letterNumber") },
+    { ok: pw.length > 0 && pw === pw2, label: t("common.bothMatch") },
   ];
 
   async function sendCode() {
@@ -59,25 +61,25 @@ export default function SetPassword() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step === "code" ? setStep("email") : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={() => (step === "code" ? setStep("email") : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel={t("common.back")}>
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
 
       {step === "email" ? (
         <>
-          <Title sub="New here and got a welcome email? Or forgot your password? Start with your email.">Set your password</Title>
-          <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" autoFocus />
+          <Title sub={t("setpw.sub")}>{t("setpw.title")}</Title>
+          <Field label={t("common.email")} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="username" autoFocus />
           {error ? <ErrorBox message={error} /> : null}
-          <Button title="Email me a code" onPress={sendCode} loading={busy} disabled={!emailOk} style={{ marginTop: space(2) }} />
+          <Button title={t("setpw.emailMe")} onPress={sendCode} loading={busy} disabled={!emailOk} style={{ marginTop: space(2) }} />
           <Pressable onPress={() => { setError(null); setStep("code"); }} disabled={!emailOk} style={{ marginTop: space(5), alignSelf: "center", opacity: emailOk ? 1 : 0.4 }}>
-            <Text style={[type.label, { color: color.ink }]}>I already have a code</Text>
+            <Text style={[type.label, { color: color.ink }]}>{t("setpw.haveCode")}</Text>
           </Pressable>
         </>
       ) : step === "code" ? (
         <>
-          <Title sub={`Enter the 6-digit code sent to ${cleanEmail}, then choose your password.`}>Check your email</Title>
+          <Title sub={t("setpw.codeSub", { email: cleanEmail })}>{t("common.checkEmail")}</Title>
           <Field
-            label="6-digit code"
+            label={t("common.code6")}
             value={code}
             onChangeText={(t) => setCode(t.replace(/\D/g, "").slice(0, 6))}
             keyboardType="number-pad"
@@ -85,11 +87,11 @@ export default function SetPassword() {
             textContentType="oneTimeCode"
             placeholder="000000"
             autoFocus={!code}
-            hint={code ? "Already filled in from your email -- check it matches, or edit it." : "Check your email for the code."}
+            hint={code ? t("setpw.prefilled") : t("setpw.checkForCode")}
             style={{ letterSpacing: 8, fontSize: 22, fontWeight: "700", textAlign: "center" } as never}
           />
-          <Field label="New password" value={pw} onChangeText={setPw} secureTextEntry autoComplete="new-password" textContentType="newPassword" autoFocus={!!code && code.length === 6} />
-          <Field label="Type it again" value={pw2} onChangeText={setPw2} secureTextEntry autoComplete="new-password" textContentType="newPassword" onSubmitEditing={save} />
+          <Field label={t("common.newPassword")} value={pw} onChangeText={setPw} secureTextEntry autoComplete="new-password" textContentType="newPassword" autoFocus={!!code && code.length === 6} />
+          <Field label={t("common.typeAgain")} value={pw2} onChangeText={setPw2} secureTextEntry autoComplete="new-password" textContentType="newPassword" onSubmitEditing={save} />
           <View style={{ gap: space(1.5), marginBottom: space(4) }}>
             {rules.map((r) => (
               <View key={r.label} style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
@@ -99,21 +101,21 @@ export default function SetPassword() {
             ))}
           </View>
           {error ? <ErrorBox message={error} /> : null}
-          <Button title="Set password" onPress={save} loading={busy} disabled={code.length !== 6 || !rules.every((r) => r.ok)} style={{ marginTop: space(2) }} />
+          <Button title={t("setpw.save")} onPress={save} loading={busy} disabled={code.length !== 6 || !rules.every((r) => r.ok)} style={{ marginTop: space(2) }} />
           <Pressable onPress={sendCode} disabled={wait > 0 || busy} style={{ marginTop: space(5), alignSelf: "center", opacity: wait > 0 ? 0.4 : 1 }}>
-            <Text style={[type.label, { color: color.ink }]}>{wait > 0 ? `Send a new code in ${wait}s` : "Send a new code"}</Text>
+            <Text style={[type.label, { color: color.ink }]}>{wait > 0 ? t("common.sendNewCodeIn", { s: wait }) : t("common.sendNewCode")}</Text>
           </Pressable>
-          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>No email? Check spam, or ask your PG to check the email address on your account. Owners and staff get a link to open instead of a code.</Body>
+          <Body muted style={{ marginTop: space(6), textAlign: "center", fontSize: 13 }}>{t("setpw.noEmail")}</Body>
         </>
       ) : (
         <View style={{ alignItems: "center", gap: space(3), marginTop: space(12) }}>
           <CheckCircle size={64} weight="fill" color={color.ok} />
-          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>Password set</Text>
-          <Body muted style={{ textAlign: "center" }}>Sign in with your email or mobile number and your new password.</Body>
+          <Text style={[type.h1, { color: color.ink, textAlign: "center" }]}>{t("setpw.done")}</Text>
+          <Body muted style={{ textAlign: "center" }}>{t("setpw.doneSub")}</Body>
           {IS_ADMIN_APP ? (
-            <Button title="Sign in" onPress={() => router.replace("/owner-login")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
+            <Button title={t("common.signIn")} onPress={() => router.replace("/owner-login")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
           ) : (
-            <Button title="Sign in" onPress={() => router.replace("/resident-login?mode=password")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
+            <Button title={t("common.signIn")} onPress={() => router.replace("/resident-login?mode=password")} style={{ alignSelf: "stretch", marginTop: space(4) }} />
           )}
         </View>
       )}

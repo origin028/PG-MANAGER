@@ -156,12 +156,13 @@ export function Button({
       fx="press"
       disabled={off}
       onPress={() => { tap(); onPress(); }}
-      style={[s.btn, roomy ? { height: 42 } : null, fit, { backgroundColor: c.bg, borderColor: c.border }, style]}
+      style={[s.btn, roomy ? { minHeight: 42 } : null, fit, { backgroundColor: c.bg, borderColor: c.border }, style]}
     >
       {loading ? <ActivityIndicator color={c.fg} /> : (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space(2), maxWidth: "100%" }}>
           {icon}
-          <Text style={[type.label, { color: c.fg, fontSize: roomy ? 14 : 15 }]} numberOfLines={1}>{title}</Text>
+          {/* Two lines, not one: Kannada and Hindi labels run longer and must wrap, not clip. */}
+          <Text style={[type.label, { color: c.fg, fontSize: roomy ? 14 : 15, textAlign: "center", flexShrink: 1 }]} numberOfLines={2}>{title}</Text>
         </View>
       )}
     </Springy>
@@ -320,7 +321,7 @@ export function StatStrip({ items, tone = "white", style }: { items: { label: st
  * reaches these. See `safe`/`input`/`chip` call sites below, which merge the live color in. */
 const s = StyleSheet.create({
   card: { borderRadius: radius.lg, padding: space(4) },
-  btn: { height: 48, borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: space(4), borderWidth: 1 },
+  btn: { minHeight: 48, paddingVertical: space(1.5), borderRadius: radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: space(4), borderWidth: 1 },
   input: { height: 46, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: space(3.5), fontSize: 16 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", paddingVertical: space(2.5), gap: space(4) },
   chip: { paddingHorizontal: space(3.5), height: 36, borderRadius: radius.sm, borderWidth: 1, borderColor: "transparent", justifyContent: "center" },

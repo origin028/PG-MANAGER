@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import { AccessibilityInfo, Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Brand } from "@/components/brand";
+import { LanguagePicker } from "@/components/language-picker";
 import { LegalLinks } from "@/components/consent";
 import { Reveal } from "@/components/motion";
 import { Button } from "@/components/ui";
 import { DEMO } from "@/demo"; // DEMO-MODE
 import { DemoEntry } from "@/demo/demo-entry"; // DEMO-MODE
+import { useI18n } from "@/lib/i18n";
 import { useWide } from "@/lib/layout";
 import { brandBlack, color, radius, space, type } from "@/lib/theme";
 
@@ -194,17 +196,19 @@ function PgPropertyGallery({ height }: { height: number }) {
 }
 
 function Actions() {
+  const { t } = useI18n();
   return (
     <View style={{ gap: space(3) }}>
       {DEMO && <DemoEntry />}{/* DEMO-MODE */}
-      <Button title="I live here" onPress={() => router.push("/resident-login")} />
-      <Button title="Join a home" variant="secondary" onPress={() => router.push("/join")} />
+      <Button title={t("welcome.liveHere")} onPress={() => router.push("/resident-login")} />
+      <Button title={t("welcome.join")} variant="secondary" onPress={() => router.push("/join")} />
     </View>
   );
 }
 
 export default function Welcome() {
   const wide = useWide();
+  const { t } = useI18n();
   const [galleryHeight, setGalleryHeight] = useState(176);
 
   if (wide) {
@@ -221,12 +225,13 @@ export default function Welcome() {
           <View style={{ maxWidth: 440, width: "100%", gap: space(9) }}>
             <Reveal index={0}><Brand size={34} /></Reveal>
             <Reveal index={1}>
-              <Text style={{ fontSize: 68, lineHeight: 68, fontWeight: "700", letterSpacing: -3, color: color.ink }}>Live well.{"\n"}Pay once.</Text>
-              <Text style={[type.body, { color: color.ink3, marginTop: space(5), fontSize: 18, lineHeight: 27 }]}>Your rent, meals, complaints and room, all in one app.</Text>
+              <Text style={{ fontSize: 68, lineHeight: 68, fontWeight: "700", letterSpacing: -3, color: color.ink }}>{t("welcome.hero")}</Text>
+              <Text style={[type.body, { color: color.ink3, marginTop: space(5), fontSize: 18, lineHeight: 27 }]}>{t("welcome.subWide")}</Text>
             </Reveal>
             <Reveal index={2}><Actions /></Reveal>
+            <LanguagePicker />
             <LegalLinks />
-            <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>Developed by Origin</Text>
+            <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>{t("common.developedBy")}</Text>
           </View>
         </View>
       </View>
@@ -248,12 +253,13 @@ export default function Welcome() {
           <PgPropertyGallery height={galleryHeight} />
         </View>
         <Reveal index={1}>
-          <Text style={[type.hero, { color: color.ink }]}>Live well.{"\n"}Pay once.</Text>
-          <Text style={[type.body, { color: color.ink3, marginTop: space(2) }]}>Your rent, meals, complaints and room, in one app.</Text>
+          <Text style={[type.hero, { color: color.ink }]}>{t("welcome.hero")}</Text>
+          <Text style={[type.body, { color: color.ink3, marginTop: space(2) }]}>{t("welcome.sub")}</Text>
         </Reveal>
         <Reveal index={2}><Actions /></Reveal>
+        <View style={{ alignSelf: "center" }}><LanguagePicker showLabel={false} /></View>
         <LegalLinks />
-        <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>Developed by Origin</Text>
+        <Text style={[type.small, { color: color.ink3, textAlign: "center" }]}>{t("common.developedBy")}</Text>
       </View>
     </SafeAreaView>
   );

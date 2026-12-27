@@ -20,7 +20,8 @@ export function tabIcon(I: IconC) {
 export function tabLabel(title: string) {
   function TabLabel({ color: c, focused }: { color: unknown; focused: boolean }) {
     return (
-      <Text style={{ fontSize: 11, fontWeight: focused ? "600" : "500", color: c as string, marginTop: 2 }}>
+      // Wraps to a second line (never clips) for longer Kannada/Hindi labels.
+      <Text numberOfLines={2} style={{ fontSize: 11, lineHeight: 14, textAlign: "center", fontWeight: focused ? "600" : "500", color: c as string, marginTop: 2 }}>
         {title}
       </Text>
     );
