@@ -108,7 +108,7 @@ def test_summaries_follow_every_change_and_match_the_records(http, a, fs, monkey
     _data(http.post(f"{V}/residents/{third['id']}/kyc/verify", headers=a.owner, json={}))
     _data(http.patch(f"{V}/residents/{new['id']}", headers=a.owner, json={"bed_id": a.beds[3]["id"], "room_id": a.room["id"],
                                                                          "monthly_rent": 8500}))
-    _data(http.post(f"{V}/residents/{new['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "force_checkout": True}))
+    _data(http.post(f"{V}/residents/{new['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "damage_reason": "Broken chair", "force_checkout": True}))
     _no_mismatch(a)
     home, _ = _same_as_slow(a)
     t = home["totals"]

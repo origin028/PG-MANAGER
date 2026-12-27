@@ -179,7 +179,7 @@ def test_rent_paid_in_advance_beyond_the_dues_is_refunded(http, a):
     res, _ = a.resident(rent=6500)
     assert _cash(http, a, res, 6500, f"{MONTH}-10").status_code == 201  # this month paid
     _advance(a, res, _shift(MONTH, 1), 6500)
-    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500}).json()["data"]
+    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "damage_reason": "Broken chair"}).json()["data"]
     assert (out["net_payable_by_resident"], out["deposit_refund_amount"]) == (0, 6000), out
     assert a.repo.get_settlement(res["id"])["advance_refund"] == 6000
 
@@ -259,3 +259,14 @@ def test_wrong_passwords_from_one_address_do_not_lock_everyone_out(http, a):
     assert "2 more wrong tries" in replies[2].text and "1 more wrong try" in replies[3].text
     # The real person, elsewhere, still gets in.
     assert kitchen.post(V + "/auth/login", json={"identifier": "9876500001", "password": "Private-Pass-7"}).status_code == 200
+
+
+# ------------------------------------------------------------------ D3: a damage charge says what it is for
+def test_a_damage_charge_needs_a_reason(http, a):
+    res, _ = a.resident()
+    r = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "force_checkout": True})
+    assert r.status_code == 400 and "damage charge is for" in r.text, r.text
+    r = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner,
+                  json={"damage_charges": 500, "damage_reason": "Broken wardrobe door", "force_checkout": True})
+    assert r.status_code == 200, r.text
+    assert a.repo.get_settlement(res["id"])["damage_reason"] == "Broken wardrobe door"

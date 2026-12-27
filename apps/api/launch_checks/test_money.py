@@ -196,7 +196,7 @@ def test_refund_share_follows_the_setting_everywhere(http, a, monkeypatch):
     mine = http.get(V + "/resident/deposit", headers=me).json()["data"]
     assert (mine["refund_on_exit"], mine["refund_percent"]) == (7000, 70)
     _collect(http, a, res, _rent(http, a, res), 8000)
-    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 1000}).json()["data"]
+    out = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 1000, "damage_reason": "Broken chair"}).json()["data"]
     assert (out["deposit_refund_amount"], out["net_payable_by_resident"]) == (6000, 0)
 
 
@@ -205,7 +205,7 @@ def test_checkout_keeps_a_settlement_and_the_balance_stays_owed(http, a):
     res, _ = a.resident()
     http.post(f"{V}/residents/{res['id']}/deposit", headers=a.owner, json={"amount": 6000})
     _collect(http, a, res, _rent(http, a, res), 5000)
-    r = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "force_checkout": True})
+    r = http.post(f"{V}/residents/{res['id']}/checkout", headers=a.owner, json={"damage_charges": 500, "damage_reason": "Broken chair", "force_checkout": True})
     assert r.status_code == 200, r.text
     # 50% of 6000 is refundable; 3000 still due + 500 damage take all of it and leave 500 owed.
     assert (r.json()["data"]["deposit_refund_amount"], r.json()["data"]["net_payable_by_resident"]) == (0, 500)

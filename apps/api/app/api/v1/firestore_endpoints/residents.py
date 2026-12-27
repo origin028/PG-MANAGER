@@ -356,6 +356,7 @@ def reject_resident_kyc(resident_id: str, payload: KycActionRequest, current_use
 
 class CheckoutRequest(BaseModel):
     damage_charges: float = Field(default=0, ge=0, le=99_999_999, allow_inf_nan=False)
+    damage_reason: Optional[str] = Field(default=None, max_length=300)
     force_checkout: bool = False
 
 
@@ -367,8 +368,12 @@ def checkout_resident(resident_id: str, payload: CheckoutRequest, current_user: 
     doc = _own_resident(resident_id, current_user)
     if doc.get("status") == "CHECKED_OUT":
         raise BadRequestError("Resident has already been checked out.")
+    reason = " ".join((payload.damage_reason or "").split())
+    if payload.damage_charges > 0 and len(reason) < 3:
+        raise BadRequestError("Say what the damage charge is for, e.g. \"Broken wardrobe door\".")
     ops.carry_resident_rent(doc)
-    out = repo.checkout_resident(resident_id, damage=payload.damage_charges, force=payload.force_checkout, actor=_actor(current_user))
+    out = repo.checkout_resident(resident_id, damage=payload.damage_charges, force=payload.force_checkout,
+                                 actor=_actor(current_user), damage_reason=reason or None)
     bed_id = out["bed_id"]
     return APIResponse(success=True, message="Resident checked out and bed released.", data={
         "resident_id": resident_id, "status": "CHECKED_OUT", "check_out_date": out["check_out_date"],

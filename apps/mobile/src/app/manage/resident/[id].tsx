@@ -181,6 +181,7 @@ export default function ResidentDetail() {
   const [amount, setAmount] = useState("");
   const [depositKey, setDepositKey] = useState("");
   const [damage, setDamage] = useState("");
+  const [damageReason, setDamageReason] = useState("");
   const [reason, setReason] = useState("");
   const [docStatus, setDocStatus] = useState<{
     residentId?: string;
@@ -364,11 +365,11 @@ export default function ResidentDetail() {
     try {
       const res = await api<{ deposit_refund_amount: number; net_payable_by_resident: number }>(
         `/residents/${id}/checkout`,
-        { method: "POST", json: { damage_charges: Number(damage || 0), force_checkout: force } },
+        { method: "POST", json: { damage_charges: Number(damage || 0), damage_reason: damageReason.trim() || undefined, force_checkout: force } },
       );
       setPanel(null);
       setNotice(
-        `Checked out. Refund ${rupees(res.deposit_refund_amount)}${
+        `Checked out. Refund due to them: ${rupees(res.deposit_refund_amount)} (pay it and keep the reference)${
           res.net_payable_by_resident ? `, still owes ${rupees(res.net_payable_by_resident)}` : ""
         }. Bed is free.`,
       );
@@ -519,7 +520,11 @@ export default function ResidentDetail() {
                 <Body muted>They get {dep.data ? rupees(Number(dep.data.refund_if_moving_out_today)) : "their share of the deposit"} back, minus unpaid rent and any damage. Their bed becomes free and their login stops working.</Body>
                 <View style={{ height: space(2) }} />
                 <Field label="Damage charges (₹, optional)" value={damage} onChangeText={(t) => setDamage(money(t))} keyboardType="decimal-pad" />
-                <Button title="Confirm check-out" variant="danger" onPress={() => confirmAction("Check out?", `${d.full_name} will be moved out today.`, "Check out", () => checkout(false))} loading={busy} />
+                {Number(damage) > 0 ? (
+                  <Field label="What is the damage charge for?" value={damageReason} onChangeText={setDamageReason} placeholder="e.g. Broken wardrobe door" maxLength={300} />
+                ) : null}
+                <Button title="Confirm check-out" variant="danger" disabled={Number(damage) > 0 && damageReason.trim().length < 3}
+                  onPress={() => confirmAction("Check out?", `${d.full_name} will be moved out today.`, "Check out", () => checkout(false))} loading={busy} />
               </Card>
             ) : null}
 
@@ -580,7 +585,7 @@ export default function ResidentDetail() {
               <Body>Refund if they leave today: <Text style={{ fontWeight: "700" }}>{rupees(Number(dep.data?.refund_if_moving_out_today ?? 0))}</Text></Body>
               {dep.data?.entries?.length ? (
                 <View style={{ marginTop: space(2) }}>
-                  {dep.data.entries.map((e, i) => <Row key={i} label={`${nice(e.type.replace("DEPOSIT_", ""))}, ${fmtDate(e.at)}`} value={rupees(Number(e.amount))} />)}
+                  {dep.data.entries.map((e, i) => <Row key={i} label={`${e.type === "DEPOSIT_REFUNDED" ? "Refund due" : nice(e.type.replace("DEPOSIT_", ""))}, ${fmtDate(e.at)}`} value={rupees(Number(e.amount))} />)}
                 </View>
               ) : null}
               {active ? (panel === "deposit" ? (

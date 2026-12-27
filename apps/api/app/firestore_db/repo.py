@@ -1453,7 +1453,8 @@ def _rent_pin(txn, r: dict) -> Optional[dict]:
     return {"month": month, "amount": old}
 
 
-def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = False, actor: Optional[dict] = None) -> dict:
+def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = False, actor: Optional[dict] = None,
+                      damage_reason: Optional[str] = None) -> dict:
     """Moves a resident out: settles the deposit in the ledger, frees the bed, closes the login and
     releases its phone/email so the person can be registered again. DEPOSIT_REFUND_PERCENT of the deposit is
     refundable; unpaid bills and `damage` come out of that share first, and whatever it does not cover stays as
@@ -1489,8 +1490,9 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
                 ops.append(("update", user_ref, {"is_active": False, **_revoke_patch()}))
         entries = [(k, p, n) for k, p, n in (
             ("DEPOSIT_FORFEITED", held - refundable, "Kept under the move-out policy"),
-            ("DEPOSIT_DEDUCTED", covered, "Unpaid dues and damage"),
-            ("DEPOSIT_REFUNDED", refundable - covered, "Refund on move-out")) if p > 0]
+            ("DEPOSIT_DEDUCTED", covered, f"Unpaid dues and damage ({damage_reason})" if damage_reason else "Unpaid dues and damage"),
+            # Written now so the deposit balances, but no money has moved yet: the app shows it as "Refund due".
+            ("DEPOSIT_REFUNDED", refundable - covered, "Refund due on move-out, to be paid by the PG")) if p > 0]
         fields, deposit_ops = _plan_deposit(r, entries, actor)
         today = today_iso()
         out = {"dues": dues, "deposit_held": held / 100, "refund": (refundable - covered + advance_back) / 100,
@@ -1501,7 +1503,7 @@ def checkout_resident(resident_id: str, *, damage: float = 0, force: bool = Fals
             "resident_id": resident_id, "company_id": r["company_id"], "property_id": r.get("property_id"),
             "resident_name": r.get("full_name"), "room_number": r.get("room_number"), "bed_number": r.get("bed_number"),
             "check_out_date": today, "deposit_held": held / 100, "refund_percent": settings.DEPOSIT_REFUND_PERCENT,
-            "kept_by_policy": (held - refundable) / 100, "unpaid_dues": _paise(dues) / 100, "damage_charges": _paise(damage) / 100,
+            "kept_by_policy": (held - refundable) / 100, "unpaid_dues": _paise(dues) / 100, "damage_charges": _paise(damage) / 100, "damage_reason": damage_reason,
             "deducted_from_deposit": covered / 100, "refund": out["refund"], "balance_owed": out["still_owed"],
             "advance_credit": _paise(advance) / 100, "advance_used_for_dues": advance_used / 100, "advance_refund": advance_back / 100,
             "forced": owed > covered, "created_by": (actor or {}).get("id"), "created_by_name": (actor or {}).get("name"),
