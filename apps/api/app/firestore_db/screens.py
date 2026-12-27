@@ -65,7 +65,9 @@ def _waiting_counts(pid: str) -> dict:
         for s in db().collection("payments").where("property_id", "==", pid).where("status", "==", "PENDING_VERIFICATION").stream()
     ]
     cash = sum(1 for p in waiting if (p.get("method") or "").upper() == "CASH")
-    return {"upi_to_confirm": len(waiting) - cash, "cash_to_confirm": cash}
+    # Only UPI payments the resident said they made: an attempt nobody reported is not money to look for.
+    upi = sum(1 for p in waiting if (p.get("method") or "").upper() != "CASH" and p.get("alerted"))
+    return {"upi_to_confirm": upi, "cash_to_confirm": cash}
 
 
 def home_card(prop: dict, h: S.Home) -> dict:

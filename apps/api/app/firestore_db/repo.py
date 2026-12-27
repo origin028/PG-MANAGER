@@ -1666,7 +1666,7 @@ def homes_overview_slow(company_id: str, only: Optional[set] = None) -> dict:
         occupied_beds = [b for b in beds if b.get("status") == "OCCUPIED"]
         waiting = list_payments(p["id"], status="PENDING_VERIFICATION")
         cash_waiting = sum(1 for pay in waiting if (pay.get("method") or "").upper() == "CASH")
-        upi_waiting = len(waiting) - cash_waiting
+        upi_waiting = sum(1 for pay in waiting if (pay.get("method") or "").upper() != "CASH" and pay.get("alerted"))
         collected = round(collected_by_property.get(p["id"], 0), 2)
         due = amount_due(property_invoices(p["id"], active))
         room_ids = {r["id"] for r in rooms}
