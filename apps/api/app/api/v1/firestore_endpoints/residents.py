@@ -6,14 +6,14 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
 from google.cloud.firestore import DELETE_FIELD
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.exceptions import BadRequestError, EmailDeliveryError, NotFoundError, TooManyRequestsError
 from app.core.rate_limit import hit
-from app.firestore_db import ops, repo, screens, summaries
+from app.firestore_db import ops, repo, resident_import, screens, summaries
 from app.firestore_db.auth_deps import FSUser, own_property, owns_record, require_fs_roles
 from app.firestore_db.notifications import send_kyc_rejected_email, send_resident_welcome_email, send_signup_rejected_email
 from app.schemas.common import APIResponse, PaginatedData
@@ -144,6 +144,44 @@ def onboard_resident(payload: AdminResidentOnboardRequest, current_user: FSUser 
                      details={"property_id": doc.get("property_id"), "bed_id": doc.get("bed_id")})
     doc["invite_sent"] = send_resident_welcome_email(doc)
     return APIResponse(success=True, message="Resident onboarded.", data=_detail(doc))
+
+
+class ImportRequest(BaseModel):
+    property_id: str
+    csv: str = Field(..., max_length=400_000)
+    kyc_deadline_days: Optional[int] = Field(default=None, ge=1, le=60)  # empty: the business's usual number
+    no_kyc_deadline: bool = False  # already checked on paper: never paused for KYC
+
+
+@router.get("/import/template")
+def import_template(property_id: str = Query(...), current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    prop = _own_property(property_id, current_user)
+    return Response(content=resident_import.template(prop), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="residents_template.csv"'})
+
+
+@router.post("/import/check", status_code=status.HTTP_200_OK)
+def import_check(payload: ImportRequest, current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Reads the file and says what is wrong with each row. Writes nothing."""
+    result = resident_import.check(_own_property(payload.property_id, current_user), payload.csv)
+    result.pop("_plan")
+    msg = f"{result['ok']} ready, {result['error']} with problems, {result['already_imported']} already added."
+    return APIResponse(success=True, message=msg, data=result)
+
+
+@router.post("/import", status_code=status.HTTP_200_OK)
+def import_residents(payload: ImportRequest, background: BackgroundTasks,
+                     current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
+    """Adds every resident in the file, or none when any row has a problem. Sending it again is safe."""
+    prop = _own_property(payload.property_id, current_user)
+    days = None if payload.no_kyc_deadline else payload.kyc_deadline_days or repo.company_kyc_days(current_user.company_id)
+    result = resident_import.run(prop, payload.csv, kyc_days=days, actor=_actor(current_user))
+    made = result.pop("residents")
+    for doc in made:  # the same welcome email "Add resident" sends
+        if doc.get("email"):
+            background.add_task(send_resident_welcome_email, doc)
+    result["invites"] = sum(1 for d in made if d.get("email"))
+    return APIResponse(success=True, message=f"{result['imported']} residents added.", data=result)
 
 
 CURSOR = r"^[A-Za-z0-9_=-]{1,300}$"

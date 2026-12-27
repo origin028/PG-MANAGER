@@ -921,9 +921,13 @@ def kyc_deadline(company_id: str) -> str:
     return _kyc_due_at(company_id)
 
 
-def _kyc_due_at(company_id: str) -> str:
+def company_kyc_days(company_id: str) -> int:
     company = db().collection("companies").document(company_id).get().to_dict() or {}
-    return (datetime.now(timezone.utc) + timedelta(days=max(1, int(company.get("kyc_deadline_days") or 7)))).isoformat()
+    return max(1, int(company.get("kyc_deadline_days") or 7))
+
+
+def _kyc_due_at(company_id: str) -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=company_kyc_days(company_id))).isoformat()
 
 
 def _plan_bed(txn, resident: dict, bed_id: str, room_id: Optional[str] = None) -> tuple[dict, list[tuple]]:
@@ -984,6 +988,22 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
     The resident, their login and their bed are written together or not at all. The login gets a random
     password nobody is told: they set their own from the emailed code, or the owner sets one.
     Raises ConflictError for a phone/email already in use, BadRequestError for a bed that isn't free."""
+    new = new_resident(company_id=company_id, property_id=property_id, property_name=property_name,
+                       full_name=full_name, phone=phone, email=email, extra=extra)
+
+    def run(txn):
+        _open_property(txn, property_id)
+        doc, ops = plan_onboard(txn, new)
+        _apply(txn, ops)
+        return doc
+
+    return _with_portal(run_txn(run))
+
+
+def new_resident(*, company_id: str, property_id: str, property_name: str, full_name: str,
+                 phone: str, email: Optional[str], extra: dict) -> dict:
+    """An owner-added resident as it will be stored, before any check: {"doc", "user", "extra"}.
+    extra may also hold rent_due_day, kyc_due_at (None: no deadline) and deposit_received (held from the start)."""
     phone = normalize_phone(phone)
     if not phone:
         raise BadRequestError("Enter a valid 10-digit mobile number.")
@@ -997,29 +1017,37 @@ def onboard_resident(*, company_id: str, property_id: str, property_name: str, f
         "monthly_rent": float(extra.get("monthly_rent") or 0), "security_deposit": 0.0,
         "deposit_agreed": float(extra.get("security_deposit") or 0),
         "check_in_date": extra.get("check_in_date"), "status": "ACTIVE", "approval_status": "APPROVED",
-        "kyc_status": "PENDING", "kyc_due_at": _kyc_due_at(company_id), "portal_enabled": True, "rent_due_day": 5,
+        "kyc_status": "PENDING", "kyc_due_at": extra["kyc_due_at"] if "kyc_due_at" in extra else _kyc_due_at(company_id),
+        "portal_enabled": True, "rent_due_day": int(extra.get("rent_due_day") or 5),
         "date_of_birth": extra.get("date_of_birth"), "gender": extra.get("gender"), "occupation": extra.get("occupation"),
         "emergency_contact_name": extra.get("emergency_contact_name"), "emergency_contact_phone": extra.get("emergency_contact_phone"),
+        **({"import_key": extra["import_key"]} if extra.get("import_key") else {}),
         "created_at": now_iso(), "updated_at": now_iso(),
     }
-    user = _resident_login_doc(doc, secrets.token_urlsafe(16))
-
-    def run(txn):
-        _open_property(txn, property_id)
-        ops = _plan_claims(txn, {"user_id": uid}, [doc["phone"], doc["email"]])
-        placed: dict = {}
-        if extra.get("bed_id"):
-            placed, bed_ops = _plan_bed(txn, {"id": rid, "company_id": company_id, "property_id": property_id},
-                                        extra["bed_id"], extra.get("room_id"))
-            ops += bed_ops
-        _apply(txn, ops + [("set", db().collection("users").document(uid), user),
-                           ("set", db().collection("residents").document(rid), {**doc, **placed}),
-                           *summaries.resident_ops(None, {**doc, **placed, "id": rid})])
-        return placed
-
-    doc.update(run_txn(run))
     doc["id"] = rid
-    return _with_portal(doc)
+    return {"doc": doc, "user": _resident_login_doc(doc, secrets.token_urlsafe(16)), "extra": extra}
+
+
+def plan_onboard(txn, new: dict, actor: Optional[dict] = None) -> tuple[dict, list[tuple]]:
+    """Reads only: claims the sign-in, places the bed and returns (the stored resident, writes)."""
+    doc, extra = dict(new["doc"]), new["extra"]
+    rid, uid = doc.pop("id"), doc["user_id"]
+    ops = _plan_claims(txn, {"user_id": uid}, [doc["phone"], doc["email"]])
+    if extra.get("bed_id"):
+        placed, bed_ops = _plan_bed(txn, {"id": rid, "company_id": doc["company_id"], "property_id": doc["property_id"]},
+                                    extra["bed_id"], extra.get("room_id"))
+        doc.update(placed)
+        ops += bed_ops
+    paise = _paise(extra.get("deposit_received"))
+    if paise > 0:
+        fields, dep_ops = _plan_deposit({**doc, "id": rid}, [("DEPOSIT_RECEIVED", paise, "Deposit received at joining")], actor)
+        dep_ops[-1][2]["repeat_key"] = f"{rid}:joining"
+        doc.update(fields)
+        ops += dep_ops
+    ops += [("set", db().collection("users").document(uid), new["user"]),
+            ("set", db().collection("residents").document(rid), doc),
+            *summaries.resident_ops(None, {**doc, "id": rid})]
+    return {**doc, "id": rid}, ops
 
 
 def signup_waiting(company_id: str, phone: str) -> bool:

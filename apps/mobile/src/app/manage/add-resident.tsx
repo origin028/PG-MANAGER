@@ -66,6 +66,7 @@ export default function AddResident() {
   return (
     <Screen>
       <Header title="Add resident" sub="Just three details. They fill in the rest themselves." />
+      <Button title="Moving many residents? Import from spreadsheet" variant="ghost" onPress={() => router.push("/manage/import-residents")} style={{ alignSelf: "flex-start", marginBottom: space(2) }} />
       <PropertyPicker props={props} value={current} onChange={(v) => { setCurrent(v); setBed(null); }} />
       <Card>
         <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" />

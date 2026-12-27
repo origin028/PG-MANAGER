@@ -18,7 +18,7 @@ const OWNER: { group?: string; items: Item[] }[] = [
     { href: "/owner", label: "Home", icon: House },
     { href: "/manage/notifications", label: "Alerts", icon: Bell },
     { href: "/owner/rooms", label: "Rooms & beds", icon: Bed, match: ["/manage/room"] },
-    { href: "/owner/residents", label: "Residents", icon: Users, match: ["/manage/resident", "/manage/add-resident", "/manage/approvals", "/approve"] },
+    { href: "/owner/residents", label: "Residents", icon: Users, match: ["/manage/resident", "/manage/add-resident", "/manage/import-residents", "/manage/approvals", "/approve"] },
     { href: "/owner/money", label: "Payments", icon: Wallet, match: ["/manage/confirm-payments"] },
     { href: "/manage/properties", label: "Properties", icon: Buildings },
     { href: "/manage/finance", label: "Finance", icon: ChartBar },
