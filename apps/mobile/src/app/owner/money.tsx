@@ -39,9 +39,22 @@ type PendingPayment = {
   notes?: string | null;
   created_at?: string;
   is_settled?: boolean;
+  /** The resident said they paid (always true for cash). An unreported UPI attempt is not money to look for. */
+  reported_paid?: boolean;
+  resident_reference?: string | null;
 };
 
 const OPEN = ["PENDING", "PARTIALLY_PAID", "OVERDUE"];
+const isCashPay = (p: PendingPayment) => (p.payment_mode ?? "").toUpperCase() === "CASH";
+/** Waiting for the owner: cash, or UPI the resident reported as paid. */
+const needsCheck = (p: PendingPayment) =>
+  !p.is_settled && (p.status ?? "").toUpperCase() === "PENDING_VERIFICATION" && (isCashPay(p) || p.reported_paid !== false);
+const utrProblem = (s: string) => {
+  const ref = s.replace(/\s+/g, "");
+  if (!ref) return "Enter the UPI reference (UTR) from your bank app.";
+  if (/^\d+$/.test(ref) && ref.length !== 12) return `A UTR has 12 digits. This one has ${ref.length}.`;
+  return null;
+};
 const today = localToday;
 
 const shortMonth = (ym?: string | null) => {
@@ -167,7 +180,7 @@ function PendingTab({
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
 
   const awaiting = listOf<PendingPayment>(pendingPay.data as never)
-    .filter((p) => !p.is_settled && (p.status ?? "").toUpperCase() === "PENDING_VERIFICATION")
+    .filter(needsCheck)
     .filter((p) => {
       if (!inDateRange(p.created_at, fromDate, toDate)) return false;
       if (!q) return true;
@@ -181,6 +194,10 @@ function PendingTab({
     });
 
   const activeInvoice = open ? dues.find((i) => i.id === open) : undefined;
+  /** Money a resident says they already paid on this bill: taking cash too would collect it twice. */
+  const waitingOn = (i: Invoice) => listOf<PendingPayment>(pendingPay.data as never)
+    .filter((p) => needsCheck(p) && p.resident_id === i.resident_id && (p.billing_month ?? "") === (i.billing_month ?? ""))
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
   async function collect(i: Invoice): Promise<boolean> {
     setBusy(true); setError(null);
@@ -225,7 +242,7 @@ function PendingTab({
           },
         });
         setBill(null);
-        toast("Cash payment recorded. Confirm it in Confirm cash.");
+        toast("Cash recorded and the bill updated.");
         inv.reload();
         pendingPay.reload();
         onUpdated?.();
@@ -292,6 +309,9 @@ function PendingTab({
               Collect: {activeInvoice.resident_name ?? "Resident"} · {nice(activeInvoice.invoice_type)} ({shortMonth(activeInvoice.billing_month)})
             </Text>
             <Body muted>Balance due: {rupees(bal)}</Body>
+            {waitingOn(activeInvoice) > 0 ? (
+              <ErrorBox message={`${activeInvoice.resident_name ?? "This resident"} says they already paid ${rupees(waitingOn(activeInvoice))} for this bill. Check it under Confirm before taking cash, or you may collect it twice.`} />
+            ) : null}
             <Field label="Amount received (₹)" value={pay.amount} onChangeText={(t) => setPay({ ...pay, amount: money(t) })} keyboardType="decimal-pad" />
             <Segmented value={pay.mode} onChange={(v) => setPay({ ...pay, mode: v })} options={[{ value: "CASH", label: "Cash" }, { value: "UPI", label: "UPI" }]} />
             <View style={{ height: space(2) }} />
@@ -341,7 +361,7 @@ function PendingTab({
                         <Text style={[type.small, { width: COL.rent, color: color.ink, fontWeight: "600", textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{monthlyRent !== undefined ? rupees(monthlyRent) : "-"}</Text>
                         <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(i.paid_amount)}</Text>
                         <View style={{ width: COL.mode, alignItems: "center" }}>
-                          <Badge label={i.paid_amount > 0 ? "Partial" : "Pending"} tone="warn" />
+                          <Badge label={waitingOn(i) > 0 ? `${rupees(waitingOn(i))} to confirm` : i.paid_amount > 0 ? "Partial" : "Pending"} tone={waitingOn(i) > 0 ? "neutral" : "warn"} />
                         </View>
                         <View style={{ width: COL.actions, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space(1.5) }}>
                           <SmallButton label="Collect Cash" tone="light" onPress={() => { setBill(null); setOpen(i.id); setPay({ amount: String(bal), mode: "CASH", ref: "", key: newFormKey() }); setError(null); }} />
@@ -366,7 +386,7 @@ function PendingTab({
 
           {awaiting.length ? (
             <Card style={{ paddingVertical: space(2), paddingHorizontal: 0 }}>
-              <Text style={[type.label, { color: color.ink, paddingHorizontal: space(3.5), paddingBottom: space(2) }]}>Awaiting verification</Text>
+              <Text style={[type.label, { color: color.ink, paddingHorizontal: space(3.5), paddingBottom: space(2) }]}>Waiting for you to confirm (check your bank or cash, then confirm under Confirm)</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ paddingHorizontal: space(3.5) }}>
                 <View>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space(3), paddingVertical: space(2), borderBottomWidth: 1, borderBottomColor: color.line }}>
@@ -393,7 +413,7 @@ function PendingTab({
                         <Text style={[type.small, { width: COL.paid, color: color.ink2, textAlign: "right", fontVariant: ["tabular-nums"] }]} numberOfLines={1}>{rupees(p.amount)}</Text>
                         <Text style={[type.small, { width: COL.mode, color: color.ink2, textAlign: "center" }]} numberOfLines={1}>{nice(p.payment_mode) || "-"}</Text>
                         <View style={{ width: COL.status, alignItems: "flex-end" }}>
-                          <View><Badge label={modeUpper === "CASH" ? "Cash · Pending" : "Auto-verifying"} tone="warn" /></View>
+                          <View><Badge label={modeUpper === "CASH" ? "Cash · to confirm" : "Waiting for you to confirm"} tone="warn" /></View>
                         </View>
                       </View>
                     );
@@ -541,13 +561,14 @@ function ConfirmCash({
   const { data, error, isEmptyError, loading, reload } = useData<{ items: PendingPayment[] }>(`/payments?property_id=${propertyId}&page_size=100`);
   const [open, setOpen] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
+  const [utr, setUtr] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const q = search.trim().toLowerCase();
   const all = listOf<PendingPayment>(data as never);
   const toConfirm = all
-    .filter((p) => (p.payment_mode ?? "").toUpperCase() === "CASH" && !p.is_settled && (p.status ?? "").toUpperCase() === "PENDING_VERIFICATION")
+    .filter(needsCheck)
     .filter((p) => inDateRange(p.created_at, fromDate, toDate))
     .filter((p) => {
       if (!q) return true;
@@ -560,24 +581,29 @@ function ConfirmCash({
     });
 
   async function confirm(p: PendingPayment) {
+    const cash = isCashPay(p);
+    const problem = cash ? null : utrProblem(utr);
+    if (problem) { setErr(problem); return; }
     setBusy(true); setErr(null);
     try {
-      await api(`/payments/cash/${p.id}/confirm`, { method: "POST", json: { notes: notes.trim() || undefined } });
-      setOpen(null); setNotes(""); toast("Cash payment confirmed"); reload(); onUpdated?.();
+      if (cash) await api(`/payments/cash/${p.id}/confirm`, { method: "POST", json: { notes: notes.trim() || undefined } });
+      else await api(`/payments/upi/${p.id}/admin-settle`, { method: "POST", json: { bank_reference: utr.trim(), notes: notes.trim() || undefined } });
+      setOpen(null); setNotes(""); setUtr(""); toast(cash ? "Cash payment confirmed" : "UPI payment confirmed"); reload(); onUpdated?.();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
   async function reject(p: PendingPayment) {
     setBusy(true); setErr(null);
     try {
-      await api(`/payments/cash/${p.id}/reject`, { method: "POST", json: { notes: notes.trim() || "Cash payment not received" } });
-      setOpen(null); setNotes(""); toast("Cash payment rejected", "info"); reload(); onUpdated?.();
+      if (isCashPay(p)) await api(`/payments/cash/${p.id}/reject`, { method: "POST", json: { notes: notes.trim() || "Cash payment not received" } });
+      else await api(`/payments/upi/${p.id}/reconcile`, { method: "POST", json: { action: "REJECT", notes: notes.trim() || "Not received in the bank" } });
+      setOpen(null); setNotes(""); setUtr(""); toast("Payment rejected", "info"); reload(); onUpdated?.();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
   if (loading) return <LoadingCards n={2} />;
   if (error && !isEmptyError) return <ErrorBox message={error} onRetry={reload} />;
-  if (!toConfirm.length) return <Empty icon={<CheckCircle size={36} color={color.ok} weight="light" />} title="All cash confirmed" body="No pending cash payments waiting for your confirmation." />;
+  if (!toConfirm.length) return <Empty icon={<CheckCircle size={36} color={color.ok} weight="light" />} title="Nothing to confirm" body="When a resident says they've paid by UPI or cash, it appears here." />;
 
   return (
     <View style={{ gap: space(3) }}>
@@ -585,19 +611,23 @@ function ConfirmCash({
         <Card key={p.id} style={{ gap: space(3) }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Text style={{ fontSize: 26, fontWeight: "700", letterSpacing: -0.8, color: color.ink }}>{rupees(p.amount)}</Text>
-            <Badge label="Cash · Pending" tone="warn" />
+            <Badge label={isCashPay(p) ? "Cash · check it" : "UPI · check your bank"} tone="warn" />
           </View>
-          <Body>{p.resident_name ?? "Resident"}{p.invoice_number ? `, ${p.invoice_number}` : ""}</Body>
-          <Body muted>{[fmtDateDMY(p.created_at), p.notes].filter(Boolean).join(", ")}</Body>
+          <Body>{[p.resident_name ?? "Resident", p.room_number ? `Room ${p.room_number}` : null, p.billing_month ? `rent for ${shortMonth(p.billing_month)}` : null].filter(Boolean).join(", ")}</Body>
+          <Body muted>{[fmtDateDMY(p.created_at), p.resident_reference ? `Reference they gave: ${p.resident_reference}` : null, p.notes].filter(Boolean).join(", ")}</Body>
           {open === p.id ? (
             <>
-              <Field label="Note (optional)" value={notes} onChangeText={setNotes} placeholder="e.g. Received in hand" />
+              {isCashPay(p) ? null : (
+                <Field label="UPI reference (UTR) from your bank app" value={utr} onChangeText={(t) => { setUtr(t); setErr(null); }}
+                  keyboardType="number-pad" placeholder="12-digit number" hint="Find this payment in your bank app and copy its UTR." />
+              )}
+              <Field label="Note (optional)" value={notes} onChangeText={setNotes} placeholder={isCashPay(p) ? "e.g. Received in hand" : "e.g. Seen in the bank on 3 Jan"} />
               {err ? <ErrorBox message={err} /> : null}
-              <Button title="Confirm cash received" onPress={() => confirm(p)} loading={busy} />
+              <Button title={isCashPay(p) ? "Confirm cash received" : "Confirm, money is in my bank"} onPress={() => confirm(p)} loading={busy} />
               <Button title="Not received, reject" variant="danger" onPress={() => reject(p)} disabled={busy} />
               <Button title="Cancel" variant="ghost" onPress={() => setOpen(null)} disabled={busy} />
             </>
-          ) : <Button title="Review cash payment" variant="secondary" onPress={() => { setOpen(p.id); setNotes(""); setErr(null); }} />}
+          ) : <Button title={isCashPay(p) ? "Review cash payment" : "Check and confirm"} variant="secondary" onPress={() => { setOpen(p.id); setNotes(""); setUtr(p.resident_reference ?? ""); setErr(null); }} />}
         </Card>
       ))}
     </View>
@@ -705,7 +735,7 @@ export default function PaymentsTab() {
             </View>
           </View>
 
-          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Pending" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm cash" }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: "dues", label: "Pending" }, { value: "history", label: "Collected" }, { value: "confirm", label: "Confirm" }]} />
           <View style={{ height: space(4) }} key={`spacer-${key}`} />
           {tab === "dues" ? (
             <PendingTab key={key} propertyId={current} search={search} fromDate={fromDate} toDate={toDate} onUpdated={reloadOv} />

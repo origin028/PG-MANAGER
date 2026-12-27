@@ -52,6 +52,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * their own dedicated surface on this same Home screen (the Resident Approvals banner, and the
  * rent-collected progress bar), so repeating them in this list was pure duplication. */
 const TODOS: ToDo[] = [
+  { key: "upi_to_confirm", title: (n) => `${plural(n, "UPI payment", "UPI payments")} to confirm in your bank`, href: "/manage/confirm-payments", icon: Wallet, tone: "green" },
   { key: "cash_to_confirm", title: (n) => `${plural(n, "cash payment", "cash payments")} to confirm`, href: "/manage/confirm-payments", icon: Wallet, tone: "green" },
   { key: "kyc_to_verify", title: (n) => `${n} KYC ${n === 1 ? "is" : "are"} ready to check`, href: "/owner/residents", icon: IdentificationCard, tone: "blue" },
   { key: "open_complaints", title: (n) => `${plural(n, "open complaint", "open complaints")}`, href: "/manage/complaints", icon: ChatCircleDots, tone: "rose" },
