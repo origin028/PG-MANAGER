@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ArrowLeft, CheckCircle } from "phosphor-react-native";
+import { ArrowLeft, CheckCircle } from "@/components/icons";
 import { Body, Button, ErrorBox, Field, Screen, Title } from "@/components/ui";
 import { api } from "@/lib/api";
 import { goBack } from "@/lib/nav";

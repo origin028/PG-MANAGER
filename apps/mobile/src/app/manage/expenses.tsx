@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { CaretLeft, CaretRight, Plus, Receipt } from "phosphor-react-native";
+import { CaretLeft, CaretRight, Plus, Receipt } from "@/components/icons";
 import { Header, NoPropertyState, PropertyPicker, SmallButton, confirmAction, money, nice } from "@/components/kit";
 import { Body, Button, Card, Choice, Empty, ErrorBox, Field, LoadingCards, Screen, StatStrip } from "@/components/ui";
 import { api } from "@/lib/api";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
+import { Crown, Moon, SignOut, Sun } from "@/components/icons";
 import { Header, confirmAction, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Screen } from "@/components/ui";
 import { AccountSecurity } from "@/components/account-security";

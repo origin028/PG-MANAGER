@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import QRCode from "react-native-qrcode-svg";
-import { CheckCircle, Clock, X } from "phosphor-react-native";
+import { QRCode } from "@/components/qr-code";
+import { CheckCircle, Clock, X } from "@/components/icons";
 import { goBack } from "@/components/kit";
 import { Body, ErrorBox, Screen, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";

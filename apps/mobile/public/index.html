@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <meta name="theme-color" content="#f7f8f6" />
+    <title>%WEB_TITLE%</title>
+    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      /* These styles make the body full-height */
+      html,
+      body {
+        height: 100%;
+      }
+      /* These styles disable body scrolling if you are using <ScrollView> */
+      body {
+        overflow: hidden;
+        margin: 0;
+        background: #f7f8f6;
+      }
+      /* These styles make the root element full-height */
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+    <!-- Loading screen. It shows as soon as this page arrives, while the app's scripts download
+         (slow on 2G/3G). React replaces everything inside #root when the app first renders, so no
+         script is needed to remove it (and the site's Content-Security-Policy allows none inline). -->
+    <style id="splash-style">
+      #splash {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 24px;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        color: #151a16;
+        text-align: center;
+      }
+      #splash .name {
+        font-size: 1.5rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+      #splash .name span {
+        color: #23684a;
+      }
+      #splash .spin {
+        width: 28px;
+        height: 28px;
+        border: 3px solid #e0e4de;
+        border-top-color: #23684a;
+        border-radius: 50%;
+        animation: splash-spin 0.9s linear infinite;
+      }
+      #splash .note {
+        font-size: 0.9rem;
+        color: #616a63;
+        margin: 0;
+      }
+      @keyframes splash-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash .spin {
+          animation-duration: 3s;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript> You need to enable JavaScript to run this app. </noscript>
+    <!-- The root element for your Expo app. -->
+    <div id="root">
+      <!-- One name for both builds (resident "PGs" and staff "Admin") -->
+      <div id="splash" role="status" aria-live="polite">
+        <p class="name">Smart <span>Group</span></p>
+        <div class="spin" aria-hidden="true"></div>
+        <p class="note">Loading…</p>
+      </div>
+    </div>
+  </body>
+</html>

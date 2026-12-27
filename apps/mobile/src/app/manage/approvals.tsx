@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback } from "react";
 import { Text, View } from "react-native";
-import { CaretRight, UserCheck } from "phosphor-react-native";
+import { CaretRight, UserCheck } from "@/components/icons";
 import { Body, Button, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { useProperties } from "@/lib/owner";

@@ -8,7 +8,7 @@
 import * as LocalAuthentication from "expo-local-authentication";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppState, BackHandler, Keyboard, Modal, Platform, Text, View } from "react-native";
-import { LockSimple } from "phosphor-react-native";
+import { LockSimple } from "@/components/icons";
 import { FullWindowOverlay } from "react-native-screens";
 import { Button } from "@/components/ui";
 import { useSession } from "@/lib/session";

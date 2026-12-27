@@ -1,5 +1,3 @@
-import { Directory, File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { API_URL, freshAccess } from "./api";
 import { DEMO } from "@/demo"; // DEMO-MODE
@@ -7,8 +5,9 @@ import { DEMO } from "@/demo"; // DEMO-MODE
 /** Receipts and exports we saved, plus the photo copies (ID cards, selfies) the pickers leave behind. */
 const CACHE_DIRS = ["downloads", "ImagePicker", "ImageManipulator"];
 
-export function clearDownloads() {
+export async function clearDownloads() {
   if (Platform.OS === "web") return;
+  const { Directory, Paths } = await import("expo-file-system");
   for (const name of CACHE_DIRS) {
     try {
       const dir = new Directory(Paths.cache, name);
@@ -36,6 +35,8 @@ export async function downloadProtected(path: string, filename: string, mimeType
     URL.revokeObjectURL(href);
     return;
   }
+  // Phone only: loaded here so the web bundle does not carry the file-system and share-sheet code.
+  const [{ Directory, File, Paths }, Sharing] = await Promise.all([import("expo-file-system"), import("expo-sharing")]);
   const dir = new Directory(Paths.cache, "downloads");
   dir.create({ idempotent: true });
   const file = await File.downloadFileAsync(url, new File(dir, filename), { headers, idempotent: true });

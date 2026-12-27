@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { X } from "phosphor-react-native";
+import { X } from "@/components/icons";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { DatePickerField } from "@/components/date-picker-field";
 import { Avatar, goBack, wholeRupees } from "@/components/kit";

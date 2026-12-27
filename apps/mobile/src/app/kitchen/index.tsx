@@ -3,7 +3,7 @@ import * as Haptics from "expo-haptics";
 import { useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { CheckCircle, Prohibit, Scan as ScanIcon, WifiSlash } from "phosphor-react-native";
+import { CheckCircle, Prohibit, Scan as ScanIcon, WifiSlash } from "@/components/icons";
 import { Body, Button } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { color, radius, space, type } from "@/lib/theme";

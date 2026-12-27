@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Platform, Text, View } from "react-native";
 import { router } from "expo-router";
-import { CaretRight, DoorOpen, HandCoins, Moon, Phone, ShieldCheck, Sun, Trash } from "phosphor-react-native";
+import { CaretRight, DoorOpen, HandCoins, Moon, Phone, ShieldCheck, Sun, Trash } from "@/components/icons";
 import { AccountSecurity } from "@/components/account-security";
 import { Avatar, confirmAction } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";

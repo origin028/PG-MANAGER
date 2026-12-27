@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { EnvelopeSimple, IdentificationCard, LockKey } from "phosphor-react-native";
+import { EnvelopeSimple, IdentificationCard, LockKey } from "@/components/icons";
 import { BedPicker, type FreeBed } from "@/components/bed-picker";
 import { DatePickerField } from "@/components/date-picker-field";
 import { PropertyPicker, Header, NoPropertyState, digits, goBack, wholeRupees } from "@/components/kit";

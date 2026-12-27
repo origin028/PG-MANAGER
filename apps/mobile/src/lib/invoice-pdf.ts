@@ -3,8 +3,6 @@
  * Embeds the real Smart Group PGs JPEG logo as a /DCTDecode XObject when available, saves to
  * device cache, and opens Android's share/PDF viewer (or downloads directly on web).
  */
-import { Directory, File, Paths } from "expo-file-system";
-import * as Sharing from "expo-sharing";
 import { Image, Platform } from "react-native";
 
 const LOGO_MODULE = require("../../assets/images/smart_group_pgs_logo.jpg");
@@ -294,6 +292,8 @@ export async function downloadInvoicePdf(data: InvoicePdfData): Promise<void> {
     return;
   }
 
+  // Phone only: loaded here so the web bundle does not carry the file-system and share-sheet code.
+  const [{ Directory, File, Paths }, Sharing] = await Promise.all([import("expo-file-system"), import("expo-sharing")]);
   const dir = new Directory(Paths.cache, "downloads");
   dir.create({ idempotent: true });
   const file = new File(dir, filename);

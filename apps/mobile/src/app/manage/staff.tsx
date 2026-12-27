@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { IdentificationBadge, Plus } from "phosphor-react-native";
+import { IdentificationBadge, Plus } from "@/components/icons";
 import { Header, ListRow, PropertyPicker, SmallButton, confirmAction, digits, nice, wholeRupees } from "@/components/kit";
 import { Badge, Button, Card, Empty, ErrorBox, Field, LoadingCards, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";

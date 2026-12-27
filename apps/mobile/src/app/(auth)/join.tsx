@@ -1,11 +1,9 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { File } from "expo-file-system";
 import { Image } from "expo-image";
-import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { BackHandler, Platform, Pressable, Text, View } from "react-native";
-import { ArrowClockwise, ArrowLeft, Camera, CheckCircle, Clock } from "phosphor-react-native";
+import { ArrowClockwise, ArrowLeft, Camera, CheckCircle, Clock } from "@/components/icons";
 import { ConsentBox } from "@/components/consent";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Body, Button, Card, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
@@ -37,7 +35,14 @@ function dobIso(d: string): string {
   return iso <= localToday() ? iso : "";
 }
 
+/** Deletes a temporary photo. The file-system code loads on first use (phone only), so it stays
+ * out of the sign-up page's first download. */
+function deleteTemp(uri: string) {
+  import("expo-file-system").then(({ File }) => { try { new File(uri).delete(); } catch { /* ignore temp cleanup failure */ } }, () => {});
+}
+
 async function compressSelfie(uri: string): Promise<{ uri: string; name: string; type: string }> {
+  const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
   const rendered = await ImageManipulator.manipulate(uri).resize({ width: 1000 }).renderAsync();
   let saved = null;
   for (const compress of [0.82, 0.65, 0.5, 0.35]) {
@@ -174,7 +179,7 @@ export default function Join() {
         }
       } finally {
         if (tempUri) {
-          try { new File(tempUri).delete(); } catch { /* ignore temp cleanup failure */ }
+          deleteTemp(tempUri);
         }
         inFlightRef.current = false;
       }
@@ -221,7 +226,7 @@ export default function Join() {
           setFaceReady(false);
           setFaceHint(verdict.message);
           setError(verdict.message);
-          try { new File(shot.uri).delete(); } catch { /* ignore */ }
+          deleteTemp(shot.uri);
           return;
         }
       }

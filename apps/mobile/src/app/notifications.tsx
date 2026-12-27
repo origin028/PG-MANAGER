@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { Bell, CheckCircle, ForkKnife, IdentificationCard, Megaphone, Wallet } from "phosphor-react-native";
+import { Bell, CheckCircle, ForkKnife, IdentificationCard, Megaphone, Wallet } from "@/components/icons";
 import { Header } from "@/components/kit";
 import { IconTile, Reveal } from "@/components/motion";
 import { Body, Card, Empty, ErrorBox, LoadingCards, Screen } from "@/components/ui";

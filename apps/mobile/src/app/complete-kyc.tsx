@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ArrowLeft, CheckCircle, Clock } from "phosphor-react-native";
+import { ArrowLeft, CheckCircle, Clock } from "@/components/icons";
 import { ConsentBox } from "@/components/consent";
 import { POLICY_VERSION } from "@/lib/legal";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";

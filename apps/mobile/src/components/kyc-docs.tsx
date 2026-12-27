@@ -2,7 +2,7 @@
 import { Image } from "expo-image";
 import { useState } from "react";
 import { Modal, Platform, Pressable, Text, View } from "react-native";
-import { Camera, CheckCircle, Images, X } from "phosphor-react-native";
+import { Camera, CheckCircle, Images, X } from "@/components/icons";
 import { Segmented, tap } from "@/components/ui";
 import { appendFile, pickImage, type Picked } from "@/lib/upload";
 import { color, radius, shadow, space, type } from "@/lib/theme";

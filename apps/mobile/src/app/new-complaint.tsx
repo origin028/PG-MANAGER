@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import { useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Camera, X } from "phosphor-react-native";
+import { Camera, X } from "@/components/icons";
 import { goBack } from "@/components/kit";
 import { Button, ErrorBox, Field, Screen, tap, Choice } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";

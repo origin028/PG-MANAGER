@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Pressable, ScrollView, Text, View } from "react-native";
-import { ArrowRight, Bell, CaretRight, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, Wallet } from "phosphor-react-native";
+import { ArrowRight, Bell, CaretRight, ChatCircleDots, CheckCircle, IdentificationCard, LockKey, Megaphone, QrCode, Receipt, UserCheck, Wallet } from "@/components/icons";
 import { Image } from "expo-image";
 import { Divider, NoPropertyState, PropertyPicker } from "@/components/kit";
 import { ActionGrid, CountPill, IconTile, ProgressBar, Springy } from "@/components/motion";

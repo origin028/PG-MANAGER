@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { Bed, Trash } from "phosphor-react-native";
+import { Bed, Trash } from "@/components/icons";
 import { Header, ListRow, confirmAction, digits } from "@/components/kit";
 import { toast } from "@/components/motion";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, H2, LoadingCards, Screen, Segmented, pretty } from "@/components/ui";

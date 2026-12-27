@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { BackHandler, Text, View } from "react-native";
-import { Buildings, Plus } from "phosphor-react-native";
+import { Buildings, Plus } from "@/components/icons";
 import { Divider, Header, ListRow, SmallButton, confirmAction, digits, nice } from "@/components/kit";
 import { Badge, Body, Button, Card, Empty, ErrorBox, Field, LoadingCards, Row, Screen, Segmented } from "@/components/ui";
 import { api } from "@/lib/api";
