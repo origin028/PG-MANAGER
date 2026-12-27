@@ -4,10 +4,9 @@ import { Image } from "expo-image";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { BackHandler, Platform, Pressable, Text, View } from "react-native";
 import { ArrowClockwise, ArrowLeft, Camera, CheckCircle, Clock } from "phosphor-react-native";
 import { ConsentBox } from "@/components/consent";
-import { DatePickerField } from "@/components/date-picker-field";
 import { KycDocPicker, appendDocs, neededDocs, type Docs, type Method } from "@/components/kyc-docs";
 import { Body, Button, Card, ErrorBox, Field, Screen, Segmented, Title } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -28,6 +27,15 @@ const last10Digits = (raw: string) => {
   const d = raw.replace(/\D/g, "");
   return d.length >= 10 ? d.slice(-10) : d;
 };
+
+/** "DDMMYYYY" -> "YYYY-MM-DD" when it is a real date between 1900 and today, else "". */
+function dobIso(d: string): string {
+  const [dd, mm, yyyy] = [Number(d.slice(0, 2)), Number(d.slice(2, 4)), Number(d.slice(4, 8))];
+  const dt = new Date(Date.UTC(yyyy, mm - 1, dd));
+  if (yyyy < 1900 || dt.getUTCFullYear() !== yyyy || dt.getUTCMonth() !== mm - 1 || dt.getUTCDate() !== dd) return "";
+  const iso = `${d.slice(4, 8)}-${d.slice(2, 4)}-${d.slice(0, 2)}`;
+  return iso <= localToday() ? iso : "";
+}
 
 async function compressSelfie(uri: string): Promise<{ uri: string; name: string; type: string }> {
   const rendered = await ImageManipulator.manipulate(uri).resize({ width: 1000 }).renderAsync();
@@ -68,6 +76,8 @@ export default function Join() {
   const [method, setMethod] = useState<Method>("Aadhaar + PAN");
   const [docs, setDocs] = useState<Docs>({});
   const [otp, setOtp] = useState("");
+  const [dobText, setDobText] = useState("");
+  const [resendIn, setResendIn] = useState(0);
   const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -83,13 +93,26 @@ export default function Join() {
   const nativeFaceReady = Platform.OS === "android" && hasNativeFaceDetectorModule();
 
   useEffect(() => {
-    setHomesFailed(false);
     api<Home[]>("/auth/resident/properties", { auth: false }).then((h) => {
       setHomes(h);
       const fromQr = home && h.some((x) => x.id === home) ? home : null;
       if (fromQr || h.length === 1) setF((p) => ({ ...p, property_id: fromQr ?? h[0].id }));
     }).catch(() => { setHomes([]); setHomesFailed(true); });
   }, [home, homesTry]);
+
+  // The resend button counts down from 60 s (the server allows one code a minute per number).
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  // Android's back button steps back through the form instead of throwing it away.
+  useEffect(() => {
+    if (step === 0) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => { setError(null); setStep(step - 1); return true; });
+    return () => sub.remove();
+  }, [step]);
 
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
@@ -212,6 +235,13 @@ export default function Join() {
     }
   }
 
+  /** Back goes one step back; only the first step leaves the form. */
+  function stepBack() {
+    if (step > 0) { setError(null); setStep(step - 1); return true; }
+    goBack();
+    return true;
+  }
+
   async function submit() {
     if (sameMobileError) {
       setError(sameMobileError);
@@ -254,6 +284,7 @@ export default function Join() {
       const d = await api<{ email_masked?: string }>("/auth/resident/register/otp/request", { method: "POST", body: form, auth: false });
       setSentTo(d.email_masked ?? f.email);
       setStep(4);
+      setResendIn(60);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -293,7 +324,7 @@ export default function Join() {
 
   return (
     <Screen narrow photo={PHOTO}>
-      <Pressable onPress={() => (step > 0 && step < 4 ? setStep(step - 1) : goBack())} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
+      <Pressable onPress={stepBack} hitSlop={12} style={{ marginTop: space(3) }} accessibilityLabel="Back">
         <ArrowLeft size={24} color={color.ink} />
       </Pressable>
       <View style={{ flexDirection: "row", gap: 6, marginTop: space(5) }}>
@@ -304,13 +335,21 @@ export default function Join() {
         <>
           <Title sub="Takes about two minutes.">Join Smart Group PGs</Title>
           <Field label="Full name" value={f.full_name} onChangeText={set("full_name")} autoComplete="name" textContentType="name" />
-          <DatePickerField
+          {/* Typed, not picked: the calendar opened on this year and took 20 to 34 taps to reach a birth year. */}
+          <Field
             label="Date of birth"
-            value={f.date_of_birth}
-            onChange={set("date_of_birth")}
-            minDate="1900-01-01"
-            maxDate={localToday()}
+            value={dobText}
+            onChangeText={(t) => {
+              const d = t.replace(/\D/g, "").slice(0, 8);
+              const shown = [d.slice(0, 2), d.slice(2, 4), d.slice(4, 8)].filter(Boolean).join("/");
+              setDobText(shown);
+              set("date_of_birth")(d.length === 8 ? dobIso(d) : "");
+            }}
+            keyboardType="number-pad"
             placeholder="DD/MM/YYYY"
+            maxLength={10}
+            error={dobText.length === 10 && !f.date_of_birth ? "Check the date of birth (DD/MM/YYYY)." : null}
+            hint="For example 15/08/2003."
           />
           <Text style={[type.label, { color: color.ink, marginBottom: space(2) }]}>Gender</Text>
           <Segmented value={f.gender} onChange={set("gender")} options={[{ value: "Female", label: "Female" }, { value: "Male", label: "Male" }, { value: "Other", label: "Other" }]} />
@@ -346,7 +385,7 @@ export default function Join() {
           {home && f.property_id === home ? null : homes.length ? (
             <Segmented value={f.property_id} onChange={set("property_id")} options={homes.map((h) => ({ value: h.id, label: h.name }))} />
           ) : homesFailed ? (
-            <ErrorBox message="Couldn't load the list of PGs. Check your internet connection." onRetry={() => setHomesTry((n) => n + 1)} />
+            <ErrorBox message="Couldn't load the list of PGs. Check your internet connection." onRetry={() => { setHomesFailed(false); setHomesTry((n) => n + 1); }} />
           ) : <Body muted>No homes are open for joining right now.</Body>}
           <Button title="Continue" onPress={() => setStep(2)} disabled={!validAddress} style={{ marginTop: space(6) }} />
         </>
@@ -466,6 +505,8 @@ export default function Join() {
           <Field label="6-digit code" value={otp} onChangeText={(t) => setOtp(t.replace(/\D/g, "").slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" autoFocus />
           {error ? <ErrorBox message={error} /> : null}
           <Button title="Finish" onPress={verify} loading={busy} disabled={otp.length !== 6} style={{ marginTop: space(2) }} />
+          <Button title={resendIn > 0 ? `Resend code in ${resendIn}s` : "Resend code"} variant="secondary" onPress={() => { setOtp(""); submit(); }} disabled={busy || resendIn > 0} style={{ marginTop: space(2) }} />
+          <Button title="Wrong email? Change it" variant="ghost" onPress={() => { setError(null); setOtp(""); setStep(0); }} disabled={busy} />
         </>
       )}
     </Screen>
