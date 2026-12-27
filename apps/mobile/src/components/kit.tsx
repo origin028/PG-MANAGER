@@ -187,12 +187,12 @@ export function Avatar({ name, photoUrl, size = 42 }: { name: string; photoUrl?:
 }
 
 /** Native confirm on iOS/Android, window.confirm on web. */
-export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive = true) {
+export function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, destructive = true, cancelLabel = "Cancel") {
   if (Platform.OS === "web") {
     if (globalThis.confirm?.(`${title}\n\n${message}`)) onConfirm();
     return;
   }
-  Alert.alert(title, message, [{ text: "Cancel", style: "cancel" }, { text: confirmLabel, style: destructive ? "destructive" : "default", onPress: onConfirm }]);
+  Alert.alert(title, message, [{ text: cancelLabel, style: "cancel" }, { text: confirmLabel, style: destructive ? "destructive" : "default", onPress: onConfirm }]);
 }
 
 const ACRONYMS: Record<string, string> = { UPI: "UPI", KYC: "KYC", PAN: "PAN", CASH: "Cash", BANK_TRANSFER: "Bank transfer" };

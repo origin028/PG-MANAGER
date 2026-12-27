@@ -14,6 +14,7 @@ import { registerOwnerPhone } from "@/lib/push";
 import { SessionProvider, useSession } from "@/lib/session";
 import { color, space, type } from "@/lib/theme";
 import { ThemeProvider, useTheme } from "@/lib/theme-context";
+import { LanguageProvider } from "@/lib/i18n";
 import { IS_ADMIN_APP } from "@/lib/variant";
 import { installWebFx } from "@/lib/fx";
 
@@ -134,12 +135,14 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SessionProvider>
+        <LanguageProvider>
         <ThemeProvider>
           {/* Above Themed, which remounts on a theme change: that must not re-lock the app. */}
           <OwnerLock>
             <Themed />
           </OwnerLock>
         </ThemeProvider>
+        </LanguageProvider>
       </SessionProvider>
     </SafeAreaProvider>
   );

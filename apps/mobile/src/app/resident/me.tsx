@@ -4,9 +4,11 @@ import { router } from "expo-router";
 import { CaretRight, DoorOpen, HandCoins, Moon, Phone, ShieldCheck, Sun, Trash } from "phosphor-react-native";
 import { AccountSecurity } from "@/components/account-security";
 import { Avatar, confirmAction } from "@/components/kit";
+import { LanguagePicker } from "@/components/language-picker";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
 import { api } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { PRIVACY_URL, openLegal } from "@/lib/legal";
 import { useProtectedImage } from "@/lib/owner";
 import { useSession } from "@/lib/session";
@@ -24,6 +26,7 @@ type Deposit = { deposit_held: number; refund_percent: number; refund_on_exit: n
 export default function Me() {
   const { signOut } = useSession();
   const { mode, toggle } = useTheme();
+  const { t } = useI18n();
   const p = useData<Profile>("/resident/profile");
   const dep = useData<Deposit>("/resident/deposit");
   const [exitBusy, setExitBusy] = useState(false);
@@ -33,7 +36,7 @@ export default function Me() {
 
   const confirmOut = () => {
     if (Platform.OS === "web") return signOut();
-    Alert.alert("Sign out?", undefined, [{ text: "Cancel", style: "cancel" }, { text: "Sign out", style: "destructive", onPress: signOut }]);
+    Alert.alert(t("me.signOutQ"), undefined, [{ text: t("common.cancel"), style: "cancel" }, { text: t("common.signOut"), style: "destructive", onPress: signOut }]);
   };
 
   async function initiateExit() {
@@ -63,90 +66,93 @@ export default function Me() {
           </View>
 
           <Card style={{ paddingVertical: space(2) }}>
-            <Row label="Home" value={p.data.stay_details.property_name} />
-            <Row label="Room / bed" value={`${p.data.stay_details.room_number ?? "-"} / ${p.data.stay_details.bed_number ?? "-"}`} />
-            <Row label="Monthly rent" value={rupees(p.data.stay_details.monthly_rent)} />
-            <Row label="Living here since" value={fmtDate(p.data.stay_details.check_in_date)} />
+            <Row label={t("me.home")} value={p.data.stay_details.property_name} />
+            <Row label={t("me.roomBed")} value={`${p.data.stay_details.room_number ?? "-"} / ${p.data.stay_details.bed_number ?? "-"}`} />
+            <Row label={t("me.monthlyRent")} value={rupees(p.data.stay_details.monthly_rent)} />
+            <Row label={t("me.livingSince")} value={fmtDate(p.data.stay_details.check_in_date)} />
           </Card>
 
           {dep.data ? (
             <Card tone="cream" style={{ marginTop: space(3), gap: space(2) }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
                 <HandCoins size={22} color={color.ink} />
-                <Text style={[type.label, { color: color.ink }]}>Security deposit</Text>
+                <Text style={[type.label, { color: color.ink }]}>{t("me.deposit")}</Text>
               </View>
               <Text style={{ fontSize: 30, fontWeight: "700", letterSpacing: -1, color: color.ink }}>{rupees(dep.data.deposit_held)}</Text>
-              <Body>You get {rupees(dep.data.refund_on_exit)} back when you move out ({dep.data.refund_percent}%), however long you stay.</Body>
+              <Body>{t("me.depositBody", { amount: rupees(dep.data.refund_on_exit), pct: dep.data.refund_percent })}</Body>
             </Card>
           ) : null}
 
-          <H2>Contact</H2>
+          <H2>{t("me.contact")}</H2>
           <Card style={{ paddingVertical: space(2) }}>
-            <Row label="Mobile" value={p.data.phone} />
-            <Row label="Email" value={p.data.email} />
-            {p.data.emergency_contact_name ? <Row label="Emergency" value={`${p.data.emergency_contact_name}${p.data.emergency_contact_phone ? `, ${p.data.emergency_contact_phone}` : ""}`} /> : null}
+            <Row label={t("me.mobile")} value={p.data.phone} />
+            <Row label={t("me.email")} value={p.data.email} />
+            {p.data.emergency_contact_name ? <Row label={t("me.emergency")} value={`${p.data.emergency_contact_name}${p.data.emergency_contact_phone ? `, ${p.data.emergency_contact_phone}` : ""}`} /> : null}
           </Card>
 
           <Card onPress={() => router.push("/call-management")} style={{ marginTop: space(3), flexDirection: "row", alignItems: "center", gap: space(3) }}>
             <Phone size={20} color={color.ink} />
-            <Text style={[type.label, { color: color.ink, flex: 1 }]}>Call management</Text>
+            <Text style={[type.label, { color: color.ink, flex: 1 }]}>{t("me.callMgmt")}</Text>
             <CaretRight size={18} color={color.ink3} />
           </Card>
 
-          <H2>Appearance</H2>
+          <H2>{t("me.appearance")}</H2>
           <Card onPress={toggle} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
             {mode === "dark" ? <Moon size={20} color={color.ink} /> : <Sun size={20} color={color.ink} />}
-            <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? "Dark" : "Light"}</Text>
-            <Text style={[type.label, { color: color.accent }]}>Switch to {mode === "dark" ? "light" : "dark"}</Text>
+            <Text style={[type.label, { color: color.ink, flex: 1 }]}>{mode === "dark" ? t("me.dark") : t("me.light")}</Text>
+            <Text style={[type.label, { color: color.accent }]}>{mode === "dark" ? t("me.toLight") : t("me.toDark")}</Text>
           </Card>
+
+          <H2>{t("common.language")}</H2>
+          <LanguagePicker showLabel={false} />
 
           {residentStatus !== "NOTICE_PERIOD" && residentStatus !== "CHECKED_OUT" ? (
             <Card style={{ marginTop: space(8), gap: space(2) }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
                 <DoorOpen size={20} color={color.ink} />
-                <Text style={[type.label, { color: color.ink }]}>Moving out?</Text>
+                <Text style={[type.label, { color: color.ink }]}>{t("me.movingOut")}</Text>
               </View>
-              <Body muted>Let your PG know you're planning to move out.</Body>
+              <Body muted>{t("me.movingOutSub")}</Body>
               {exitError ? <ErrorBox message={exitError} /> : null}
-              <Button title="Initiate exit" variant="secondary" loading={exitBusy}
-                onPress={() => confirmAction("Initiate exit?", "Your PG will be notified and will follow up about your move-out date and deposit.", "Initiate exit", initiateExit, false)} />
+              <Button title={t("me.initiateExit")} variant="secondary" loading={exitBusy}
+                onPress={() => confirmAction(t("me.exitQ"), t("me.exitQBody"), t("me.initiateExit"), initiateExit, false, t("common.cancel"))} />
             </Card>
           ) : residentStatus === "NOTICE_PERIOD" ? (
             <Card tone="cream" style={{ marginTop: space(8) }}>
-              <Body>Exit requested. Your PG will reach out about your move-out.</Body>
+              <Body>{t("me.exitRequested")}</Body>
             </Card>
           ) : null}
 
-          <H2>Privacy</H2>
+          <H2>{t("me.privacy")}</H2>
           {PRIVACY_URL ? (
             <Card onPress={() => openLegal(PRIVACY_URL)} style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
               <ShieldCheck size={20} color={color.ink} />
-              <Text style={[type.label, { color: color.ink, flex: 1 }]}>Privacy Policy and Terms</Text>
+              <Text style={[type.label, { color: color.ink, flex: 1 }]}>{t("me.privacyLink")}</Text>
               <CaretRight size={18} color={color.ink3} />
             </Card>
           ) : null}
           <Card style={{ marginTop: space(3), gap: space(2) }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
               <Trash size={20} color={color.ink} />
-              <Text style={[type.label, { color: color.ink }]}>Delete my account</Text>
+              <Text style={[type.label, { color: color.ink }]}>{t("me.delete")}</Text>
             </View>
             {deletion.sent ? (
-              <Body>Request sent. Your PG will contact you before anything is deleted. Payment records they must keep by law stay.</Body>
+              <Body>{t("me.deleteSent")}</Body>
             ) : (
               <>
-                <Body muted>Ask your PG to delete your account and personal data. Rent and payment records may have to be kept.</Body>
+                <Body muted>{t("me.deleteSub")}</Body>
                 {deletion.error ? <ErrorBox message={deletion.error} /> : null}
-                <Button title="Request deletion" variant="secondary" loading={deletion.busy}
-                  onPress={() => confirmAction("Ask to delete your account?", "Your PG will be told and will contact you. Nothing is deleted until they do.", "Send request", requestDeletion)} />
+                <Button title={t("me.requestDeletion")} variant="secondary" loading={deletion.busy}
+                  onPress={() => confirmAction(t("me.deleteQ"), t("me.deleteQBody"), t("me.sendRequest"), requestDeletion, true, t("common.cancel"))} />
               </>
             )}
           </Card>
         </>
       )}
       {p.data ? <AccountSecurity /> : null}
-      <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
+      <Button title={t("common.signOut")} variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
       <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Smart Group PGs</Body>
-      <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(1) }]}>Developed by Origin</Text>
+      <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(1) }]}>{t("common.developedBy")}</Text>
     </Screen>
   );
 }
