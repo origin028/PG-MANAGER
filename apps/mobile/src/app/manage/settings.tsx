@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Switch, Text, View } from "react-native";
 import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
 import { Header, confirmAction, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Screen } from "@/components/ui";
@@ -9,7 +9,7 @@ import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
 import { color, radius, space, type } from "@/lib/theme";
 
-type Company = { name: string; email?: string; phone?: string; address?: string; tax_id?: string; kyc_deadline_days?: number };
+type Company = { name: string; email?: string; phone?: string; address?: string; tax_id?: string; kyc_deadline_days?: number; rent_reminders_enabled?: boolean };
 
 export default function Settings() {
   const { me, signOut } = useSession();
@@ -27,6 +27,11 @@ export default function Settings() {
     setBusy(true); setError(null); setNotice(null);
     try { await fn(); setNotice(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+  const remindersOn = c?.rent_reminders_enabled !== false;
+  const setReminders = (on: boolean) => { if (c) run(async () => {
+    await api("/settings/company", { method: "PATCH", json: { rent_reminders_enabled: on } });
+    setC({ ...c, rent_reminders_enabled: on });
+  }, on ? "Rent reminders are on." : "Rent reminders are off."); };
   const saveCompany = () => c && run(() => api("/settings/company", { method: "PATCH", json: { ...c, phone: c.phone ? digits(c.phone) : null } }), "Company details saved.");
 
   return (
@@ -46,6 +51,19 @@ export default function Settings() {
           <Button title="Save company details" onPress={saveCompany} loading={busy} disabled={!c.name?.trim() || !c.kyc_deadline_days || c.kyc_deadline_days > 60} />
         </Card>
       ) : loadError ? <ErrorBox message={loadError} onRetry={load} /> : null}
+
+      {c ? (
+        <>
+          <H2>Rent reminders</H2>
+          <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>
+            <View style={{ flex: 1 }}>
+              <Text style={[type.label, { color: color.ink }]}>Remind residents automatically</Text>
+              <Body muted style={{ fontSize: 13 }}>Residents who still owe rent get an email and an app alert 3 days before their due day, on the day, and 3 days after. You get one summary a day.</Body>
+            </View>
+            <Switch value={remindersOn} onValueChange={setReminders} disabled={busy} trackColor={{ true: color.accent, false: color.line }} thumbColor={color.card} accessibilityLabel="Remind residents automatically" />
+          </Card>
+        </>
+      ) : null}
 
       <H2>Subscription plan</H2>
       <Card style={{ flexDirection: "row", alignItems: "center", gap: space(3) }}>

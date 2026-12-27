@@ -2,7 +2,7 @@
 
     python -m app.tasks.firestore_jobs kyc-deadlines   # access paused at the KYC deadline: tell resident + owner
     python -m app.tasks.firestore_jobs kyc-reminders   # "please finish your KYC", 2 days before the deadline
-    python -m app.tasks.firestore_jobs rent-reminders  # rent and bills due within 3 days, or overdue
+    python -m app.tasks.firestore_jobs rent-reminders  # rent due in 3 days, today, or 3 days ago (also POST /api/v1/jobs/rent-reminders)
     python -m app.tasks.firestore_jobs daily           # all three, in that order
 
 Every job is safe to run twice, or at the same time on two machines: a resident gets at most one
@@ -22,7 +22,7 @@ from app.integrations.email import branded_email_html, get_email_provider
 
 KYC_REMIND_BEFORE = timedelta(days=2)
 RENT_REMIND_BEFORE_DAYS = 3
-RENT_OVERDUE_EVERY_DAYS = 3  # while unpaid, a reminder every few days rather than every day
+RENT_OVERDUE_AFTER_DAYS = 3
 
 
 # ---------------------------------------------------------------------------
@@ -67,13 +67,17 @@ def _email_to(r: dict) -> Optional[str]:
     return to if "@" in to else None
 
 
-def _send_once_today(r: dict, job: str, day: str, subject: str, heading: str, lines: list[str]) -> str:
-    """'sent', 'no-email', 'already-today' or 'failed'."""
+def _send_once_today(r: dict, job: str, day: str, subject: str, heading: str, lines: list[str],
+                     capped: Callable[[], bool] = lambda: False) -> str:
+    """'sent', 'no-email', 'already-today', 'capped' (the day's email budget is used up) or 'failed'."""
     to = _email_to(r)
     if not to:
         return "no-email"
     if not claim_today(r["id"], job, day):
         return "already-today"
+    if capped():
+        release(r["id"], day)
+        return "capped"
     pg = r.get("property_name") or "your PG"
     try:
         get_email_provider().send_email(to, subject, "\n\n".join([f"Hello {r.get('full_name') or ''},", *lines]),
@@ -155,41 +159,92 @@ def kyc_reminders(now: Optional[datetime] = None) -> dict:
     return out
 
 
-def _remind_rent_today(days_left: int) -> bool:
-    return days_left in (RENT_REMIND_BEFORE_DAYS, 0) or (days_left < 0 and -days_left % RENT_OVERDUE_EVERY_DAYS == 0)
+# days until a bill is due -> which reminder goes out that day; one of each per bill, ever
+RENT_KINDS = {RENT_REMIND_BEFORE_DAYS: "before", 0: "due", -RENT_OVERDUE_AFTER_DAYS: "overdue"}
 
 
-def rent_reminders(today: Optional[date] = None) -> dict:
-    """Residents with rent or bills unpaid that are due in 3 days, due today, or overdue (every 3 days)."""
-    today = today or fsutil.now_local().date()
-    day = today.isoformat()
-    out = {"residents_owing": 0, "reminders_sent": 0, "failed": 0}
-    homes: dict[str, tuple[list, list]] = {}
-    for home, r in _live_residents():
-        if home["id"] not in homes:
-            ops.carry_unpaid_rent(home["id"])
-            homes[home["id"]] = (repo.list_payments_for_month(home["id"], fsutil.this_month()),
-                                 [c for c in ops.list_charges(property_id=home["id"]) if c["status"] != "PAID"])
-        payments, charges = homes[home["id"]]
-        bills = [b for b in ([ops.rent_invoice(r, payments)] + [c for c in charges if c.get("resident_id") == r["id"]])
-                 if b and b["status"] != "PAID" and float(b["amount"]) - float(b.get("paid_amount") or 0) > 0]
+def reminders_on(company: dict) -> bool:
+    """The owner's Settings switch; on unless turned off."""
+    return company.get("rent_reminders_enabled", True) is not False
+
+
+def _claim_reminder(bill_id: str, kind: str, resident_id: str, day: str) -> bool:
+    """True the first time this reminder is sent for this bill (the month's rent is "{resident}:{month}")."""
+    ref = client.db().collection("rent_reminders").document(f"{bill_id.replace(':', '_')}_{kind}")
+
+    def body(txn):
+        if ref.get(transaction=txn).exists:
+            return False
+        txn.set(ref, {"resident_id": resident_id, "bill_id": bill_id, "kind": kind, "day": day, "created_at": repo.now_iso()})
+        return True
+
+    return fsutil.run_transaction(body)
+
+
+def _rent_message(kind: str, owed: float, pg: str, when: str) -> tuple[str, str, list[str]]:
+    title, said = {"before": ("Rent due soon", f"due on {when}"), "due": ("Rent due today", "due today"),
+                   "overdue": ("Rent overdue", f"it was due on {when}")}[kind]
+    return f"{pg}: {title.lower()}", title, [
+        f"You have INR {owed:,.2f} to pay at {pg} ({said}).",
+        "Open the app and tap Rent to pay. If you have already paid, please ignore this message."]
+
+
+def _remind_home(home: dict, today: date, out: dict) -> int:
+    """One home's residents. Returns how many were reminded."""
+    day, month = today.isoformat(), today.isoformat()[:7]
+    ops.carry_unpaid_rent(home["id"])
+    payments = repo.list_payments_for_month(home["id"], month)
+    charges = [c for c in ops.list_charges(property_id=home["id"]) if c["status"] != "PAID"]
+    reached = 0
+    for r in repo.residents_for_report(home["id"], repo.LIVE_STATUSES):
+        r = repo._with_portal(r)
+        if not r.get("portal_enabled", True) or r.get("rent_notifications") is False:
+            continue
+        bills = [b for b in ([ops.rent_invoice(r, payments, month)] + [c for c in charges if c.get("resident_id") == r["id"]])
+                 if b and b["status"] != "PAID" and float(b["amount"]) - float(b.get("paid_amount") or 0) > 0.005]
         if not bills:
             continue
         out["residents_owing"] += 1
-        soonest = min((date.fromisoformat(b["due_date"][:10]) - today).days for b in bills)
-        if not _remind_rent_today(soonest):
+        hit = next(((b, RENT_KINDS[d]) for b in bills
+                    if (d := (date.fromisoformat(b["due_date"][:10]) - today).days) in RENT_KINDS), None)
+        if not hit:
             continue
-        owed = ops.amount_due(bills)
-        pg = r.get("property_name") or "your PG"
-        overdue = soonest < 0
-        first = min(bills, key=lambda b: b["due_date"])
-        when = date.fromisoformat(first["due_date"][:10]).strftime("%d %b %Y")
-        sent = _send_once_today(r, "rent-reminders", day, f"{pg}: rent {'overdue' if overdue else 'due soon'}",
-                                "Rent overdue" if overdue else "Rent due soon", [
-            f"You have INR {owed:,.2f} to pay at {pg} ({'it was due on' if overdue else 'due on'} {when}).",
-            "Open the app and tap Rent to pay. If you have already paid, please ignore this email."])
+        if repo.list_waiting_payments(r["id"]):  # they paid; the owner has yet to confirm it
+            out["waiting"] += 1
+            continue
+        bill, kind = hit
+        if not _claim_reminder(bill["id"], kind, r["id"], day):
+            continue
+        pg = r.get("property_name") or home.get("name") or "your PG"
+        when = date.fromisoformat(bill["due_date"][:10]).strftime("%d %b %Y")
+        subject, heading, lines = _rent_message(kind, ops.amount_due(bills), pg, when)
+        sent = _send_once_today(r, "rent-reminders", day, subject, heading, lines, capped=lambda: bool(
+            repo.count_attempt(f"rent-reminder-mail:{day}", settings.RENT_REMINDER_EMAILS_DAILY, 86400)))
+        # A failed email is not retried: the app and phone reminder below still reach them.
         out["reminders_sent"] += sent == "sent"
         out["failed"] += sent == "failed"
+        out["emails_capped"] += sent == "capped"
+        if r.get("user_id"):
+            ops.notify_user(r["company_id"], r["user_id"], title=heading, body=lines[0], kind="RENT_REMINDER", link="/resident/pay")
+        reached += 1
+    return reached
+
+
+def rent_reminders(today: Optional[date] = None) -> dict:
+    """Rent (and bills) unpaid: a reminder 3 days before the due day, on it, and 3 days after. By email, in the
+    app and on the phone; never to someone whose payment is waiting for the owner, and never twice. The owner
+    gets one summary a day. Companies whose owner turned reminders off are skipped."""
+    today = today or fsutil.now_local().date()
+    out = {"residents_owing": 0, "reminded": 0, "reminders_sent": 0, "failed": 0, "waiting": 0, "emails_capped": 0}
+    for c in client.db().collection("companies").stream():
+        if not reminders_on(c.to_dict() or {}):
+            continue
+        reached = sum(_remind_home(home, today, out) for home in repo.list_properties(c.id))
+        out["reminded"] += reached
+        if reached and not repo.count_attempt(f"rent-reminder-summary:{c.id}:{today.isoformat()}", 1, 86400 * 2):
+            ops.notify_owners(c.id, title="Rent reminders sent",
+                              body=f"Reminders sent to {reached} resident{'s' if reached != 1 else ''} today.",
+                              kind="RENT_REMINDERS", link="/owner/money", dedupe_key=f"rent-reminders:{today.isoformat()}")
     return out
 
 

@@ -836,6 +836,23 @@ def notify_owners(company_id: str, *, title: str, body: str, kind: str, link: Op
         push_owners_later(company_id, title, body, link, property_id)
 
 
+def notify_user(company_id: str, user_id: str, *, title: str, body: str, kind: str, link: Optional[str] = None) -> bool:
+    """An alert in one login's own inbox (a resident's), and on their phone. Never raises; True if it was saved."""
+    try:
+        db().collection("notifications").document(newest_first_id()).set({
+            "company_id": company_id, "audience": "USER", "user_id": user_id, "title": title[:200], "body": body[:1000],
+            "kind": kind, "link": link, "is_read": False, "created_at": now_iso(), "dedupe_key": None, "count": 1,
+            "property_id": None,
+        })
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"[notifications] alert '{kind}' was not saved: {type(exc).__name__}")
+        return False
+    from app.firestore_db.push import send_user_push
+
+    send_user_push(user_id, title, body, link)
+    return True
+
+
 # Firestore's "in" takes at most 30 values; a manager of more homes than that sees the first 30 (sorted).
 _MAX_IN = 30
 

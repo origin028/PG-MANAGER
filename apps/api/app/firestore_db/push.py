@@ -34,19 +34,32 @@ def _owner_tokens(company_id: str, property_id: Optional[str] = None) -> list[tu
     db = client.db()
     users = [s for s in db.collection("users").where("company_id", "==", company_id).stream()
              if may_get(s.to_dict() or {}, property_id)]
+    return [t for u in users for t in _user_tokens(u.id)]
+
+
+def _user_tokens(user_id: str) -> list[tuple]:
+    db = client.db()
     out = []
-    for u in users:
-        for t in db.collection("device_tokens").where("user_id", "==", u.id).stream():
-            token = (t.to_dict() or {}).get("device_token") or ""
-            if (t.to_dict() or {}).get("is_active", True) and is_expo_token(token):
-                out.append((t.reference, token))
+    for t in db.collection("device_tokens").where("user_id", "==", user_id).stream():
+        token = (t.to_dict() or {}).get("device_token") or ""
+        if (t.to_dict() or {}).get("is_active", True) and is_expo_token(token):
+            out.append((t.reference, token))
     return out
 
 
 def send_owner_push(company_id: str, title: str, body: str, link: Optional[str], property_id: Optional[str] = None) -> int:
     """Sends now, in this thread. Returns how many phones Expo accepted it for. Never raises."""
+    return _send(lambda: _owner_tokens(company_id, property_id), title, body, link)
+
+
+def send_user_push(user_id: str, title: str, body: str, link: Optional[str]) -> int:
+    """One login's phones (a resident's), now, in this thread. Never raises."""
+    return _send(lambda: _user_tokens(user_id), title, body, link)
+
+
+def _send(find, title: str, body: str, link: Optional[str]) -> int:
     try:
-        targets = _owner_tokens(company_id, property_id)
+        targets = find()
         if not targets:
             return 0
         messages = [{"to": tok, "title": title[:200], "body": body[:1000], "data": {"link": link}} for _, tok in targets]
@@ -56,7 +69,7 @@ def send_owner_push(company_id: str, title: str, body: str, link: Optional[str],
                 ref.delete()  # the app was removed or the phone signed out elsewhere
         return sum(1 for err in results if err is None)
     except Exception as exc:  # noqa: BLE001 -- a push must never break anything
-        logger.warning(f"[push] owner alert not pushed: {type(exc).__name__}")
+        logger.warning(f"[push] alert not pushed: {type(exc).__name__}")
         return 0
 
 
