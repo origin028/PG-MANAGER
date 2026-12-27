@@ -17,7 +17,9 @@ from app.core.logging import logger
 from app.core.exceptions import (
     AuthenticationError, BadRequestError, ConflictError, PermissionDeniedError, PGException, TooManyRequestsError,
 )
-from app.core.rate_limit import auth_throttle, clear_failures, hit, lockout_seconds_remaining, record_failure
+from app.core.rate_limit import (
+    auth_throttle, clear_failures, client_ip, failures_left, hit, lockout_seconds_remaining, record_failure,
+)
 from app.core.security import create_access_token, create_refresh_token, decode_token, verify_password
 from app.core.password_policy import ensure_staff_password
 from app.firestore_db import kyc, privacy, repo, staff_links
@@ -80,12 +82,13 @@ def _locked(wait: int) -> PGException:
                        code="ACCOUNT_LOCKED", details={"retry_after_seconds": wait})
 
 
-def _verify_account_password(user: dict, password: str) -> bool:
-    """Password check with a per-account limit. The attempt is counted before the check, so parallel
-    guesses can't slip past the limit, and the count is wiped by a correct password."""
+def _verify_account_password(user: dict, password: str, limit: Optional[int] = None) -> bool:
+    """Password check with a per-account limit, shared by every server. The attempt is counted before the check,
+    so parallel guesses can't slip past the limit, and the count is wiped by a correct password. It is the
+    ceiling across all addresses; the tighter per-address limit is in login()."""
     bucket = f"login:{user['id']}"
     if settings.RATE_LIMIT_ENABLED:
-        wait = repo.count_attempt(bucket, settings.LOGIN_MAX_ATTEMPTS, settings.LOGIN_LOCKOUT_MINUTES * 60)
+        wait = repo.count_attempt(bucket, limit or settings.LOGIN_MAX_ATTEMPTS_PER_ACCOUNT, settings.LOGIN_LOCKOUT_MINUTES * 60)
         if wait:
             raise _locked(wait)
     if not verify_password(password, user["password_hash"]):
@@ -118,22 +121,33 @@ def _refuse_ended_password(user: dict) -> None:
 
 
 @router.post("/login", response_model=APIResponse[TokenResponse], status_code=status.HTTP_200_OK)
-def login(payload: LoginRequest):
-    # Said the same way to everyone, so it never reveals who has signed up.
-    wrong = AuthenticationError("Incorrect email/phone or password. Just signed up? You can sign in once your PG "
-                                "approves you; they will email you.")
-    lock_key = f"login:{repo.normalize_identifier(payload.identifier)}"
-    if settings.RATE_LIMIT_ENABLED and (wait := lockout_seconds_remaining(lock_key)):
+def login(payload: LoginRequest, request: Request):
+    # Wrong tries lock this account from this address first (5), so a stranger can't lock out the kitchen
+    # mid-meal; the account as a whole locks only after many more (LOGIN_MAX_ATTEMPTS_PER_ACCOUNT).
+    account_key = f"login:{repo.normalize_identifier(payload.identifier)}"
+    lock_key = f"{account_key}|{client_ip(request)}"
+    per_account = settings.LOGIN_MAX_ATTEMPTS_PER_ACCOUNT
+    if settings.RATE_LIMIT_ENABLED and (wait := lockout_seconds_remaining(lock_key) or lockout_seconds_remaining(account_key, per_account)):
         raise _locked(wait)
+
+    def wrong() -> AuthenticationError:
+        record_failure(lock_key)
+        record_failure(account_key)
+        left = failures_left(lock_key)
+        warn = (f" {left} more wrong {'try' if left == 1 else 'tries'} will lock sign-in here for "
+                f"{settings.LOGIN_LOCKOUT_MINUTES} minutes.") if settings.RATE_LIMIT_ENABLED and 0 < left <= 2 else ""
+        # Said the same way to everyone, so it never reveals who has signed up.
+        return AuthenticationError("Incorrect email/phone or password. Just signed up? You can sign in once your PG "
+                                   "approves you; they will email you." + warn)
+
     doc = repo.get_user_by_email(payload.identifier)
     if not doc:
         repo.authenticate(payload.identifier, payload.password)  # takes as long as a real check
-        record_failure(lock_key)
-        raise wrong
+        raise wrong()
     if not _verify_account_password(doc, payload.password) or not doc.get("is_active"):
-        record_failure(lock_key)
-        raise wrong
+        raise wrong()
     clear_failures(lock_key)
+    clear_failures(account_key)
     _refuse_default_password(doc, payload.password)
     _refuse_ended_password(doc)
     # Only when the app says so: "admin_web" is also what an older resident app ends up with by saying nothing.
@@ -215,7 +229,7 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
     """Ends every session, this one included: the reason to change a password is often that someone
     else has the session. The reply carries new tokens so this device can carry on."""
     doc = repo.get_user(current_user.id)
-    if not doc or not _verify_account_password(doc, payload.current_password):
+    if not doc or not _verify_account_password(doc, payload.current_password, settings.LOGIN_MAX_ATTEMPTS):  # signed in already: 5 tries
         raise AuthenticationError("Current password is incorrect.")
     if doc.get("password_ends_at"):
         # Someone else may know the current one, so it can't be used to pick the next.
@@ -405,6 +419,9 @@ async def request_resident_registration_otp(request: Request):
     photos = await kyc.read_photos(form)
     consent = privacy.photo_consent(photos, form.get("consent_version"))  # the "I agree" box ticked before sending ID photos
     prop = await run_in_threadpool(_joinable_property, data.get("property_id", ""))
+    # One address may not use up the day's sign-up emails for every PG (SIGNUP_EMAILS_DAILY is shared).
+    if settings.RATE_LIMIT_ENABLED and (wait := await run_in_threadpool(repo.count_attempt, f"signup-mail-ip:{client_ip(request)}", 40, 86400)):
+        raise TooManyRequestsError(f"Too many sign-ups from this connection today. Try again in {wait // 3600 + 1} hours, or use mobile data.")
     if await run_in_threadpool(repo.signup_waiting, prop["company_id"], phone):
         raise ConflictError("A sign-up with this mobile number is already waiting for approval. If it wasn't you, contact the PG.")
     wait = hit(f"fs-reg-otp-request:{phone}", 1, 60)

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.exceptions import NotFoundError, PermissionDeniedError
-from app.core.rate_limit import clear_failures
+from app.core.rate_limit import clear_account_failures
 from app.firestore_db import meals, repo
 from app.firestore_db.auth_deps import FSUser, may_manage, require_company_wide, require_fs_roles
 from app.schemas.common import APIResponse
@@ -101,7 +101,7 @@ def update_kitchen_staff(staff_id: str, payload: StaffUpdate, current_user: FSUs
     d = repo.update_kitchen_staff(staff_id, is_active=payload.is_active, password=payload.password)
     if payload.password:
         for name in filter(None, (d.get("username"), d.get("phone"))):  # wrong guesses before the reset no longer count
-            clear_failures(f"login:{repo.normalize_identifier(name)}")
+            clear_account_failures(f"login:{repo.normalize_identifier(name)}")
     repo.write_audit("KITCHEN_LOGIN_CHANGED", company_id=current_user.company_id, resource_id=staff_id, actor=_actor(current_user),
                      details={"password_reset": bool(payload.password), "is_active": payload.is_active})
     return APIResponse(success=True, message="Kitchen login updated.", data=_staff_out(d))

@@ -153,6 +153,14 @@ def lockout_seconds_remaining(key: str, limit: Optional[int] = None) -> int:
     return 0
 
 
+def failures_left(key: str, limit: Optional[int] = None) -> int:
+    """Wrong tries left before ``key`` is locked."""
+    window = settings.LOGIN_LOCKOUT_MINUTES * 60
+    with _lock:
+        used = len(_failures.events(key, window, time.monotonic()))
+    return max(0, (settings.LOGIN_MAX_ATTEMPTS if limit is None else limit) - used)
+
+
 def record_failure(key: str) -> None:
     with _lock:
         _failures.add(key, settings.LOGIN_LOCKOUT_MINUTES * 60, time.monotonic())
@@ -173,7 +181,9 @@ def clear_account_failures(account_key: str) -> None:
 # ---- Per-route limits for the auth router -----------------------------------
 # (path suffix, limit, window seconds). OTP routes send email, so they are the tightest.
 AUTH_LIMITS = [
-    ("/otp/request", 5, 300),
+    # A whole building signs up on one Wi-Fi on move-in day: the per-phone (1 a minute) and per-email
+    # (6 an hour) limits stop abuse of one person; this only stops one address flooding.
+    ("/otp/request", 30, 300),
     ("/otp/verify", 10, 300),
     ("/resend-otp", 5, 300),
     ("/login/verify", 10, 300),

@@ -20,7 +20,7 @@ from app.core.exceptions import (
     NotFoundError,
     TooManyRequestsError,
 )
-from app.core.rate_limit import clear_failures
+from app.core.rate_limit import clear_account_failures
 from app.core.security import clean_identifier, get_password_hash, verify_password
 from app.firestore_db import summaries
 from app.firestore_db.client import db
@@ -319,7 +319,7 @@ def clear_login_locks(user: dict) -> None:
     """After a reset the new password must work at once, however many wrong guesses came before it."""
     clear_attempts(f"login:{user['id']}")
     for ident in filter(None, (user.get("email"), user.get("phone"), user.get("username"))):
-        clear_failures(f"login:{normalize_identifier(ident)}")
+        clear_account_failures(f"login:{normalize_identifier(ident)}")
 
 
 def password_has_ended(user: dict) -> bool:

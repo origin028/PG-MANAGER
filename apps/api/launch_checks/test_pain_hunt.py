@@ -243,3 +243,19 @@ def test_weak_passwords_are_refused(http, a):
     repo.ensure_password_allowed({"full_name": "Priya Sharma"}, "Blue-Kettle-42")
     r = http.post(V + "/kitchen/staff", headers=a.owner, json={"full_name": "Lakshmi Cook", "username": "lakshmi", "phone": "9876511111", "password": "123456"})
     assert r.status_code in (400, 422), r.text
+
+
+# ------------------------------------------------------------------ A6: wrong guesses lock one address first
+def test_wrong_passwords_from_one_address_do_not_lock_everyone_out(http, a):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    a.resident(phone="9876500001")
+    stranger = TestClient(app, raise_server_exceptions=False, client=("203.0.113.7", 5000))
+    kitchen = TestClient(app, raise_server_exceptions=False, client=("198.51.100.9", 5000))
+    replies = [stranger.post(V + "/auth/login", json={"identifier": "9876500001", "password": f"Wrong-Pass-{i}"}) for i in range(6)]
+    assert [r.status_code for r in replies] == [401, 401, 401, 401, 401, 429], [r.text for r in replies]
+    assert "2 more wrong tries" in replies[2].text and "1 more wrong try" in replies[3].text
+    # The real person, elsewhere, still gets in.
+    assert kitchen.post(V + "/auth/login", json={"identifier": "9876500001", "password": "Private-Pass-7"}).status_code == 200

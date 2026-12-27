@@ -301,7 +301,8 @@ def set_resident_password(resident_id: str, payload: SetPasswordRequest, request
                            current_user: FSUser = Depends(require_fs_roles(*OWNER_ROLES))):
     """No-email path for lost-password recovery. Residents choose their own password
     from the emailed code; this is for those without email, or who lost it. Ends their old sessions."""
-    wait = hit(f"fs-set-password:{current_user.id}", 10, 3600)
+    # An owner may set passwords for a whole floor on move-in day.
+    wait = hit(f"fs-set-password:{current_user.id}", 60, 3600)
     if wait:
         raise TooManyRequestsError(f"Too many password resets. Try again in {wait // 60 + 1} minutes.")
     resident = _own_resident(resident_id, current_user)
