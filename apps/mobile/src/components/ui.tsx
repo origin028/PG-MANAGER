@@ -181,14 +181,14 @@ export function Field({ label, error, hint, onFocus, onBlur, ...p }: TextInputPr
         onBlur={(e) => { setFocused(false); onBlur?.(e); }}
         style={[
           s.input,
-          { borderColor: color.line, backgroundColor: color.card, color: color.ink },
-          focused ? { borderColor: color.accent, ...(Platform.OS === "web" ? { outlineStyle: "none", boxShadow: `0 0 0 3px ${color.accentSoft}` } as object : null) } : null,
+          { borderColor: color.field, backgroundColor: color.card, color: color.ink },
+          focused ? { borderColor: color.accent, ...(Platform.OS === "web" ? { outlineStyle: "none", boxShadow: `0 0 0 2px ${color.accent}` } as object : null) } : null,
           error ? { borderColor: color.bad } : null,
           p.multiline ? { height: 110, paddingTop: 14, textAlignVertical: "top" } : null,
         ]}
         {...p}
       />
-      {error ? <Text style={[type.small, { color: color.bad, marginTop: space(1.5) }]}>{error}</Text> : hint ? <Text style={[type.small, { color: color.ink3, marginTop: space(1.5) }]}>{hint}</Text> : null}
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[type.small, { color: color.bad, marginTop: space(1.5) }]}>{error}</Text> : hint ? <Text style={[type.small, { color: color.ink3, marginTop: space(1.5) }]}>{hint}</Text> : null}
     </View>
   );
 }
@@ -242,7 +242,7 @@ export function Empty({ icon, title, body, action }: { icon?: ReactNode; title: 
 
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <View style={[s.card, { backgroundColor: color.badBg, gap: space(3) }]}>
+    <View accessibilityRole="alert" accessibilityLiveRegion="assertive" style={[s.card, { backgroundColor: color.badBg, gap: space(3) }]}>
       <Text style={[type.body, { color: color.bad }]}>{message}</Text>
       {onRetry ? <Button title="Try again" variant="secondary" onPress={onRetry} /> : null}
     </View>
@@ -274,11 +274,11 @@ export function LoadingCards({ n = 3 }: { n?: number }) {
 /** One-of-a-few switch: a quiet track with the chosen option raised. Scrolls sideways if it must. */
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, maxWidth: "100%", alignSelf: "flex-start", borderRadius: radius.md, backgroundColor: color.cream }} contentContainerStyle={{ padding: 3, gap: 2 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" style={{ flexGrow: 0, maxWidth: "100%", alignSelf: "flex-start", borderRadius: radius.md, backgroundColor: color.cream }} contentContainerStyle={{ padding: 3, gap: 2 }}>
       {options.map((o) => {
         const on = o.value === value;
         return (
-          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
+          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} accessibilityRole="radio" accessibilityState={{ checked: on, selected: on }} aria-checked={on}
             style={[s.chip, on ? { backgroundColor: color.card, borderColor: color.line } : null]}>
             <Text style={[type.label, { color: on ? color.ink : color.ink3 }]}>{o.label}</Text>
           </Pressable>

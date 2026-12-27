@@ -104,7 +104,7 @@ export function DatePickerField({
           height: compact ? 42 : 46,
           borderRadius: radius.md,
           borderWidth: 1,
-          borderColor: error ? color.bad : color.line,
+          borderColor: error ? color.bad : color.field,
           backgroundColor: color.card,
           paddingHorizontal: space(compact ? 3 : 3.5),
           flexDirection: "row",

@@ -11,6 +11,8 @@ const LIGHT = {
   ink2: "#3c443e",
   ink3: "#616a63",
   line: "#e0e4de",
+  /** Edges a person must find to use them (text boxes): 3:1 against the card, unlike the hairline `line`. */
+  field: "#858f88",
   accent: "#23684a",
   accentSoft: "#e4efe8",
   onAccent: "#fdfefd",
@@ -30,6 +32,7 @@ const DARK: typeof LIGHT = {
   ink2: "#c6cec8",
   ink3: "#949e97",
   line: "#2c322d",
+  field: "#6b756e",
   accent: "#62b98a",
   accentSoft: "#1a3125",
   onAccent: "#07140d",

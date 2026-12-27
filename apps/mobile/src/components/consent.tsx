@@ -13,6 +13,7 @@ export function ConsentBox({ checked, onChange }: { checked: boolean; onChange: 
         onPress={() => { tap(); onChange(!checked); }}
         accessibilityRole="checkbox"
         accessibilityState={{ checked }}
+        aria-checked={checked}
         accessibilityLabel="I agree to my ID being stored for verification"
         hitSlop={10}
         style={{ width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1.5, alignItems: "center", justifyContent: "center",
