@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, Platform, Text, View } from "react-native";
 import { router } from "expo-router";
 import { CaretRight, DoorOpen, HandCoins, Moon, Phone, ShieldCheck, Sun, Trash } from "phosphor-react-native";
+import { AccountSecurity } from "@/components/account-security";
 import { Avatar, confirmAction } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, H2, LoadingCards, Row, Screen } from "@/components/ui";
 import { fmtDate } from "@/lib/dates";
@@ -142,6 +143,7 @@ export default function Me() {
           </Card>
         </>
       )}
+      {p.data ? <AccountSecurity /> : null}
       <Button title="Sign out" variant="danger" onPress={confirmOut} style={{ marginTop: space(4) }} />
       <Body muted style={{ textAlign: "center", marginTop: space(4) }}>Smart Group PGs</Body>
       <Text style={[type.small, { color: color.ink3, textAlign: "center", marginTop: space(1) }]}>Developed by Origin</Text>

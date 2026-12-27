@@ -247,6 +247,23 @@ def change_password(payload: ChangePasswordRequest, current_user: FSUser = Depen
         "token_type": "bearer", "expires_in": tokens.expires_in})
 
 
+@router.post("/sign-out-everywhere", response_model=APIResponse[dict], status_code=status.HTTP_200_OK)
+def sign_out_everywhere(current_user: FSUser = Depends(get_current_fs_user)):
+    """For a lost or shared phone: ends every session, then starts a new one for this device so the person
+    stays signed in here. Changing the password is still what stops someone who knows it."""
+    doc = repo.get_user(current_user.id)
+    if not doc:
+        raise AuthenticationError("Please sign in again.")
+    repo.revoke_sessions(current_user.id)
+    repo.write_audit("SIGNED_OUT_EVERYWHERE", company_id=doc["company_id"], resource_id=doc["id"],
+                     actor={"id": doc["id"], "name": doc.get("full_name")})
+    fresh = repo.get_user(current_user.id)
+    tokens = _tokens(fresh, repo.start_session(fresh))
+    return APIResponse(success=True, message="Signed out of every other device.", data={
+        "access_token": tokens.access_token, "refresh_token": tokens.refresh_token,
+        "token_type": "bearer", "expires_in": tokens.expires_in})
+
+
 # Two daily budgets: anyone can ask for a sign-up code, so sign-ups must never use up the codes that let
 # residents sign in or reset their password.
 _DAILY_MAIL = {

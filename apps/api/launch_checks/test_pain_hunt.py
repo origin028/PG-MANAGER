@@ -305,3 +305,15 @@ def test_overlapping_meals_are_refused(http, a):
     assert r.status_code == 400 and "overlaps" in r.text, r.text
     r = http.post(V + "/food-menus", headers=a.owner, json={**base, "meal_type": "LUNCH", "start_time": "12:00 PM", "end_time": "02:00 PM"})
     assert r.status_code == 201, r.text
+
+
+# ------------------------------------------------------------------ T11: sign out every other device
+def test_sign_out_everywhere_keeps_only_this_device(http, a):
+    res, phone_a = a.resident(email="lost@test.in")
+    phone_b = a.login("lost@test.in", "Private-Pass-7")
+    r = http.post(V + "/auth/sign-out-everywhere", headers=phone_a)
+    assert r.status_code == 200, r.text
+    assert http.get(V + "/auth/me", headers=phone_b).status_code == 401
+    assert http.get(V + "/auth/me", headers=phone_a).status_code == 401  # the old token is gone too
+    fresh = {"Authorization": f"Bearer {r.json()['data']['access_token']}"}
+    assert http.get(V + "/auth/me", headers=fresh).status_code == 200

@@ -3,7 +3,8 @@ import { Text, View } from "react-native";
 import { Crown, Moon, SignOut, Sun } from "phosphor-react-native";
 import { Header, confirmAction, digits } from "@/components/kit";
 import { Body, Button, Card, ErrorBox, Field, H2, Screen } from "@/components/ui";
-import { api, keepSession } from "@/lib/api";
+import { AccountSecurity } from "@/components/account-security";
+import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme-context";
 import { color, radius, space, type } from "@/lib/theme";
@@ -14,7 +15,6 @@ export default function Settings() {
   const { me, signOut } = useSession();
   const { mode, toggle } = useTheme();
   const [c, setC] = useState<Company | null>(null);
-  const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -28,7 +28,6 @@ export default function Settings() {
     try { await fn(); setNotice(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const saveCompany = () => c && run(() => api("/settings/company", { method: "PATCH", json: { ...c, phone: c.phone ? digits(c.phone) : null } }), "Company details saved.");
-  const savePw = () => run(async () => { await keepSession(await api("/auth/change-password", { method: "POST", json: pw })); setPw({ current_password: "", new_password: "" }); }, "Password changed.");
 
   return (
     <Screen>
@@ -66,12 +65,7 @@ export default function Settings() {
         <Text style={[type.label, { color: color.accent }]}>Switch to {mode === "dark" ? "light" : "dark"}</Text>
       </Card>
 
-      <H2>Change password</H2>
-      <Card>
-        <Field label="Current password" value={pw.current_password} onChangeText={(t) => setPw({ ...pw, current_password: t })} secureTextEntry />
-        <Field label="New password" value={pw.new_password} onChangeText={(t) => setPw({ ...pw, new_password: t })} secureTextEntry hint="At least 10 characters. Not your name, email, phone number or the PG's name." />
-        <Button title="Change password" onPress={savePw} loading={busy} disabled={!pw.current_password || pw.new_password.length < 10} />
-      </Card>
+      <AccountSecurity staff />
       <Button title="Logout" variant="danger" icon={<SignOut size={18} color={color.bad} />} onPress={() => confirmAction("Logout?", "", "Logout", signOut)} style={{ marginTop: space(8) }} />
     </Screen>
   );
